@@ -112,7 +112,7 @@ test.describe("screenshot templates", () => {
     await page
       .getByRole("textbox", { name: "Post text", exact: true })
       .fill("Keep this publication and its text.");
-    await page.getByRole("button", { name: "Add media", exact: true }).first().click();
+    await page.getByRole("button", { name: "Add a photo or video", exact: true }).first().click();
     await page.getByRole("button", { name: "Templates", exact: true }).click();
     await expect(page).toHaveURL(/\/templates\?.*return_token=/);
     await page.getByRole("button", { name: "Messages", exact: true }).click();

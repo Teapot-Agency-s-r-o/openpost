@@ -173,8 +173,7 @@ test.describe("ideate", () => {
     const post = await created.json();
     await authenticatePage(page, owner.token);
     await page.goto(`/publications/${post.id}?workspace_id=${workspace.id}`);
-    await page.getByRole("button", { name: "Post settings", exact: true }).click();
-    await page.getByRole("button", { name: "Send to client", exact: true }).click();
+    await page.getByRole("button", { name: "Send for approval", exact: true }).click();
     const ownerReview = page.getByRole("dialog", { name: "Client review", exact: true });
     await expect(
       ownerReview.getByText("Offline drafts are now available.", { exact: true }),
