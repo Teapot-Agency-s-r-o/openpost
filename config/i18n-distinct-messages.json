@@ -314,5 +314,9 @@
     "picker_tree_channels_other",
     "theme_preview_channels"
   ],
-  "{count} clients": ["picker_tree_clients_few", "picker_tree_clients_other"]
+  "{count} clients": [
+    "overview_clients_count",
+    "picker_tree_clients_few",
+    "picker_tree_clients_other"
+  ]
 }

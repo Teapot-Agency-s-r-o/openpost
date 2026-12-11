@@ -220,6 +220,7 @@ describe('Social Set request ownership', () => {
 		await screen.getByTestId('composer-account-control').click();
 		const expander = screen.getByRole('button', { name: `Channels in ${existing.name}` });
 		await expect.element(expander).toHaveAttribute('aria-expanded', 'false');
+		// SAFETY: the expander locator resolves to the channel toggle button element.
 		(expander.element() as HTMLElement).focus();
 		await userEvent.keyboard('{Enter}');
 		await expect.element(expander).toHaveAttribute('aria-expanded', 'true');
