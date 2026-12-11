@@ -4,6 +4,7 @@ import type { VideoConstraint, VideoPreparationProgress } from '#lib/video/types
 import type { StockMediaProvenance } from '#lib/stock-media.ts';
 import { isSVGFile, rasterizeSVGToPNG } from '#lib/media/svg-rasterize.ts';
 import { m } from '#lib/paraglide/messages.js';
+import { getLocaleTag } from '#lib/i18n.ts';
 import { queryMediaStorage } from '#lib/query/media.ts';
 
 export type MediaUploadResult = components['schemas']['MediaUploadResult'];
@@ -246,6 +247,19 @@ export function directUploadRequestPolicy(
 	return { headers, isExternal, withCredentials: !isExternal };
 }
 
+// The server words these upload problems in English; show the reader's language instead.
+function localizedUploadDetail(detail: string): string {
+	const text = detail.trim();
+	if (text === 'image file could not be decoded') return m.media_upload_image_undecodable();
+	const pixels = /^image cannot exceed (\d+) pixels$/.exec(text);
+	if (pixels) {
+		return m.media_upload_image_too_large_pixels({
+			pixels: new Intl.NumberFormat(getLocaleTag()).format(Number(pixels[1]))
+		});
+	}
+	return text;
+}
+
 export function normalizedUploadErrorMessage(
 	body: string,
 	contentType: string | null,
@@ -257,11 +271,11 @@ export function normalizedUploadErrorMessage(
 	if (!trimmed) return fallbackWithStatus;
 	const looksLikeJSON =
 		(contentType ?? '').toLowerCase().includes('json') || trimmed.startsWith('{');
-	if (!looksLikeJSON) return trimmed;
+	if (!looksLikeJSON) return localizedUploadDetail(trimmed);
 	try {
 		const problem = parseUploadProblem(JSON.parse(trimmed));
 		for (const value of [problem.detail, problem.error, problem.title]) {
-			if (typeof value === 'string' && value.trim()) return value.trim();
+			if (typeof value === 'string' && value.trim()) return localizedUploadDetail(value);
 		}
 	} catch {
 		// Invalid JSON is an invalid problem response, not useful user-facing copy.

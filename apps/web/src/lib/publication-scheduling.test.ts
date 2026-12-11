@@ -161,6 +161,19 @@ describe('workspaceScheduleToISO', () => {
 		);
 	});
 
+	it('stores a Bratislava wall time as the same instant in summer and winter', () => {
+		expect(
+			workspaceScheduleToISO(new CalendarDate(2026, 7, 20), '09:00', 'Europe/Bratislava')
+		).toBe('2026-07-20T07:00:00.000Z');
+		expect(
+			workspaceScheduleToISO(new CalendarDate(2026, 12, 24), '09:00', 'Europe/Bratislava')
+		).toBe('2026-12-24T08:00:00.000Z');
+		expect(workspaceScheduleFromISO('2026-12-24T08:00:00.000Z', 'Europe/Bratislava')).toEqual({
+			date: new CalendarDate(2026, 12, 24),
+			time: '09:00'
+		});
+	});
+
 	it('handles daylight-saving gaps and repeated times consistently', () => {
 		expect(
 			workspaceScheduleToISO(new CalendarDate(2026, 3, 8), '02:30', 'America/New_York')

@@ -57,7 +57,10 @@ test("saves and sends the latest composer draft to a client before scheduling", 
   expect(writes).toEqual(["/api/v1/publications"]);
   failCreate = false;
   await review.getByRole("button", { name: "Try again", exact: true }).click();
-  await expect(review.getByRole("button", { name: "Choose a client", exact: true })).toBeVisible();
+  // The only client is already chosen.
+  await expect(review.getByRole("button", { name: "Choose a client", exact: true })).toContainText(
+    clientEmail,
+  );
   const detailPath = new URL(page.url()).pathname.replace(
     "/publications/",
     "/api/v1/publications/",
@@ -107,8 +110,9 @@ test("saves and sends the latest composer draft to a client before scheduling", 
   await expect(review.getByRole("button", { name: "Choose a client", exact: true })).toHaveCount(0);
   saveGate.resolve();
 
-  await review.getByRole("button", { name: "Choose a client", exact: true }).click();
-  await page.getByRole("option", { name: clientEmail, exact: true }).click();
+  await expect(review.getByRole("button", { name: "Choose a client", exact: true })).toContainText(
+    clientEmail,
+  );
   await review.getByRole("button", { name: "Send to client", exact: true }).click();
   await expect(review.getByText("Awaiting client approval", { exact: true })).toBeVisible();
   expect(heldDraftWrites).toHaveLength(1);

@@ -75,6 +75,10 @@
 			(member) => member.role === 'approver' && member.status === 'active'
 		)
 	);
+	// With exactly one client there is nothing to choose, so the dialog starts on that client.
+	$effect(() => {
+		if (!reviewerId && clients.length === 1) reviewerId = clients[0].user_id;
+	});
 	const canEdit = $derived(
 		Boolean(
 			workspaceCtx.currentWorkspace?.id === workspaceId && workspaceCtx.currentWorkspace.can_edit

@@ -178,8 +178,9 @@ test.describe("ideate", () => {
     await expect(
       ownerReview.getByText("Offline drafts are now available.", { exact: true }),
     ).toBeVisible();
-    await ownerReview.getByRole("button", { name: "Choose a client", exact: true }).click();
-    await page.getByRole("option", { name: clientEmail, exact: true }).click();
+    await expect(
+      ownerReview.getByRole("button", { name: "Choose a client", exact: true }),
+    ).toContainText(clientEmail);
     await ownerReview
       .getByRole("textbox", { name: "Note to the client", exact: true })
       .fill("Please check the launch claim.");

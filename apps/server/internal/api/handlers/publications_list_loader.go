@@ -176,16 +176,28 @@ func (h *PublicationHandler) loadRenditionAccounts(
 	return out, nil
 }
 
+// renditionAccountDisplayName names a destination for people: the account's own
+// alias, then its @username. The technical slug only stands in when neither
+// exists, because clients who review a post should not see identifiers.
+func renditionAccountDisplayName(account models.SocialAccount, rendition models.Rendition) string {
+	if value := strings.TrimSpace(account.Alias); value != "" {
+		return value
+	}
+	if value := strings.TrimSpace(account.AccountUsername); value != "" {
+		return "@" + strings.TrimPrefix(value, "@")
+	}
+	return historyDestinationLabel(account, rendition)
+}
+
 // renditionAccountIdentity projects the bounded destination identity carried
-// by rendition reads. Display naming reuses the history destination label so
-// delivery, history, and list surfaces cannot disagree about an account.
+// by rendition reads.
 func renditionAccountIdentity(account models.SocialAccount, rendition models.Rendition) *RenditionAccountIdentity {
 	if strings.TrimSpace(account.ID) == "" {
 		return nil
 	}
 	return &RenditionAccountIdentity{
 		Platform:    publicationFirstNonEmpty(rendition.Platform, account.Platform),
-		DisplayName: historyDestinationLabel(account, rendition),
+		DisplayName: renditionAccountDisplayName(account, rendition),
 		AvatarURL:   strings.TrimSpace(account.AccountAvatarURL),
 	}
 }

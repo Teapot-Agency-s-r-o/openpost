@@ -73,8 +73,28 @@ const imageSizeParameters = z.object({
 	max_size_bytes: z.number().finite().positive()
 });
 
+// The networks that ask for a format before anything else, named the way people know them.
+const FORMAT_CHOICE_NETWORKS: Record<string, string> = {
+	instagram: 'Instagram',
+	facebook: 'Facebook',
+	tiktok: 'TikTok'
+};
+
+/**
+ * Words a problem the server writes in English in the interface language. Other problems
+ * keep the server's text.
+ */
+export function localizedIssueMessage(issue: ValidationIssue): string {
+	if (issue.code === 'format_selection_required' && issue.provider) {
+		const key = issue.provider.trim().toLowerCase();
+		const platform = FORMAT_CHOICE_NETWORKS[key];
+		if (platform) return m.compose_issue_format_required({ platform });
+	}
+	return issue.message;
+}
+
 function issueMessage(issue: ValidationIssue): string {
-	if (issue.code !== 'media_size') return issue.message;
+	if (issue.code !== 'media_size') return localizedIssueMessage(issue);
 	const parameters = imageSizeParameters.safeParse(issue.parameters);
 	if (!parameters.success) return issue.message;
 	const options = {

@@ -70,8 +70,6 @@ for (const viewport of [
     await expect(page.getByText("Draft saved")).toBeVisible();
     await bar.getByRole("button", { name: "Send for approval", exact: true }).click();
     const review = page.getByRole("dialog", { name: "Client review" });
-    await review.getByRole("button", { name: "Choose a client" }).click();
-    await page.getByRole("option").first().click();
     await review.getByRole("button", { name: "Send to client", exact: true }).click();
     await expect(review.getByText("Awaiting client approval")).toBeVisible();
     await page.keyboard.press("Escape");

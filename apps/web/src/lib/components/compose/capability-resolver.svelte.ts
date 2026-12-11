@@ -16,6 +16,7 @@ import { publishingOptionsQueryOptions } from '@openpost/query-catalog';
 import { schedulingQueryAPI } from '#lib/query/scheduling.ts';
 import { queryClient } from '#lib/query/client.ts';
 import type { ComposerHost } from './composer-host';
+import { localizedIssueMessage } from './validation';
 
 type CapabilityResolverHost = Pick<
 	ComposerHost,
@@ -251,7 +252,14 @@ export class ComposerCapabilityResolver {
 			)
 				return;
 			this.capabilityResolveError = '';
-			const resolvedAccounts = data?.accounts ?? [];
+			// The server words some problems in English; word them in the reader's language here
+			// so every place that lists issues reads the same.
+			const resolvedAccounts = (data?.accounts ?? []).map((capability) => ({
+				...capability,
+				issues: capability.issues
+					? capability.issues.map((issue) => ({ ...issue, message: localizedIssueMessage(issue) }))
+					: capability.issues
+			}));
 			this.resolvedCapabilities = Object.fromEntries(
 				resolvedAccounts.map((capability) => [capability.account_id, capability])
 			);

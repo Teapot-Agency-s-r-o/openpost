@@ -61,8 +61,6 @@ for (const viewport of [
     await expect(page.getByText("Draft saved")).toBeVisible();
     await page.getByRole("button", { name: "Send for approval", exact: true }).click();
     const review = page.getByRole("dialog", { name: "Client review" });
-    await review.getByRole("button", { name: "Choose a client" }).click();
-    await page.getByRole("option").first().click();
     await review.getByRole("button", { name: "Send to client", exact: true }).click();
     await expect(review.getByText("Awaiting client approval")).toBeVisible();
     const drafts = await request.get(`/api/v1/publications?workspace_id=${workspace.id}`, {
@@ -136,4 +134,98 @@ test("the Schedule dialog lists every problem that blocks scheduling", async ({
   // Picking a problem takes the author to it and keeps what they wrote.
   await list.getByRole("button").first().click();
   await expect(dialog).toBeHidden();
+});
+
+test("a missing date is listed as a problem even when nothing else blocks scheduling", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { editor, workspace } = await setup(request);
+  // The suite has no Instagram or Facebook app configured, so answer as a ready destination.
+  await page.route("**/api/v1/capabilities/resolve", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const account of body.accounts ?? []) {
+      account.issues = [];
+      account.immediate_readiness = { state: "healthy", publishable: true };
+      account.scheduled_readiness = { state: "healthy", publishable: true };
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await authenticatePage(page, editor.token);
+  await page.goto(`/?workspace_id=${workspace.id}`);
+  await page
+    .getByRole("textbox", { name: "Post text", exact: true })
+    .fill("Text only, no date yet");
+  await page.getByRole("button", { name: "Schedule", exact: true }).click();
+  const dialog = page.getByTestId("schedule-dialog-shell");
+  const list = dialog.getByTestId("schedule-blockers");
+  await expect(list).toBeVisible();
+  await expect(list.getByRole("listitem")).toHaveText(["Select a date and time."]);
+  await expect(dialog.getByRole("button", { name: "Schedule", exact: true })).toBeDisabled();
+  // Picking a time clears the problem.
+  await dialog.getByRole("button", { name: /^Tomorrow/ }).click();
+  await expect(list).toBeHidden();
+  await expect(dialog.getByRole("button", { name: "Schedule", exact: true })).toBeEnabled();
+});
+
+test("Send for approval asks which client only when there is more than one", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { editor, workspace } = await setup(request);
+  const secondEmail = `draft-client-two-${randomUUID()}@example.com`;
+  await registerUser(request, secondEmail);
+  execute(`INSERT INTO workspace_members(workspace_id,user_id,role,status)
+    SELECT '${workspace.id}',id,'approver','active' FROM users WHERE email = '${secondEmail}';`);
+  await authenticatePage(page, editor.token);
+  await page.goto(`/?workspace_id=${workspace.id}`);
+  await page
+    .getByRole("textbox", { name: "Post text", exact: true })
+    .fill("Two clients to pick from");
+  await page.getByRole("button", { name: "Send for approval", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Client review" });
+  await expect(review.getByRole("button", { name: "Choose a client" })).toBeVisible();
+  await expect(review.getByRole("button", { name: "Send to client", exact: true })).toBeDisabled();
+});
+
+test.describe("Slovak", () => {
+  test.use({ locale: "sk-SK" });
+
+  test("the Schedule dialog explains problems and the time field in Slovak", async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { editor, workspace, photo } = await setup(request);
+    await authenticatePage(page, editor.token);
+    await page.goto(`/?workspace_id=${workspace.id}`);
+    await page
+      .getByRole("textbox", { name: "Text príspevku", exact: true })
+      .fill("Fotka na naplánovanie");
+    await page
+      .getByRole("button", { name: "Pridať fotku alebo video", exact: true })
+      .first()
+      .click();
+    const picker = page.getByRole("dialog");
+    await picker
+      .locator('input[type="file"]')
+      .setInputFiles({ name: "teapot.jpg", mimeType: "image/jpeg", buffer: photo });
+    await expect(picker).toBeHidden();
+    await page.getByRole("button", { name: "Naplánovať", exact: true }).first().click();
+    const dialog = page.getByTestId("schedule-dialog-shell");
+    const list = dialog.getByTestId("schedule-blockers");
+    await expect(list).toContainText("Vyberte, ako sa má obsah zverejniť na Instagram.");
+    await expect(list).toContainText("Vyberte dátum a čas.");
+    await expect(list).not.toContainText("Choose how");
+    await expect(
+      dialog.getByPlaceholder("Napíšte dátum a čas, napríklad 2026-12-24 09:00"),
+    ).toBeVisible();
+    await dialog.getByRole("textbox").first().fill("blabla");
+    await dialog.getByRole("textbox").first().press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("Čas sa nepodarilo rozpoznať.");
+    await expect(dialog.getByRole("alert")).not.toContainText("tomorrow");
+  });
 });

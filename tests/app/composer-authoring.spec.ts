@@ -1054,124 +1054,129 @@ test.describe("activity recovery", () => {
     };
   }
 
-  test("composer sends workspace-local wall time as the exact scheduled instant", async ({
-    page,
-    request,
-  }) => {
-    const unique = Date.now().toString(36);
-    const auth = await registerUser(request, `composer-timezone-${unique}@example.com`);
-    const workspace = (await createWorkspace(request, auth.token, `Timezone ${unique}`)) as {
-      id: string;
-    };
-    const settingsResponse = await request.patch(`/api/v1/workspaces/${workspace.id}/settings`, {
-      headers: { Authorization: `Bearer ${auth.token}` },
-      data: { timezone: "America/New_York" },
-    });
-    expect(settingsResponse.ok()).toBeTruthy();
-
-    await authenticatePage(page, auth.token);
-    await page.route("**/api/v1/accounts?**", async (route) => {
-      await route.fulfill({
-        contentType: "application/json",
-        json: [socialAccount("timezone-account", workspace.id, "timezone_target")],
+  for (const { zone, instant } of [
+    { zone: "America/New_York", instant: "2099-07-21T13:00:00.000Z" },
+    // Bratislava is the zone Slovak teams work in: 09:00 in summer is 07:00 UTC.
+    { zone: "Europe/Bratislava", instant: "2099-07-21T07:00:00.000Z" },
+  ])
+    test(`composer sends workspace-local wall time as the exact scheduled instant in ${zone}`, async ({
+      page,
+      request,
+    }) => {
+      const unique = `${Date.now().toString(36)}-${zone.length}`;
+      const auth = await registerUser(request, `composer-timezone-${unique}@example.com`);
+      const workspace = (await createWorkspace(request, auth.token, `Timezone ${unique}`)) as {
+        id: string;
+      };
+      const settingsResponse = await request.patch(`/api/v1/workspaces/${workspace.id}/settings`, {
+        headers: { Authorization: `Bearer ${auth.token}` },
+        data: { timezone: zone },
       });
-    });
-    await page.route("**/api/v1/capabilities/resolve", async (route) => {
-      await route.fulfill({
-        contentType: "application/json",
-        json: {
-          accounts: [resolvedBlueskyCapability("timezone-account")],
-        },
-      });
-    });
+      expect(settingsResponse.ok()).toBeTruthy();
 
-    let scheduledAt = "";
-    await page.route("**/api/v1/publications", async (route) => {
-      if (route.request().method() === "POST") {
-        const payload = route.request().postDataJSON() as {
-          scheduled_at?: string;
-          workspace_id?: string;
-          source_text?: string;
-          content_profile?: string;
-        };
-        if (payload.scheduled_at) scheduledAt = payload.scheduled_at;
+      await authenticatePage(page, auth.token);
+      await page.route("**/api/v1/accounts?**", async (route) => {
+        await route.fulfill({
+          contentType: "application/json",
+          json: [socialAccount("timezone-account", workspace.id, "timezone_target")],
+        });
+      });
+      await page.route("**/api/v1/capabilities/resolve", async (route) => {
         await route.fulfill({
           contentType: "application/json",
           json: {
-            id: "scheduled-timezone-publication",
-            workspace_id: payload.workspace_id,
-            revision: 1,
-            title: "",
-            content_profile: payload.content_profile ?? "short_text",
-            source_text: payload.source_text ?? "",
-            status: "draft",
-            scheduled_at: payload.scheduled_at ?? "",
+            accounts: [resolvedBlueskyCapability("timezone-account")],
+          },
+        });
+      });
+
+      let scheduledAt = "";
+      await page.route("**/api/v1/publications", async (route) => {
+        if (route.request().method() === "POST") {
+          const payload = route.request().postDataJSON() as {
+            scheduled_at?: string;
+            workspace_id?: string;
+            source_text?: string;
+            content_profile?: string;
+          };
+          if (payload.scheduled_at) scheduledAt = payload.scheduled_at;
+          await route.fulfill({
+            contentType: "application/json",
+            json: {
+              id: "scheduled-timezone-publication",
+              workspace_id: payload.workspace_id,
+              revision: 1,
+              title: "",
+              content_profile: payload.content_profile ?? "short_text",
+              source_text: payload.source_text ?? "",
+              status: "draft",
+              scheduled_at: payload.scheduled_at ?? "",
+              renditions: [],
+            },
+          });
+          return;
+        }
+        await route.continue();
+      });
+      await page.route("**/api/v1/posts/*/variants", async (route) => {
+        await route.fulfill({ contentType: "application/json", json: {} });
+      });
+      await page.route("**/api/v1/publications/scheduled-timezone-publication", async (route) => {
+        if (route.request().method() === "PUT") {
+          const payload = route.request().postDataJSON() as {
+            scheduled_at?: string;
+          };
+          if (payload.scheduled_at) scheduledAt = payload.scheduled_at;
+          await route.fulfill({
+            contentType: "application/json",
+            json: {
+              id: "scheduled-timezone-publication",
+              revision: 1,
+              status: "draft",
+              scheduled_at: payload.scheduled_at ?? "",
+            },
+          });
+          return;
+        }
+        await route.continue();
+      });
+      await page.route(
+        "**/api/v1/publications/scheduled-timezone-publication/renditions",
+        async (route) => {
+          await route.fulfill({ contentType: "application/json", json: {} });
+        },
+      );
+      await page.route("**/api/v1/publications/*/validate", async (route) => {
+        await route.fulfill({
+          contentType: "application/json",
+          json: { valid: true, issues: [] },
+        });
+      });
+      await page.route("**/api/v1/publications/*/schedule", async (route) => {
+        await route.fulfill({
+          contentType: "application/json",
+          json: {
+            message: "Scheduled!",
+            publication_id: "scheduled-timezone-publication",
             renditions: [],
           },
         });
-        return;
-      }
-      await route.continue();
-    });
-    await page.route("**/api/v1/posts/*/variants", async (route) => {
-      await route.fulfill({ contentType: "application/json", json: {} });
-    });
-    await page.route("**/api/v1/publications/scheduled-timezone-publication", async (route) => {
-      if (route.request().method() === "PUT") {
-        const payload = route.request().postDataJSON() as {
-          scheduled_at?: string;
-        };
-        if (payload.scheduled_at) scheduledAt = payload.scheduled_at;
-        await route.fulfill({
-          contentType: "application/json",
-          json: {
-            id: "scheduled-timezone-publication",
-            revision: 1,
-            status: "draft",
-            scheduled_at: payload.scheduled_at ?? "",
-          },
-        });
-        return;
-      }
-      await route.continue();
-    });
-    await page.route(
-      "**/api/v1/publications/scheduled-timezone-publication/renditions",
-      async (route) => {
-        await route.fulfill({ contentType: "application/json", json: {} });
-      },
-    );
-    await page.route("**/api/v1/publications/*/validate", async (route) => {
-      await route.fulfill({
-        contentType: "application/json",
-        json: { valid: true, issues: [] },
       });
-    });
-    await page.route("**/api/v1/publications/*/schedule", async (route) => {
-      await route.fulfill({
-        contentType: "application/json",
-        json: {
-          message: "Scheduled!",
-          publication_id: "scheduled-timezone-publication",
-          renditions: [],
-        },
-      });
-    });
 
-    await page.goto("/");
-    await expect(page.getByTestId("composer-account-control")).toBeVisible();
-    await page
-      .getByRole("textbox", { name: "Post text" })
-      .fill("Schedule in the workspace timezone.");
-    await page.getByRole("button", { name: "Schedule", exact: true }).click();
-    const dialog = page.getByTestId("schedule-dialog-shell");
-    await expect(dialog).toContainText("America/New_York");
-    await dialog.getByLabel("Schedule time").fill("2099-07-21T09:00");
-    await dialog.getByRole("button", { name: "Schedule", exact: true }).click();
+      await page.goto("/");
+      await expect(page.getByTestId("composer-account-control")).toBeVisible();
+      await page
+        .getByRole("textbox", { name: "Post text" })
+        .fill("Schedule in the workspace timezone.");
+      await page.getByRole("button", { name: "Schedule", exact: true }).click();
+      const dialog = page.getByTestId("schedule-dialog-shell");
+      await expect(dialog).toContainText(zone);
+      await dialog.getByLabel("Schedule time").fill("2099-07-21T09:00");
+      await dialog.getByRole("button", { name: "Schedule", exact: true }).click();
 
-    await expect(page.getByText("Scheduled!", { exact: true })).toBeVisible();
-    await expect.poll(() => scheduledAt).toBe("2099-07-21T13:00:00.000Z");
-  });
+      await expect(page.getByText("Scheduled!", { exact: true })).toBeVisible();
+      await expect.poll(() => scheduledAt).toBe(instant);
+    });
 
   // The create/switch selection races behind this scenario were fixed by decoupling
   // workspace selection from dialog mount state (create-workspace-dialog.svelte) and by

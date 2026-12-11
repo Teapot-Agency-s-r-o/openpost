@@ -150,6 +150,9 @@
 		inputError = '';
 	}
 
+	// A missing date is a problem like any other, so it is listed even when nothing else is wrong.
+	const dateTimeChosen = $derived(Boolean(selectedDate && selectedTime));
+
 	function formatPostTime(occursAt: string) {
 		return formatClockTime(occursAt, timezone);
 	}
@@ -265,7 +268,7 @@
 			data-testid="schedule-dialog-body"
 			class="min-h-0 flex-1 space-y-4 overflow-y-auto py-3 sm:p-5"
 		>
-			{#if !canSchedule && blockers.length > 0}
+			{#if (!canSchedule && blockers.length > 0) || (canSchedule && !dateTimeChosen)}
 				<div
 					class="mx-3 space-y-2 rounded-md border border-warning-foreground/25 bg-warning p-3 text-sm text-warning-foreground sm:mx-0"
 					data-testid="schedule-blockers"
@@ -296,7 +299,7 @@
 								{/if}
 							</li>
 						{/each}
-						{#if !selectedDate || !selectedTime}
+						{#if !dateTimeChosen}
 							<li class="px-2 py-1">{m.compose_select_date_time()}</li>
 						{/if}
 					</ul>

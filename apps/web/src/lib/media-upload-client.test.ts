@@ -1,3 +1,5 @@
+import { m } from '#lib/paraglide/messages.js';
+import { getLocaleTag } from '#lib/i18n.ts';
 import { mediaQueryKeys, type MediaStorage } from '@openpost/query-catalog';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { queryClient } from './query/client';
@@ -147,6 +149,37 @@ describe('media-upload-client', () => {
 		expect(onProgress).not.toHaveBeenCalled();
 		// A pre-aborted signal skips every upload request, not just progress.
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('replaces known English server problems with translated messages', () => {
+		expect(
+			normalizedUploadErrorMessage(
+				JSON.stringify({ title: 'Bad request', detail: 'image file could not be decoded' }),
+				'application/problem+json',
+				'Upload failed',
+				422
+			)
+		).toBe(m.media_upload_image_undecodable());
+		expect(
+			normalizedUploadErrorMessage(
+				'image file could not be decoded',
+				'text/plain',
+				'Upload failed',
+				422
+			)
+		).toBe(m.media_upload_image_undecodable());
+		expect(
+			normalizedUploadErrorMessage(
+				JSON.stringify({ detail: 'image cannot exceed 100000000 pixels' }),
+				'application/json',
+				'Upload failed',
+				422
+			)
+		).toBe(
+			m.media_upload_image_too_large_pixels({
+				pixels: new Intl.NumberFormat(getLocaleTag()).format(100000000)
+			})
+		);
 	});
 
 	it('normalizes JSON upload problems without exposing serialized response bodies', () => {

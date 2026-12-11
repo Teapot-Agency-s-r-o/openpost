@@ -8146,5 +8146,8 @@
 	"picker_tree_of_channels_one": "{selected} of {total} channel",
 	"picker_tree_of_channels_other": "{selected} of {total} channels",
 	"picker_tree_channels_few": "{count} channels",
-	"picker_tree_clients_few": "{count} clients"
+	"picker_tree_clients_few": "{count} clients",
+	"compose_issue_format_required": "Choose how this content should be published on {platform}",
+	"media_upload_image_undecodable": "The image file could not be read. Try another file, or save it as a JPG or PNG.",
+	"media_upload_image_too_large_pixels": "The image is too large. It can have at most {pixels} pixels."
 }
