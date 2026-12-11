@@ -8101,5 +8101,7 @@
 	"theme_studio_used_by_one": "Used by 1 workspace",
 	"theme_studio_workspace_admin_only": "Only this workspace's admins can change its theme.",
 	"theme_studio_workspace_theme": "Theme for {workspace}",
-	"theme_studio_workspaces_description": "Everyone in a workspace sees its theme, clients included."
+	"theme_studio_workspaces_description": "Everyone in a workspace sees its theme, clients included.",
+	"compose_schedule_blockers_title": "Fix these before scheduling:",
+	"compose_schedule_blocker_go": "Go to this problem"
 }

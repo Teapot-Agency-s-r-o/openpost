@@ -831,6 +831,12 @@
 	const hasPendingPasteMediaUploads = $derived(
 		hasUnsettledPasteMediaUploads(composerMedia.pasteMediaUploads)
 	);
+	// A failed or cancelled upload keeps its retry controls but must not freeze the draft actions.
+	const hasInFlightPasteMediaUploads = $derived(
+		composerMedia.pasteMediaUploads.some(
+			(item) => item.status === 'queued' || item.status === 'uploading'
+		)
+	);
 	const canBuildPost = $derived(
 		!isThread &&
 			!activeVariantAccountId &&
@@ -853,7 +859,7 @@
 		unsavedChanges?.set(
 			unsavedChangesKey,
 			!loadingWorkspaces && composerWorkspaceStateDirty,
-			hasPendingPasteMediaUploads
+			hasInFlightPasteMediaUploads
 				? composerMedia.pasteMediaUploadBlocker()
 				: isSaving
 					? m.compose_leave_saving()
@@ -861,7 +867,7 @@
 			{
 				// Workspace changes have their own save/discard/stay flow.
 				guardWorkspaceSwitch: false,
-				discardable: !isSaving && !hasPendingPasteMediaUploads,
+				discardable: !isSaving && !hasInFlightPasteMediaUploads,
 				onPrompt: () => {
 					clearAutoSaveTimer();
 					void backUpUnsavedDraft(get(auth).user?.id ?? '', selectedWorkspaceId, publicationId);
@@ -1063,6 +1069,40 @@
 			? []
 			: blockersFor('publish_scheduled')
 	);
+	// Every concrete problem, so the Schedule dialog can name them instead of counting them.
+	const scheduleBlockers = $derived.by(() => {
+		// "Publish now" readiness says nothing about scheduling.
+		const publishNowPrefix = m.compose_publish_now_readiness({ reason: '' }).trim();
+		const seen = new Set<string>();
+		const issues = globalIssues
+			.filter((issue) => issue.severity === 'error' && !issue.message.startsWith(publishNowPrefix))
+			.filter((issue) => {
+				const key = `${issue.targetLabel ?? ''}\u0000${issue.message}`;
+				if (seen.has(key)) return false;
+				seen.add(key);
+				return true;
+			})
+			.map((issue) => ({
+				id: issue.id,
+				message: issue.message,
+				label: issue.targetLabel,
+				jumpable: Boolean(
+					issue.accountId || issue.segmentId || issue.scopeId || issue.field || issue.mediaId
+				)
+			}));
+		const others = primaryBlockedReasons
+			.filter(
+				(reason) =>
+					!issues.some((issue) => issue.message.includes(reason) || reason.includes(issue.message))
+			)
+			.map((reason, index) => ({
+				id: `reason-${index}`,
+				message: reason,
+				label: undefined,
+				jumpable: false
+			}));
+		return [...issues, ...others];
+	});
 	const scheduleDisabledReason = $derived(
 		selectedAccounts.length === 0
 			? m.compose_schedule_needs_destination()
@@ -3515,14 +3555,17 @@
 		}
 		const running = pendingDraftSave;
 		if (running && !(await running)) return false;
-		if (
-			flushed &&
-			autoSavesDraft &&
-			(hasContent || publicationId) &&
-			getSaveSnapshot() !== lastSavedSnapshot &&
-			!draftConflict
-		) {
-			await saveDraft({ allowEmpty: Boolean(publicationId) });
+		// Something can change while a save is in flight (for example a generated
+		// photo description). Save again until the saved copy matches what is on screen.
+		for (let attempt = 0; attempt < 3; attempt++) {
+			if (
+				!autoSavesDraft ||
+				!(hasContent || publicationId) ||
+				getSaveSnapshot() === lastSavedSnapshot ||
+				draftConflict
+			)
+				break;
+			if (!(await saveDraft({ allowEmpty: Boolean(publicationId) }))) return false;
 		}
 		return flushed && !draftConflict && getSaveSnapshot() === lastSavedSnapshot;
 	}
@@ -3540,7 +3583,14 @@
 
 	async function saveDraftFromToolbar() {
 		clearAutoSaveTimer();
-		if (await flushPendingTextDraft()) success = m.compose_draft_saved();
+		error = '';
+		if (await flushPendingTextDraft()) {
+			success = m.compose_draft_saved();
+			return;
+		}
+		// Never leave the click without an answer.
+		if (draftConflict) conflictDialogOpen = true;
+		else error ||= m.compose_save_draft_failed();
 	}
 
 	async function deleteDraft(): Promise<DestructiveActionOutcome> {
@@ -5149,7 +5199,7 @@
 		onSaveDraft={saveDraftFromToolbar}
 		canSaveDraft={Boolean(selectedWorkspaceId) &&
 			(hasContent || Boolean(publicationId)) &&
-			!hasPendingPasteMediaUploads &&
+			!hasInFlightPasteMediaUploads &&
 			!draftConflict}
 		quickScheduleLabel={selectedDate && selectedTime
 			? m.compose_schedule_selected_time({ schedule: formatScheduledDisplay() })
@@ -5183,7 +5233,7 @@
 				toolbar
 				disabled={isSubmitting ||
 					(!hasContent && !publicationId) ||
-					hasPendingPasteMediaUploads ||
+					hasInFlightPasteMediaUploads ||
 					Boolean(draftConflict)}
 				prepare={prepareClientReview}
 				canUsePrepared={clientReviewPreparationIsCurrent}
@@ -5402,6 +5452,13 @@
 				submitting={isSubmitting}
 				canSchedule={canSchedulePublication}
 				blockedReason={canSchedulePublication ? '' : scheduleDisabledReason}
+				blockers={canSchedulePublication ? [] : scheduleBlockers}
+				onSelectBlocker={(id) => {
+					const issue = globalIssues.find((candidate) => candidate.id === id);
+					if (!issue) return;
+					showScheduleDialog = false;
+					void focusComposerIssue(issue);
+				}}
 				bind:randomDelayOverride
 				randomDelayOptions={randomDelaySelectOptions}
 				defaultRandomDelayMinutes={workspaceCtx.settings.random_delay_minutes}

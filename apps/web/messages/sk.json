@@ -3063,5 +3063,7 @@
 	"tip_wait_for_save": "Počkajte, kým sa príspevok uloží.",
 	"tip_custom_destination": "Upravené pre tento účet",
 	"tip_custom_destination_hint": "Jeho text alebo médiá sa líšia od spoločného príspevku.",
-	"tip_customize_to_change_media": "Ak chcete zmeniť médiá tohto účtu, upravte ich zvlášť pre tento účet."
+	"tip_customize_to_change_media": "Ak chcete zmeniť médiá tohto účtu, upravte ich zvlášť pre tento účet.",
+	"compose_schedule_blockers_title": "Pred naplánovaním opravte:",
+	"compose_schedule_blocker_go": "Prejsť na tento problém"
 }

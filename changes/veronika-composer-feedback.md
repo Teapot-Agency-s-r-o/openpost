@@ -7,3 +7,4 @@
 ### Fixed
 
 - Skip automatic image fitting when the destination does not accept a repairable image format.
+- Keep Save draft and Send for approval usable after a photo fails to upload, and make leaving the composer offer to save that draft. Scheduling now lists each problem that blocks it, with a way to jump to it.

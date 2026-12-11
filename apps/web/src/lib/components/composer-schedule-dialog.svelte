@@ -42,6 +42,9 @@
 		canSchedule?: boolean;
 		/** Why scheduling is unavailable; shown only while `canSchedule` is false. */
 		blockedReason?: string;
+		/** Each concrete problem that blocks scheduling; `jumpable` ones can be opened in the composer. */
+		blockers?: { id: string; message: string; label?: string; jumpable?: boolean }[];
+		onSelectBlocker?: (id: string) => void;
 		randomDelayOverride?: string;
 		randomDelayOptions?: number[];
 		defaultRandomDelayMinutes?: number;
@@ -65,6 +68,8 @@
 		submitting = false,
 		canSchedule = true,
 		blockedReason = '',
+		blockers = [],
+		onSelectBlocker,
 		randomDelayOverride = $bindable('default'),
 		randomDelayOptions = [],
 		defaultRandomDelayMinutes = 0,
@@ -260,7 +265,43 @@
 			data-testid="schedule-dialog-body"
 			class="min-h-0 flex-1 space-y-4 overflow-y-auto py-3 sm:p-5"
 		>
-			{#if !canSchedule && blockedReason}
+			{#if !canSchedule && blockers.length > 0}
+				<div
+					class="mx-3 space-y-2 rounded-md border border-warning-foreground/25 bg-warning p-3 text-sm text-warning-foreground sm:mx-0"
+					data-testid="schedule-blockers"
+				>
+					<p class="font-medium">{m.compose_schedule_blockers_title()}</p>
+					<ul class="space-y-1">
+						{#each blockers as blocker (blocker.id)}
+							<li>
+								{#if blocker.jumpable && onSelectBlocker}
+									<button
+										type="button"
+										class="min-h-11 w-full rounded-md px-2 py-1 text-start underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+										title={m.compose_schedule_blocker_go()}
+										onclick={() => onSelectBlocker(blocker.id)}
+									>
+										{#if blocker.label}<span class="block text-xs font-semibold"
+												>{blocker.label}</span
+											>{/if}
+										{blocker.message}
+									</button>
+								{:else}
+									<span class="block px-2 py-1">
+										{#if blocker.label}<span class="block text-xs font-semibold"
+												>{blocker.label}</span
+											>{/if}
+										{blocker.message}
+									</span>
+								{/if}
+							</li>
+						{/each}
+						{#if !selectedDate || !selectedTime}
+							<li class="px-2 py-1">{m.compose_select_date_time()}</li>
+						{/if}
+					</ul>
+				</div>
+			{:else if !canSchedule && blockedReason}
 				<InlineNotice tone="warning" message={blockedReason} class="mx-3 sm:mx-0" />
 			{/if}
 			<form
