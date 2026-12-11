@@ -825,6 +825,8 @@ test.describe("text cards", () => {
     const control = page.getByTestId("composer-account-control");
     await expect(control).toHaveAccessibleName("Accounts: Launch set");
     await control.click();
+    // Accounts of a client group stay folded under the group until it is opened.
+    await page.getByRole("button", { name: "Channels in Launch set", exact: true }).click();
     await expect(page.getByRole("checkbox", { name: /set-member/ })).toBeChecked();
     await expect(page.getByRole("checkbox", { name: /outside-set/ })).not.toBeChecked();
   });
