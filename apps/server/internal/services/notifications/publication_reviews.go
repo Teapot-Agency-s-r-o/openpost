@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/openpost/backend/internal/models"
@@ -102,4 +103,17 @@ func materializePostReviewBatch(value semanticOutcome, count int) createInput {
 
 func reviewInboxHref(workspaceID string) string {
 	return "/review?workspace_id=" + url.QueryEscape(workspaceID)
+}
+
+// postReviewSemanticData lets the email layer render the "posts wait for your
+// approval" message in the instance language instead of the stored English text.
+func postReviewSemanticData(input createInput) map[string]string {
+	if input.Type != TypePostReview || input.Payload["state"] != "pending" {
+		return nil
+	}
+	count := 1
+	if ids, ok := input.Payload["review_ids"].([]string); ok {
+		count = len(ids)
+	}
+	return map[string]string{"kind": EmailKindPostReviewBatch, "count": strconv.Itoa(count)}
 }

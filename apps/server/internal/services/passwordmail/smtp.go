@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -185,9 +186,12 @@ func (s *SMTPSender) DeliverNotificationEmail(ctx context.Context, message notif
 	if err != nil {
 		return fmt.Errorf("invalid notification recipient: %w", err)
 	}
-	content, err := notificationContent(notificationMessage(message))
+	content, err := notificationEmailContent(message)
 	if err != nil {
 		return err
+	}
+	if content.HTML != "" && message.Kind != "" {
+		return s.send(ctx, recipient, buildAlternativeEmail(s.from, recipient, content))
 	}
 	return s.send(ctx, recipient, buildTextEmail(s.from, recipient, content))
 }
@@ -335,6 +339,27 @@ func buildTextEmail(from, recipient *mail.Address, content messageContent) []byt
 		recipient.String(),
 		mime.QEncoding.Encode("UTF-8", content.Subject),
 		body,
+	))
+}
+
+// buildAlternativeEmail sends the plain-text and HTML versions of one message
+// so clients can show whichever they prefer.
+func buildAlternativeEmail(from, recipient *mail.Address, content messageContent) []byte {
+	const boundary = "openpost-alt-7f3c1b"
+	part := func(contentType, body string) string {
+		var encoded strings.Builder
+		writer := quotedprintable.NewWriter(&encoded)
+		_, _ = writer.Write([]byte(strings.ReplaceAll(body, "\n", "\r\n")))
+		_ = writer.Close()
+		return "--" + boundary + "\r\nContent-Type: " + contentType + "; charset=UTF-8\r\n" +
+			"Content-Transfer-Encoding: quoted-printable\r\n\r\n" + encoded.String() + "\r\n"
+	}
+	return []byte(fmt.Sprintf(
+		"Date: %s\r\nFrom: %s\r\nTo: %s\r\nSubject: %s\r\n"+
+			"MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=%q\r\n\r\n%s--%s--\r\n",
+		time.Now().UTC().Format(time.RFC1123Z), from.String(), recipient.String(),
+		mime.QEncoding.Encode("UTF-8", content.Subject),
+		boundary, part("text/plain", content.Text)+part("text/html", content.HTML), boundary,
 	))
 }
 

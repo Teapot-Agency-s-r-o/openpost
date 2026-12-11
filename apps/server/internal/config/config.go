@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -127,9 +128,13 @@ type Config struct {
 	GoogleAuthClientID           string
 	GoogleAuthClientSecret       string
 
-	EmailVerificationRequired  bool
-	EmailProvider              string
-	EmailFrom                  string
+	EmailVerificationRequired bool
+	EmailProvider             string
+	EmailFrom                 string
+	// EmailLocale, EmailButtonColor and EmailButtonInk shape the client review email.
+	EmailLocale                string
+	EmailButtonColor           string
+	EmailButtonInk             string
 	ResendAPIKey               string
 	CloudflareEmailAccountID   string
 	CloudflareEmailAPIToken    string
@@ -352,6 +357,9 @@ func Load() *Config {
 		EmailVerificationRequired:  getEnvBoolWithAliases(edition == EditionCloud, "OPENPOST_EMAIL_VERIFICATION_REQUIRED"),
 		EmailProvider:              getEnvEnum("OPENPOST_EMAIL_PROVIDER", "", "smtp", "resend", "cloudflare"),
 		EmailFrom:                  strings.TrimSpace(getEnvDefault("OPENPOST_EMAIL_FROM", "")),
+		EmailLocale:                strings.ToLower(strings.TrimSpace(getEnvDefault("OPENPOST_EMAIL_LOCALE", "en"))),
+		EmailButtonColor:           strings.TrimSpace(getEnvDefault("OPENPOST_EMAIL_BUTTON_COLOR", "#1F1B17")),
+		EmailButtonInk:             strings.TrimSpace(getEnvDefault("OPENPOST_EMAIL_BUTTON_INK", "#FFFFFF")),
 		ResendAPIKey:               getEnvDefault("OPENPOST_RESEND_API_KEY", ""),
 		CloudflareEmailAccountID:   strings.TrimSpace(getEnvDefault("OPENPOST_CLOUDFLARE_EMAIL_ACCOUNT_ID", "")),
 		CloudflareEmailAPIToken:    getEnvDefault("OPENPOST_CLOUDFLARE_EMAIL_API_TOKEN", ""),
@@ -1027,8 +1035,15 @@ func (c *Config) invalidGoogleAuthenticationConfig() []string {
 	return nil
 }
 
+var emailHexColor = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+
 func (c *Config) invalidEmailProviderConfig() []string {
 	invalid := make([]string, 0, 6)
+	for name, value := range map[string]string{"OPENPOST_EMAIL_BUTTON_COLOR": c.EmailButtonColor, "OPENPOST_EMAIL_BUTTON_INK": c.EmailButtonInk} {
+		if value != "" && !emailHexColor.MatchString(value) {
+			invalid = append(invalid, name+" must be a #RRGGBB color")
+		}
+	}
 	if c.EmailProvider != "" && strings.TrimSpace(c.EmailFrom) == "" {
 		invalid = append(invalid, "OPENPOST_EMAIL_FROM is required when an email provider is configured")
 	}

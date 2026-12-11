@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -187,6 +188,26 @@ type EmailMessage struct {
 	ActionURL      string
 	PreferencesURL string
 	IdempotencyKey string
+	// Kind names a notification with a dedicated, localized email template.
+	// Empty means the generic Title/Body email.
+	Kind string
+	// Count is the number of posts a post_review_batch email covers.
+	Count int
+	// Locale, ButtonColor and ButtonInk come from instance configuration.
+	Locale      string
+	ButtonColor string
+	ButtonInk   string
+}
+
+// EmailKindPostReviewBatch is the semantic kind of the "posts wait for your
+// approval" email. One email covers a whole batch of posts.
+const EmailKindPostReviewBatch = "post_review_batch"
+
+// EmailBranding is the instance-level look of localized notification emails.
+type EmailBranding struct {
+	Locale      string
+	ButtonColor string
+	ButtonInk   string
 }
 
 // EmailDeliveryPort is the complete delivery capability owned by the
@@ -201,6 +222,7 @@ type Service struct {
 	email     EmailDeliveryPort
 	encryptor *servicecrypto.TokenEncryptor
 	publicURL string
+	branding  EmailBranding
 	now       func() time.Time
 	// beforeDigestPreferenceLock is a deterministic concurrency seam for tests.
 	beforeDigestPreferenceLock func()
@@ -215,6 +237,7 @@ type Options struct {
 	EmailDelivery EmailDeliveryPort
 	Encryptor     *servicecrypto.TokenEncryptor
 	PublicURL     string
+	EmailBranding EmailBranding
 }
 
 func NewService(db *bun.DB, options ...Options) *Service {
@@ -223,6 +246,7 @@ func NewService(db *bun.DB, options ...Options) *Service {
 		service.email = options[0].EmailDelivery
 		service.encryptor = options[0].Encryptor
 		service.publicURL = strings.TrimRight(strings.TrimSpace(options[0].PublicURL), "/")
+		service.branding = options[0].EmailBranding
 	}
 	return service
 }
@@ -851,6 +875,11 @@ func (s *Service) handleImmediateEmail(ctx context.Context, job emailDeliveryJob
 		ActionURL:      actionURL,
 		PreferencesURL: preferencesURL,
 		IdempotencyKey: "notification-" + job.DeliveryID,
+		Kind:           job.SemanticData["kind"],
+		Count:          semanticCount(job.SemanticData),
+		Locale:         s.branding.Locale,
+		ButtonColor:    s.branding.ButtonColor,
+		ButtonInk:      s.branding.ButtonInk,
 	})
 	if err != nil && job.Classification == EmailClassificationRequired {
 		// Provider responses may echo action content. Required notifications can
@@ -860,7 +889,15 @@ func (s *Service) handleImmediateEmail(ctx context.Context, job emailDeliveryJob
 	return err
 }
 
+func semanticCount(data map[string]string) int {
+	count, _ := strconv.Atoi(data["count"])
+	return count
+}
+
 func notificationSemanticData(input createInput) map[string]string {
+	if data := postReviewSemanticData(input); data != nil {
+		return data
+	}
 	if input.Type != TypeOwnershipTransfer || input.Payload["kind"] != OwnershipTransferSemanticKind {
 		return nil
 	}
