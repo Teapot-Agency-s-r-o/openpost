@@ -81,7 +81,7 @@ func (s *ResendSender) SendIdentityEmail(ctx context.Context, message IdentityMe
 }
 
 func (s *ResendSender) DeliverNotificationEmail(ctx context.Context, message notifications.EmailMessage) error {
-	content, err := notificationContent(notificationMessage(message))
+	content, err := notificationEmailContent(message)
 	if err != nil {
 		return err
 	}
@@ -183,7 +183,7 @@ func (s *CloudflareSender) SendIdentityEmail(ctx context.Context, message Identi
 }
 
 func (s *CloudflareSender) DeliverNotificationEmail(ctx context.Context, message notifications.EmailMessage) error {
-	content, err := notificationContent(notificationMessage(message))
+	content, err := notificationEmailContent(message)
 	if err != nil {
 		return err
 	}
