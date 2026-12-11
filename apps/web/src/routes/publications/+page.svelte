@@ -16,6 +16,7 @@
 	import CopyButton from '#lib/components/copy-button.svelte';
 	import Disclosure from '#lib/components/disclosure.svelte';
 	import ListSearch from '#lib/components/list-search.svelte';
+	import AppSelect from '#lib/components/app-select.svelte';
 	import { goto } from '$app/navigation';
 	import { ThemeIcon, ProtectedIcon } from '#lib/themes/icons/index.ts';
 	import type { ThemeIconRole } from '#lib/themes/index.ts';
@@ -60,7 +61,7 @@
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { dismissToast, showToast } from '#lib/toast.ts';
-	import { formatSocialAccountName } from '#lib/utils.ts';
+	import { formatSocialAccountName, getPlatformName } from '#lib/utils.ts';
 	import { createInfiniteQuery, createQuery, type InfiniteData } from '@tanstack/svelte-query';
 	import {
 		activityPublicationsInfiniteQueryOptions,
@@ -68,6 +69,7 @@
 		openPostQueryKeys,
 		seedPublicationDetail,
 		workspaceAccountsQueryOptions,
+		workspaceSocialSetsQueryOptions,
 		type ActivityPublicationBucket
 	} from '@openpost/query-catalog';
 	import type { QueryPageResult } from '@openpost/query-catalog';
@@ -125,6 +127,8 @@
 	let error = $state('');
 	let queryError = $state('');
 	let searchQuery = $state('');
+	let clientGroupId = $state('all');
+	let channel = $state('all');
 	let dataWorkspaceID = $state('');
 	let dataActivityBucket = $state<ActivityPublicationBucket | ''>('');
 	let dataSearch = $state('');
@@ -186,13 +190,57 @@
 		}
 		return items;
 	});
+	const socialSetsQuery = createQuery(() =>
+		workspaceSocialSetsQueryOptions(queryAPI, currentWorkspaceID)
+	);
+	const clientGroups = $derived(socialSetsQuery.data ?? []);
+	const selectedGroup = $derived(clientGroups.find((group) => group.id === clientGroupId));
+	const groupAccounts = $derived(
+		selectedGroup
+			? new Set((selectedGroup.accounts ?? []).map((member) => member.social_account_id))
+			: null
+	);
+	const channels = $derived(
+		[
+			...new Set([
+				...accounts.map((account) => account.platform),
+				...posts.flatMap((post) => post.destinations.map((destination) => destination.platform))
+			])
+		].sort((a, b) => getPlatformName(a).localeCompare(getPlatformName(b)))
+	);
+	const hasDestinationFilters = $derived(groupAccounts !== null || channel !== 'all');
+	function matchesDestinationFilter(destination: ActivityDestination) {
+		return (
+			(groupAccounts === null || groupAccounts.has(destination.social_account_id)) &&
+			(channel === 'all' || destination.platform === channel)
+		);
+	}
+	const filteredPosts = $derived(
+		hasDestinationFilters
+			? posts.filter((post) => post.destinations.some(matchesDestinationFilter))
+			: posts
+	);
+	$effect(() => {
+		void currentWorkspaceID;
+		clientGroupId = 'all';
+		channel = 'all';
+	});
+	$effect(() => {
+		void [clientGroupId, channel];
+		selectedIds = [];
+	});
+	function clearDestinationFilters() {
+		clientGroupId = 'all';
+		channel = 'all';
+	}
+
 	const scheduledPosts = $derived(
-		posts
+		filteredPosts
 			.filter((post) => activityBucket(post) === 'scheduled')
 			.toSorted((a, b) => timestamp(a.scheduled_at) - timestamp(b.scheduled_at))
 	);
 	const publishedPosts = $derived(
-		posts
+		filteredPosts
 			.filter((post) => activityBucket(post) === 'published')
 			.toSorted(
 				(a, b) =>
@@ -201,7 +249,7 @@
 			)
 	);
 	const failedPosts = $derived(
-		posts
+		filteredPosts
 			.filter((post) => activityBucket(post) === 'failed')
 			.toSorted((a, b) => timestamp(b.created_at) - timestamp(a.created_at))
 	);
@@ -218,8 +266,12 @@
 			}
 		>();
 		for (const post of failedPosts) {
-			for (const destination of post.destinations.filter((item) =>
-				['retry', 'manual_resolution'].includes(deliveryRecoveryAction(item.delivery, item.status))
+			for (const destination of post.destinations.filter(
+				(item) =>
+					matchesDestinationFilter(item) &&
+					['retry', 'manual_resolution'].includes(
+						deliveryRecoveryAction(item.delivery, item.status)
+					)
 			)) {
 				const recovery = deliveryRecoveryAction(destination.delivery, destination.status);
 				// A post that needs editing is its own recovery unit; transient and
@@ -254,7 +306,7 @@
 		);
 	});
 	const drafts = $derived(
-		posts
+		filteredPosts
 			.filter((post) => activityBucket(post) === 'draft')
 			.toSorted((a, b) => timestamp(b.created_at) - timestamp(a.created_at))
 	);
@@ -1032,9 +1084,21 @@
 	{#if items.length === 0}
 		<EmptyState
 			themeIconRole="file"
-			title={searchTerm ? m.common_results_for({ count: 0, query: searchTerm }) : emptyTitle}
-			actionLabel={searchTerm ? m.posts_clear_search() : m.common_new_post()}
-			onAction={searchTerm ? () => (searchQuery = '') : () => ui.startNewPost()}
+			title={hasDestinationFilters
+				? m.posts_filter_empty()
+				: searchTerm
+					? m.common_results_for({ count: 0, query: searchTerm })
+					: emptyTitle}
+			actionLabel={hasDestinationFilters
+				? m.messages_clear_filters()
+				: searchTerm
+					? m.posts_clear_search()
+					: m.common_new_post()}
+			onAction={hasDestinationFilters
+				? clearDestinationFilters
+				: searchTerm
+					? () => (searchQuery = '')
+					: () => ui.startNewPost()}
 			variant="muted"
 		/>
 	{:else if activeTab === 'drafts' && inventoryView === 'grid'}
@@ -1378,6 +1442,31 @@
 						label={m.common_search_posts()}
 						class="min-w-0 flex-1 sm:w-56"
 					/>
+					{#if clientGroups.length > 0}
+						<AppSelect
+							class="max-w-full min-w-0 sm:max-w-56"
+							ariaLabel={m.posts_client_group()}
+							bind:value={clientGroupId}
+							options={[
+								{ value: 'all', label: m.posts_all_client_groups() },
+								...clientGroups.map((group) => ({ value: group.id, label: group.name }))
+							]}
+						/>
+					{/if}
+					{#if channels.length > 0}
+						<AppSelect
+							class="max-w-full min-w-0 sm:max-w-56"
+							ariaLabel={m.posts_channel()}
+							bind:value={channel}
+							options={[
+								{ value: 'all', label: m.posts_all_channels() },
+								...channels.map((platform) => ({
+									value: platform,
+									label: getPlatformName(platform)
+								}))
+							]}
+						/>
+					{/if}
 				</div>
 				<TabsList class="no-scrollbar">
 					<TabsTrigger value="scheduled">{m.activity_tab_scheduled()}</TabsTrigger>
@@ -1457,7 +1546,7 @@
 				: publicationsInfinite.hasNextPage
 					? publicationPage.total
 					: activePosts.length}
-		{#if currentViewLoaded && activePosts.length > 0 && (searchTerm || publicationsInfinite.hasNextPage)}
+		{#if currentViewLoaded && activePosts.length > 0 && !hasDestinationFilters && (searchTerm || publicationsInfinite.hasNextPage)}
 			<div class="mb-3 flex items-center justify-between gap-3">
 				<div class="min-w-0">
 					<p class="mt-0.5 text-xs text-muted-foreground">

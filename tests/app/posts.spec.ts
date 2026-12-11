@@ -2,6 +2,7 @@ import { execute } from "./database";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import sharp from "sharp";
 import {
   authenticatePage,
   createPublication,
@@ -677,4 +678,100 @@ test.describe("thread reorder", () => {
     expect(textBounds!.x + textBounds!.width - padding).toBeLessThanOrEqual(removeBounds!.x);
     expect(errors).toEqual([]);
   });
+});
+
+test("matches client group and channel on the same destination in Posts and Calendar", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.clock.setFixedTime(new Date("2026-10-02T12:00:00Z"));
+  const owner = await registerUser(request, `group-filter-${randomUUID()}@example.com`);
+  const workspace = await createWorkspace(request, owner.token, "Client group filter");
+  const headers = { Authorization: `Bearer ${owner.token}` };
+  const bsky = randomUUID();
+  const clientFacebook = randomUUID();
+  const otherFacebook = randomUUID();
+  for (const [id, platform, name] of [
+    [bsky, "bluesky", "Group brand"],
+    [clientFacebook, "facebook", "Group brand"],
+    [otherFacebook, "facebook", "Different client"],
+  ]) {
+    execute(
+      `INSERT INTO social_accounts (id,workspace_id,slug,platform,account_id,account_username,access_token_encrypted,is_active) VALUES ('${id}','${workspace.id}','${id}','${platform}','${id}','${name}','\\x00',true);`,
+    );
+  }
+  const group = await request.post("/api/v1/social-sets", {
+    headers,
+    data: {
+      workspace_id: workspace.id,
+      name: "Group brand",
+      accounts: [bsky, clientFacebook].map((social_account_id) => ({ social_account_id })),
+    },
+  });
+  expect(group.ok(), await group.text()).toBe(true);
+  const buffer = await sharp({
+    create: { width: 640, height: 360, channels: 3, background: "#965249" },
+  })
+    .png()
+    .toBuffer();
+  const image = await request.post("/api/v1/media/upload", {
+    headers,
+    multipart: {
+      workspace_id: workspace.id,
+      file: { name: "calendar-card.png", mimeType: "image/png", buffer },
+    },
+  });
+  expect(image.ok(), await image.text()).toBe(true);
+  const { id: mediaId } = await image.json();
+  const matching = "Group Facebook announcement";
+  const crossed = "Mixed clients announcement";
+  for (const [index, title, accountIds] of [
+    [0, matching, [clientFacebook]],
+    [1, crossed, [bsky, otherFacebook]],
+  ] as const) {
+    const created = await request.post("/api/v1/publications", {
+      headers,
+      data: {
+        workspace_id: workspace.id,
+        title,
+        content_profile: index === 0 ? "image_post" : "short_text",
+        source_text: title,
+        segments: [{ body: title, media: index === 0 ? [{ media_id: mediaId }] : [] }],
+        renditions: accountIds.map((social_account_id) => ({ social_account_id })),
+      },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const { id } = await created.json();
+    // Read fixtures are scheduled without a delivery job.
+    execute(`UPDATE publications SET status='scheduled', scheduled_at='2026-10-0${2 + index} 15:00:00+00' WHERE id='${id}';`);
+  }
+  await authenticatePage(page, owner.token);
+  await page.goto("/publications");
+  await expect(page.getByTestId("publication-list")).toContainText(crossed);
+  await page.getByRole("button", { name: "Client group", exact: true }).click();
+  await page.getByRole("option", { name: "Group brand", exact: true }).click();
+  await expect(page.getByTestId("publication-list")).toContainText(crossed);
+  await page.getByRole("button", { name: "Channel", exact: true }).click();
+  await page.getByRole("option", { name: "Facebook", exact: true }).click();
+  await expect(page.getByTestId("publication-list")).toContainText(matching);
+  await expect(page.getByTestId("publication-list")).not.toContainText(crossed);
+
+  await page.goto("/calendar");
+  const matchingCard = page.locator("[data-calendar-item]").filter({ hasText: matching }).first();
+  const crossedCard = page.locator("[data-calendar-item]").filter({ hasText: crossed }).first();
+  await expect(crossedCard).toBeVisible();
+  await expect(matchingCard.getByText("Scheduled", { exact: true })).toBeVisible();
+  await expect(matchingCard.locator(`img[src*="${mediaId}"]`)).toBeVisible();
+  await expect
+    .poll(() => matchingCard.locator(`img[src*="${mediaId}"]`).evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByRole("button", { name: "Client group", exact: true }).click();
+  await page.getByRole("option", { name: "Group brand", exact: true }).click();
+  await expect(crossedCard).toBeVisible();
+  await page.getByRole("button", { name: "All networks", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Facebook", exact: true }).click();
+  await expect(matchingCard).toBeVisible();
+  await expect(crossedCard).toHaveCount(0);
 });

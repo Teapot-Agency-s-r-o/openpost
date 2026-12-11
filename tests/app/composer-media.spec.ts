@@ -117,7 +117,7 @@ test.describe("account media", () => {
     ).toBeFocused();
     await page.getByRole("button", { name: "Edit media", exact: true }).click();
     await expect(orange().getByRole("button", { name: "Remove media", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Add media", exact: true }).click();
+    await page.getByRole("button", { name: "Add a photo or video", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Shared content", exact: true })).toHaveAttribute(
@@ -169,7 +169,7 @@ test.describe("account media", () => {
       )
       .toEqual([]);
     // Add media always opens acquisition, even with another attachment present.
-    await page.getByRole("button", { name: "Add media", exact: true }).click();
+    await page.getByRole("button", { name: "Add a photo or video", exact: true }).click();
     const picker = page.getByRole("dialog");
     await picker.getByRole("tab", { name: "Library", exact: true }).click();
     await picker.getByRole("button", { name: "Select account-photo-0.png", exact: true }).click();
@@ -202,7 +202,7 @@ test.describe("account media", () => {
     await page.reload();
     await tab(0).click();
     await expect(orange().locator("img")).toHaveAttribute("alt", "");
-    await page.getByRole("button", { name: "Add media", exact: true }).click();
+    await page.getByRole("button", { name: "Add a photo or video", exact: true }).click();
     await picker.getByRole("tab", { name: "Library", exact: true }).click();
     await picker.getByRole("button", { name: "Select account-photo-2.png", exact: true }).click();
     await picker.getByRole("button", { name: /^Add/ }).click();
@@ -314,7 +314,7 @@ test.describe("alt text failure", () => {
     });
     await authenticatePage(page, auth.token);
     await page.goto(`/publications/${publication.id}?workspace_id=${workspace.id}`);
-    await page.getByRole("button", { name: "Add media", exact: true }).click();
+    await page.getByRole("button", { name: "Add a photo or video", exact: true }).click();
     const picker = page.getByRole("dialog");
     await picker.getByRole("tab", { name: "Library", exact: true }).click();
     await picker.getByRole("button", { name: "Select alt-failure.png", exact: true }).click();
@@ -783,4 +783,75 @@ test.describe("media reports", () => {
         .toBe(true);
     });
   }
+});
+
+test("keeps a locked Facebook photo format and the original attachments when returning from preview", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const auth = await registerUser(request, `facebook-photo-lock-${randomUUID()}@example.com`);
+  const workspace = await createWorkspace(request, auth.token, "Facebook photo formats");
+  const accountId = randomUUID();
+  execute(
+    `INSERT INTO social_accounts (id,workspace_id,slug,platform,account_id,account_username,access_token_encrypted,is_active) VALUES ('${accountId}','${workspace.id}','fb-photo','facebook','${accountId}','Photo page','\\x00',true);`,
+  );
+  const headers = { Authorization: `Bearer ${auth.token}` };
+  const photos: string[] = [];
+  for (const [index, background] of ["#915736", "#63743a"].entries()) {
+    const buffer = await sharp({ create: { width: 640, height: 360, channels: 3, background } })
+      .jpeg()
+      .toBuffer();
+    const uploaded = await request.post("/api/v1/media/upload", {
+      headers,
+      multipart: {
+        workspace_id: workspace.id,
+        file: { name: `facebook-photo-${index}.jpg`, mimeType: "image/jpeg", buffer },
+      },
+    });
+    expect(uploaded.ok(), await uploaded.text()).toBe(true);
+    photos.push((await uploaded.json()).id);
+  }
+  const created = await request.post("/api/v1/publications", {
+    headers,
+    data: {
+      workspace_id: workspace.id,
+      title: "Photo format draft",
+      content_profile: "image_post",
+      source_text: "Two photos ready for Facebook",
+      segments: [{ body: "Two photos ready for Facebook", media: photos.map((media_id) => ({ media_id })) }],
+      renditions: [{ social_account_id: accountId, output_profile: "facebook.photo", format_locked: true }],
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const publication = await created.json();
+  const preparations: string[] = [];
+  await page.route("**/api/v1/media/*/prepare-image", (route) => {
+    preparations.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 422, json: { detail: "This destination format does not accept images." } });
+  });
+  await authenticatePage(page, auth.token);
+  await page.goto(`/publications/${publication.id}?workspace_id=${workspace.id}`);
+  const variant = page.locator(`#composer-destination-${accountId}`);
+  await variant.click();
+  const format = page.getByRole("button", { name: "Format", exact: true });
+  await expect(format).toContainText("Facebook Page photo");
+  await expect(page.getByText(/Choose a format that supports these attachments/)).toBeVisible();
+  await page.getByTestId("composer-phone-preview").click();
+  const preview = page.getByTestId("composer-compact-preview");
+  await expect(preview.getByText("Two photos ready for Facebook", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await expect(format).toContainText("Facebook Page photo");
+  await format.click();
+  await page.getByRole("option", { name: /Facebook Reel\/video/ }).click();
+  await expect(format).toContainText("Facebook Reel/video");
+  await expect(page.getByText(/Choose a format that supports these attachments/)).toBeVisible();
+  await format.click();
+  await page.getByRole("option", { name: "Facebook multi-photo", exact: true }).click();
+  await expect(format).toContainText("Facebook multi-photo");
+  await expect(page.getByText(/Choose a format that supports these attachments/)).toHaveCount(0);
+  expect(preparations).toEqual([]);
+  const saved = await request.get(`/api/v1/publications/${publication.id}`, { headers });
+  expect((await saved.json()).segments[0].media.map((item: { id: string }) => item.id)).toEqual(photos);
 });

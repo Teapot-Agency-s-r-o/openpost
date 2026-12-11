@@ -107,7 +107,7 @@
 
 	// In-app navigation away from unsaved work asks through the app's own
 	// dialog. The navigation is cancelled first and replayed once the user
-	// chooses to discard; closing the tab falls back to the browser prompt.
+	// confirms the action. Closing the tab uses the browser prompt.
 	let navigationConfirmed = false;
 	beforeNavigate((navigation) => {
 		if (navigation.shallow && navigation.type === 'goto') return;
@@ -120,8 +120,8 @@
 		const target = navigation.to.url;
 		const delta = navigation.type === 'popstate' ? navigation.delta : undefined;
 		navigation.cancel();
-		void unsavedChanges.confirmDiscard().then((discard) => {
-			if (!discard) return;
+		void unsavedChanges.confirmDiscard().then((confirmed) => {
+			if (!confirmed) return;
 			navigationConfirmed = true;
 			if (delta) history.go(delta);
 			else void goto(target);

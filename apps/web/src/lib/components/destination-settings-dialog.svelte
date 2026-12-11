@@ -930,7 +930,9 @@
 												? /[<>]/.test(valueAsString(setting.key))
 													? 'youtube-description-usage youtube-description-character-error'
 													: 'youtube-description-usage'
-												: undefined}
+												: setting.key === 'first_comment'
+													? 'composer-first-comment-help'
+													: undefined}
 											disabled={Boolean(setting.unavailable_reason)}
 											oninput={(event) => onChange(setting.key, event.currentTarget.value)}
 										/>
@@ -970,7 +972,11 @@
 									{/if}
 								{/if}
 
-								{#if !setting.unavailable_reason && setting.help}
+								{#if !setting.unavailable_reason && setting.key === 'first_comment'}
+									<p id="composer-first-comment-help" class="mt-1 text-xs text-muted-foreground">
+										{m.compose_first_comment_help()}
+									</p>
+								{:else if !setting.unavailable_reason && setting.help}
 									<p class="mt-1 text-xs text-muted-foreground">{setting.help}</p>
 								{/if}
 							</div>

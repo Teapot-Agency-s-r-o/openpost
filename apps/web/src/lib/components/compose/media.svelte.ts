@@ -532,27 +532,45 @@ export class ComposerMedia {
 
 	imageFitCandidates = (account: SocialAccount): string[] => {
 		const resolved = this.host.resolvedCapabilities[account.id];
-		if (!resolved) return [];
-		const ids = [
-			...new Set(
-				this.host.posts.flatMap(
-					(post) => this.host.getVariantMediaIds(account.id, post.key) ?? post.mediaIds
-				)
+		const requested = this.host.requestedOutputProfiles[account.id];
+		if (
+			!resolved?.media.max_count ||
+			(requested &&
+				this.host.formatLockedByAccount[account.id] &&
+				requested !== resolved.output_profile)
+		)
+			return [];
+		// The fitter decodes and encodes these raster formats. A video-only or
+		// attachment-free destination cannot be repaired by resizing an image.
+		const rasterMimes = ['image/jpeg', 'image/png', 'image/webp'];
+		if (!resolved.media.allowed_mimes?.some((mime) => rasterMimes.includes(mime))) return [];
+		const repairable = new Set([
+			'media_size',
+			'media_mime',
+			'media_pixels_max',
+			'media_width_min',
+			'media_width_max',
+			'media_height_min',
+			'media_height_max',
+			'media_short_side_max'
+		]);
+		const maxSize = Math.min(
+			...[resolved.media.max_image_size_bytes, resolved.media.max_size_bytes].filter(
+				(value): value is number => Boolean(value && value > 0)
 			)
-		];
-		return ids.filter(
+		);
+		const ids = new Set(
+			this.host.posts.flatMap(
+				(post) => this.host.getVariantMediaIds(account.id, post.key) ?? post.mediaIds
+			)
+		);
+		return [...ids].filter(
 			(id) =>
-				this.mediaMimeTypes.get(id)?.startsWith('image/') &&
-				((resolved.issues ?? []).some(
-					(issue) => issue.media_id === id && issue.code.startsWith('media_')
-				) ||
-					((resolved.media.max_image_size_bytes || resolved.media.max_size_bytes) &&
-						(this.mediaSizes.get(id) ?? 0) >
-							Math.min(
-								...[resolved.media.max_image_size_bytes, resolved.media.max_size_bytes].filter(
-									(n): n is number => !!n && n > 0
-								)
-							)))
+				rasterMimes.includes(this.mediaMimeTypes.get(id) ?? '') &&
+				((this.mediaSizes.get(id) ?? 0) > maxSize ||
+					(resolved.issues ?? []).some(
+						(issue) => issue.media_id === id && repairable.has(issue.code)
+					))
 		);
 	};
 

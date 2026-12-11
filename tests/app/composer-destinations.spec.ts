@@ -829,3 +829,32 @@ test.describe("text cards", () => {
     await expect(page.getByRole("checkbox", { name: /outside-set/ })).not.toBeChecked();
   });
 });
+
+test("shows live edits in the side preview at notebook width", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1180, height: 900 });
+  const auth = await registerUser(request, `live-preview-${randomUUID()}@example.com`);
+  const workspace = await createWorkspace(request, auth.token, "Live preview");
+  const accountId = randomUUID();
+  execute(
+    `INSERT INTO social_accounts (id,workspace_id,slug,platform,account_id,account_username,access_token_encrypted,is_active) VALUES ('${accountId}','${workspace.id}','live-preview','bluesky','${accountId}','livepreview','\\x00',true);`,
+  );
+  const created = await request.post("/api/v1/publications", {
+    headers: { Authorization: `Bearer ${auth.token}` },
+    data: {
+      workspace_id: workspace.id,
+      title: "Notebook preview",
+      content_profile: "short_text",
+      source_text: "Before editing",
+      segments: [{ body: "Before editing" }],
+      renditions: [{ social_account_id: accountId }],
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const post = await created.json();
+  await authenticatePage(page, auth.token);
+  await page.goto(`/publications/${post.id}?workspace_id=${workspace.id}`);
+  const preview = page.getByTestId("composer-side-preview");
+  await expect(preview.getByText("Before editing", { exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "Post text", exact: true }).fill("Live notebook edit");
+  await expect(preview.getByText("Live notebook edit", { exact: true })).toBeVisible();
+});

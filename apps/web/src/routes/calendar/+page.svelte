@@ -24,7 +24,7 @@
 	} from '#lib/query/authorization-boundary.ts';
 	import { reconcileQueryMutation } from '#lib/query/mutation-reconciliation.ts';
 	import { schedulingQueryAPI } from '#lib/query/scheduling.ts';
-	import { loadWorkspaceAccounts } from '#lib/api/performance-cache.ts';
+	import { loadWorkspaceAccounts, loadWorkspaceSocialSets } from '#lib/api/performance-cache.ts';
 	import type { components } from '#lib/api/types.js';
 	import { publicationCalendarOccurrence } from '#lib/publication-calendar.ts';
 	import { calendarReviewMarker, type CalendarReviewMarker } from '#lib/calendar/review-marker.ts';
@@ -45,6 +45,7 @@
 	} from '#lib/components/compose/schedule-timezone.ts';
 	import { publicationPreviewMedia } from '#lib/publication-preview.ts';
 	import MediaPreviewImage from '#lib/components/media-preview-image.svelte';
+	import AppSelect from '#lib/components/app-select.svelte';
 	import PlatformIcon from '#lib/components/platform-icon.svelte';
 	import SocialAccountAvatar from '#lib/components/social-account-avatar.svelte';
 	import PageContainer from '#lib/components/page-container.svelte';
@@ -127,6 +128,8 @@
 	let selectedStatus = $state<CalendarStatus>('all');
 	let selectedWorkspaceIds = $state<string[]>([]);
 	let selectedPlatform = $state('all');
+	let clientGroupId = $state('all');
+	let socialSets = $state.raw<components['schemas']['SocialSetResponse'][]>([]);
 	let selectedAccountIds = $state<string[] | null>(null);
 	let publications = $state<Publication[]>([]);
 	let accountsByWorkspace = $state<Record<string, SocialAccount[]>>({});
@@ -186,6 +189,33 @@
 		if (selectedWorkspaceIds.length > 0) return selectedWorkspaceIds;
 		return workspaces.map((workspace) => workspace.id);
 	});
+	const visibleSocialSets = $derived(
+		socialSets.filter((group) => activeWorkspaceIds.includes(group.workspace_id))
+	);
+	const selectedGroup = $derived(visibleSocialSets.find((group) => group.id === clientGroupId));
+	const groupAccounts = $derived(
+		selectedGroup
+			? new Set((selectedGroup.accounts ?? []).map((member) => member.social_account_id))
+			: null
+	);
+	$effect(() => {
+		const workspaceIds = activeWorkspaceIds;
+		const session = captureQueryMutationSession();
+		let cancelled = false;
+		void Promise.allSettled(workspaceIds.map((id) => loadWorkspaceSocialSets(id))).then(
+			(results) => {
+				if (cancelled || !queryMutationSessionIsCurrent(session)) return;
+				socialSets = results.flatMap((result) =>
+					result.status === 'fulfilled' ? result.value : []
+				);
+				if (!socialSets.some((group) => group.id === clientGroupId)) clientGroupId = 'all';
+			}
+		);
+		return () => {
+			cancelled = true;
+		};
+	});
+
 	const days = $derived.by(() =>
 		buildCalendarDays(currentMonth, workspaceCtx.weekStartsOn, workspaceTodayDate(viewerTimeZone))
 	);
@@ -255,18 +285,22 @@
 		allItems.filter((item) => {
 			const scheduledDay = workspaceDateKeyFromISO(item.occursAt, viewerTimeZone);
 			const inVisibleMonth = scheduledDay ? visibleDayKeys.has(scheduledDay) : false;
-			const platformMatches =
-				selectedPlatform === 'all' || item.platforms.includes(selectedPlatform);
 			const statusMatches = selectedStatus === 'all' || item.status === selectedStatus;
-			const accountMatches =
-				selectedAccountIds === null ||
-				item.accounts.some((account) => selectedAccountIds?.includes(account.id));
-			return inVisibleMonth && platformMatches && statusMatches && accountMatches;
+			const destinationMatches =
+				(groupAccounts === null && selectedPlatform === 'all' && selectedAccountIds === null) ||
+				item.accounts.some(
+					(account) =>
+						(groupAccounts === null || groupAccounts.has(account.id)) &&
+						(selectedPlatform === 'all' || account.platform === selectedPlatform) &&
+						(selectedAccountIds === null || selectedAccountIds.includes(account.id))
+				);
+			return inVisibleMonth && statusMatches && destinationMatches;
 		})
 	);
 
 	const hasSelectedFilters = $derived(
 		selectedStatus !== 'all' ||
+			groupAccounts !== null ||
 			selectedAccountIds !== null ||
 			selectedPlatform !== 'all' ||
 			(selectedWorkspaceIds.length > 0 &&
@@ -277,6 +311,7 @@
 	);
 
 	function clearFilters() {
+		clientGroupId = 'all';
 		selectedStatus = 'all';
 		selectedPlatform = 'all';
 		selectedAccountIds = null;
@@ -312,7 +347,8 @@
 			: selectedCompactDay.key
 	);
 	const activeFilterCount = $derived(
-		Number(selectedAccountIds !== null) +
+		Number(groupAccounts !== null) +
+			Number(selectedAccountIds !== null) +
 			Number(selectedStatus !== 'all') +
 			Number(selectedPlatform !== 'all') +
 			Number(selectedWorkspaceIds.length > 0 && selectedWorkspaceIds.length !== workspaces.length)
@@ -1385,6 +1421,29 @@
 									</div>
 								{/if}
 
+								{#if visibleSocialSets.length > 0}
+									<div class="space-y-1">
+										<p class="text-xs font-medium text-muted-foreground">
+											{m.posts_client_group()}
+										</p>
+										<AppSelect
+											class="w-full"
+											ariaLabel={m.posts_client_group()}
+											bind:value={clientGroupId}
+											options={[
+												{ value: 'all', label: m.posts_all_client_groups() },
+												...visibleSocialSets.map((group) => ({
+													value: group.id,
+													label:
+														activeWorkspaceIds.length > 1
+															? `${group.name} · ${workspaceName(group.workspace_id)}`
+															: group.name
+												}))
+											]}
+										/>
+									</div>
+								{/if}
+
 								<div class="space-y-1">
 									<p class="text-xs font-medium text-muted-foreground">
 										{m.calendar_platform_filter()}
@@ -1557,6 +1616,17 @@
 								<span>{statusFilterLabel()}</span>
 								<ThemeIcon role="close" class="size-3 text-muted-foreground" />
 							</button>
+						{/if}
+						{#if selectedGroup}
+							<Button
+								variant="ghost"
+								size="sm"
+								onclick={() => (clientGroupId = 'all')}
+								aria-label={`${m.common_remove()}: ${selectedGroup.name}`}
+							>
+								<span class="truncate">{selectedGroup.name}</span>
+								<ThemeIcon role="close" class="size-3.5" />
+							</Button>
 						{/if}
 						{#if selectedPlatform !== 'all'}
 							<button

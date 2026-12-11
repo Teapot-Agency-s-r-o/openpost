@@ -6,7 +6,6 @@ import {
   composerDestinations,
   createPublication,
   expectPostText,
-  clickComposerDeliveryAction,
 } from "./helpers";
 import { randomUUID } from "node:crypto";
 import { execute } from "./database";
@@ -497,7 +496,7 @@ test.describe("polls", () => {
       await page.getByRole("textbox", { name: "Post text", exact: true }).fill("Help us plan.");
       const add = page.getByRole("button", { name: "Add poll", exact: true });
       const media = page.getByRole("button", {
-        name: "Add media",
+        name: "Add a photo or video",
         exact: true,
       });
       await expect(add).toHaveText("");
@@ -505,10 +504,9 @@ test.describe("polls", () => {
       // The poll control is the toolbar button right after media, whatever wraps its tooltip.
       expect(
         await media.evaluate((button) => {
-          const labels = [...button.closest("div")!.querySelectorAll("button")].map((control) =>
-            control.getAttribute("aria-label"),
-          );
-          return labels[labels.indexOf("Add media") + 1];
+          const controls = [...button.closest("div")!.querySelectorAll("button")];
+          const selected = controls.findIndex((control) => control === button);
+          return controls[selected + 1]?.getAttribute("aria-label");
         }),
       ).toBe("Add poll");
       // Destination capabilities finish loading before the control accepts input.
@@ -945,7 +943,7 @@ test.describe("joined reload", () => {
 });
 
 test.describe("unsaved navigation", () => {
-  test("draft edits still autosave when navigating to Posts", async ({ page, request }) => {
+  test("saves draft edits before leaving and reopens them from Posts", async ({ page, request }) => {
     const auth = await registerUser(request, `draft-navigation-${randomUUID()}@example.com`);
     const workspace = await createWorkspace(request, auth.token, "Draft navigation");
     const publication = await createPublication(
@@ -954,7 +952,7 @@ test.describe("unsaved navigation", () => {
       workspace.id,
       "Original draft",
     );
-    const edited = "Draft content preserved by autosave";
+    const edited = "Draft content preserved by saving before leaving";
     const messages: string[] = [];
     page.on("dialog", async (dialog) => {
       messages.push(dialog.type());
@@ -970,6 +968,25 @@ test.describe("unsaved navigation", () => {
       .getByTestId("sidebar-workspace-navigation")
       .getByRole("link", { name: "Posts", exact: true })
       .click();
+    const leave = page.getByTestId("unsaved-changes-dialog");
+    await expect(leave).toBeVisible();
+    await leave.getByRole("button", { name: "Stay", exact: true }).click();
+    await expect(input).toHaveText(edited, { useInnerText: true });
+    await page
+      .getByTestId("sidebar-workspace-navigation")
+      .getByRole("link", { name: "Posts", exact: true })
+      .click();
+    let rejectSave = true;
+    await page.route(`**/api/v1/publications/${publication.id}`, (route) =>
+      rejectSave && route.request().method() === "PUT"
+        ? route.fulfill({ status: 422, json: { detail: "Draft write failed temporarily." } })
+        : route.continue(),
+    );
+    await leave.getByRole("button", { name: "Save and leave", exact: true }).click();
+    await expect(leave.getByRole("alert")).toContainText("Draft write failed temporarily.");
+    await expect(input).toHaveText(edited, { useInnerText: true });
+    rejectSave = false;
+    await leave.getByRole("button", { name: "Save and leave", exact: true }).click();
     await expect(page).toHaveURL(/\/publications$/);
     const response = await request.get(`/api/v1/publications/${publication.id}`, {
       headers: { Authorization: `Bearer ${auth.token}` },
@@ -979,6 +996,15 @@ test.describe("unsaved navigation", () => {
     expect(stored.source_text).toBe(edited);
     expect(stored.revision).toBeGreaterThan(publication.revision);
     expect(messages).toEqual([]);
+    await page.goto(editorURL);
+    await expect(input).toHaveText(edited, { useInnerText: true });
+    await input.fill("Deliberately discarded text");
+    await page
+      .getByTestId("sidebar-workspace-navigation")
+      .getByRole("link", { name: "Posts", exact: true })
+      .click();
+    await leave.getByRole("button", { name: "Discard changes", exact: true }).click();
+    await expect(page).toHaveURL(/\/publications$/);
     await page.goto(editorURL);
     await expect(input).toHaveText(edited, { useInnerText: true });
   });
@@ -1134,7 +1160,7 @@ test.describe("activity recovery", () => {
     await page
       .getByRole("textbox", { name: "Post text" })
       .fill("Schedule in the workspace timezone.");
-    await clickComposerDeliveryAction(page, "Schedule");
+    await page.getByRole("button", { name: "Schedule", exact: true }).click();
     const dialog = page.getByTestId("schedule-dialog-shell");
     await expect(dialog).toContainText("America/New_York");
     await dialog.getByLabel("Schedule time").fill("2099-07-21T09:00");

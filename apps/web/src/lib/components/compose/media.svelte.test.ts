@@ -6,7 +6,7 @@ import { ComposerMedia } from './media.svelte';
 type Host = ConstructorParameters<typeof ComposerMedia>[0];
 type Capability = {
 	output_profile: string;
-	media: { max_image_size_bytes: number };
+	media: { max_image_size_bytes: number; max_count?: number; allowed_mimes?: string[] };
 	issues: { code: string; media_id: string }[];
 };
 
@@ -17,7 +17,7 @@ function setup(overrides: { isSubmitting?: boolean; composerDestroyed?: boolean 
 	const resolvedCapabilities = {
 		bsky: {
 			output_profile: 'bluesky',
-			media: { max_image_size_bytes: 2000 },
+			media: { max_image_size_bytes: 2000, max_count: 4, allowed_mimes: ['image/jpeg'] },
 			issues: [{ code: 'media_size', media_id: 'big' }]
 		} as Capability
 	};
@@ -111,7 +111,7 @@ it('does not retry a failed fit until the media or limits change', async () => {
 	expect(post).toHaveBeenCalledTimes(1);
 	expect(host.getVariantMediaIds('bsky', 'p1')).toBeUndefined();
 
-	resolvedCapabilities.bsky.media = { max_image_size_bytes: 1500 };
+	resolvedCapabilities.bsky.media.max_image_size_bytes = 1500;
 	expect(media.nextAutoFit()).toEqual({ account, mediaId: 'big' });
 });
 
@@ -159,4 +159,37 @@ it('does not treat a fit of a user-chosen media set as derived', async () => {
 
 	expect(host.getVariantMediaIds('bsky', 'p1')).toEqual(['small']);
 	expect(media.isFitDerived('bsky', 'p1')).toBe(false);
+});
+
+it('does not prepare an image for a video-only format even if the image is oversized', async () => {
+	const { host, media, resolvedCapabilities } = setup();
+	resolvedCapabilities.bsky.output_profile = 'facebook.reel';
+	resolvedCapabilities.bsky.media.allowed_mimes = ['video/mp4'];
+	resolvedCapabilities.bsky.issues = [
+		{ code: 'media_mime', media_id: 'big' },
+		{ code: 'media_size', media_id: 'big' }
+	];
+
+	await media.autoFitNext();
+
+	expect(post).not.toHaveBeenCalled();
+	expect(host.posts[0].mediaIds).toEqual(['big']);
+});
+
+it('keeps compatible photos intact when a Facebook Page Photo has a non-fixable issue', async () => {
+	const { host, media, resolvedCapabilities } = setup();
+	resolvedCapabilities.bsky.output_profile = 'facebook.photo';
+	resolvedCapabilities.bsky.media = {
+		max_image_size_bytes: 10_000,
+		max_count: 10,
+		allowed_mimes: ['image/jpeg', 'image/png']
+	};
+	resolvedCapabilities.bsky.issues = [{ code: 'media_audio_required', media_id: 'big' }];
+	host.posts[0].mediaIds = ['big', 'second'];
+	media.mediaMimeTypes.set('second', 'image/png');
+
+	await media.autoFitNext();
+
+	expect(post).not.toHaveBeenCalled();
+	expect(host.posts[0].mediaIds).toEqual(['big', 'second']);
 });

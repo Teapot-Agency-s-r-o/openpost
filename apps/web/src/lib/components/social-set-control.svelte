@@ -146,10 +146,44 @@
 	let pickerOpen = $state(false);
 	let pickerSearch = $state('');
 	let explicitDestinationChoice = false;
-	const visibleSets = $derived(sets.filter((set) => matchesAccountSearch(set.name, pickerSearch)));
-	$effect(() => {
-		if (!pickerOpen) pickerSearch = '';
+	let expandedSetIds = $state<string[]>([]);
+	function groupAccounts(set: SocialSet): SocialAccount[] {
+		return (set.accounts ?? []).flatMap((membership) => {
+			const account = accounts.find((candidate) => candidate.id === membership.social_account_id);
+			return account ? [account] : [];
+		});
+	}
+	function accountSearchText(account: SocialAccount): string {
+		return `${accountLabel(account)} ${account.account_username} ${getPlatformName(account.platform)}`;
+	}
+	const visibleSets = $derived(
+		sets.filter(
+			(set) =>
+				matchesAccountSearch(set.name, pickerSearch) ||
+				(mode === 'destinations' &&
+					groupAccounts(set).some((account) =>
+						matchesAccountSearch(accountSearchText(account), pickerSearch)
+					))
+		)
+	);
+	const ungroupedAccounts = $derived.by(() => {
+		if (mode === 'filter') return accounts;
+		const grouped = new Set(
+			sets.flatMap((set) => (set.accounts ?? []).map((membership) => membership.social_account_id))
+		);
+		return accounts.filter((account) => !grouped.has(account.id));
 	});
+	$effect(() => {
+		if (!pickerOpen) {
+			pickerSearch = '';
+			expandedSetIds = [];
+		}
+	});
+	function toggleGroup(id: string) {
+		expandedSetIds = expandedSetIds.includes(id)
+			? expandedSetIds.filter((candidate) => candidate !== id)
+			: [...expandedSetIds, id];
+	}
 	let pendingCustomAccount = $state<SocialAccount | null>(null);
 	let customAccountConfirmOpen = $state(false);
 	let loadSequence = 0;
@@ -736,6 +770,30 @@
 	}
 </script>
 
+{#snippet accountRow(account: SocialAccount)}
+	{@const issues = accountIssues[account.id] ?? []}
+	<AccountPickerRow
+		name={accountLabel(account)}
+		platform={account.platform}
+		avatarUrl={account.account_avatar_url}
+		detail={issues.length === 0
+			? ''
+			: issues.length === 1
+				? m.compose_social_set_issue_one()
+				: m.compose_social_set_issue_other({ count: issues.length })}
+		selected={selectedAccountIds.includes(account.id)}
+		disabled={disabled || !onToggle}
+		{issues}
+		constraint={accountConstraints[account.id]}
+		custom={customAccountIds.includes(account.id)}
+		customLabel={m.compose_custom_state()}
+		onToggle={() => requestAccountToggle(account)}
+		checkboxPosition="end"
+		class="gap-2.5 rounded-md px-2 py-1.5 hover:bg-accent"
+		data-testid="composer-account-row"
+	/>
+{/snippet}
+
 <div class="min-w-0" data-testid="social-set-control">
 	<Popover.Root bind:open={pickerOpen}>
 		<Popover.Trigger>
@@ -745,7 +803,7 @@
 					type="button"
 					variant="outline"
 					size="sm"
-					class="h-11 max-w-[min(22rem,70vw)] gap-2 px-2.5 md:h-9"
+					class="h-11 max-w-full gap-2 px-2.5 md:h-9 md:max-w-[22rem]"
 					aria-label={`${mode === 'filter' ? m.analytics_account_filter() : m.common_accounts()}: ${mode === 'filter' ? destinationLabel : destinationAccessibleValue}`}
 					disabled={disabled || (loading && accounts.length === 0 && sets.length === 0)}
 					data-testid="composer-account-control"
@@ -856,81 +914,85 @@
 				{#if visibleSets.length > 0}
 					<div class="border-t py-1" role="group" aria-label={m.social_set_select()}>
 						{#each visibleSets as set (set.id)}
-							<button
-								type="button"
-								class="flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-accent"
-								onclick={() => selectSet(set.id)}
-								aria-pressed={selectedSetId === set.id}
-								{disabled}
-							>
-								<span class="min-w-0 flex-1 truncate">{set.name}</span>
-								{#if set.is_default}
-									<span
-										class="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
-										>{m.social_set_default()}</span
-									>
-								{/if}
-								<span class="isolate flex shrink-0 items-center -space-x-1" aria-hidden="true">
-									{#each (set.accounts ?? []).slice(0, 4) as membership (membership.social_account_id)}
-										{@const account = accounts.find(
-											(candidate) => candidate.id === membership.social_account_id
-										)}
-										{#if account}
-											<SocialAccountAvatar
-												name={accountLabel(account)}
-												platform={account.platform}
-												avatarUrl={account.account_avatar_url}
-												size="sm"
-												class="ring-1 ring-popover"
-											/>
-										{/if}
-									{/each}
-									{#if (set.accounts ?? []).length > 4}
-										<span class="z-10 ms-2 text-xs font-medium text-muted-foreground"
-											>+{(set.accounts ?? []).length - 4}</span
+							{@const members = groupAccounts(set)}
+							{@const selectedMembers = members.filter((account) =>
+								selectedAccountIds.includes(account.id)
+							).length}
+							{@const expanded = expandedSetIds.includes(set.id) || Boolean(pickerSearch.trim())}
+							<div class="flex items-center gap-1">
+								<button
+									type="button"
+									class="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-accent disabled:opacity-50"
+									onclick={() => selectSet(set.id)}
+									aria-label={set.name}
+									aria-pressed={mode === 'filter'
+										? selectedSetId === set.id
+										: selectedMembers > 0 && selectedMembers < members.length
+											? 'mixed'
+											: selectedMembers > 0}
+									disabled={disabled || (mode === 'destinations' && members.length === 0)}
+								>
+									<span class="min-w-0 flex-1 truncate">{set.name}</span>
+									{#if set.is_default}
+										<span
+											class="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
 										>
+											{m.social_set_default()}
+										</span>
 									{/if}
-								</span>
-								{#if selectedSetId === set.id}<ThemeIcon role="check" class="size-4" />{/if}
-							</button>
+									{#if mode === 'destinations'}
+										<span class="shrink-0 text-xs text-muted-foreground tabular-nums">
+											{m.media_picker_selected_count({
+												selected: selectedMembers,
+												maximum: members.length
+											})}
+										</span>
+									{:else if selectedSetId === set.id}
+										<ThemeIcon role="check" class="size-4" />
+									{/if}
+								</button>
+								{#if mode === 'destinations' && members.length > 0}
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon"
+										class="size-11 shrink-0"
+										aria-expanded={expanded}
+										aria-label={m.compose_group_channels({ group: set.name })}
+										onclick={() => toggleGroup(set.id)}
+									>
+										<ThemeIcon role={expanded ? 'chevron-up' : 'chevron-down'} class="size-4" />
+									</Button>
+								{/if}
+							</div>
+							{#if mode === 'destinations' && expanded && members.length > 0}
+								<div class="ms-2 border-s ps-1">
+									<AccountPickerList
+										accounts={members}
+										query={matchesAccountSearch(set.name, pickerSearch) ? '' : pickerSearch}
+										showSearch={false}
+										bounded={false}
+										searchText={accountSearchText}
+										children={accountRow}
+									/>
+								</div>
+							{/if}
 						{/each}
 					</div>
 				{/if}
 
-				<div class="border-t py-1" role="group" aria-label={m.common_accounts()}>
-					<AccountPickerList
-						{accounts}
-						query={pickerSearch}
-						showSearch={false}
-						bounded={false}
-						searchText={(account) =>
-							`${accountLabel(account)} ${account.account_username} ${getPlatformName(account.platform)}`}
-					>
-						{#snippet children(account)}
-							{@const issues = accountIssues[account.id] ?? []}
-							<AccountPickerRow
-								name={accountLabel(account)}
-								platform={account.platform}
-								avatarUrl={account.account_avatar_url}
-								detail={issues.length === 0
-									? ''
-									: issues.length === 1
-										? m.compose_social_set_issue_one()
-										: m.compose_social_set_issue_other({ count: issues.length })}
-								selected={selectedAccountIds.includes(account.id)}
-								disabled={disabled || !onToggle}
-								{issues}
-								constraint={accountConstraints[account.id]}
-								custom={customAccountIds.includes(account.id)}
-								customLabel={m.compose_custom_state()}
-								onToggle={() => requestAccountToggle(account)}
-								checkboxPosition="end"
-								class="gap-2.5 rounded-md px-2 py-1.5 hover:bg-accent"
-								data-testid="composer-account-row"
-							/>
-						{/snippet}
-					</AccountPickerList>
-				</div>
+				{#if ungroupedAccounts.length > 0 || !sets.length}
+					<div class="border-t py-1" role="group" aria-label={m.common_accounts()}>
+						<AccountPickerList
+							accounts={ungroupedAccounts}
+							query={pickerSearch}
+							showSearch={false}
+							bounded={false}
+							searchText={accountSearchText}
+							children={accountRow}
+						/>
+					</div>
+				{/if}
 			</div>
 
 			{#if mode !== 'filter'}

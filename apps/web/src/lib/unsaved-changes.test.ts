@@ -41,6 +41,27 @@ describe('UnsavedChangesContext', () => {
 		expect(discard).toHaveBeenCalledOnce();
 	});
 
+	it('keeps the editor open after a save failure and leaves only after a retry saves', async () => {
+		const save = vi
+			.fn<() => Promise<string | null>>()
+			.mockRejectedValueOnce(new Error('save interrupted'))
+			.mockResolvedValueOnce(null);
+		const discard = vi.fn();
+		const changes = new UnsavedChangesContext();
+		changes.set('composer', true, 'Unsaved post changes', { onSave: save, onDiscard: discard });
+
+		const navigation = changes.confirmDiscard();
+		expect(changes.request?.canSave).toBe(true);
+		await changes.saveAndLeave();
+		expect(changes.request?.saving).toBe(false);
+		expect(changes.request?.error).toBeTruthy();
+		await changes.saveAndLeave();
+
+		await expect(navigation).resolves.toBe(true);
+		expect(changes.request).toBeNull();
+		expect(discard).not.toHaveBeenCalled();
+	});
+
 	it('blocks discard while a non-discardable operation is running', async () => {
 		const changes = new UnsavedChangesContext();
 		changes.set('settings', true, 'Unsaved settings');

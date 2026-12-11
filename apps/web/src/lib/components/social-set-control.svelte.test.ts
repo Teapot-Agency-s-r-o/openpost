@@ -30,6 +30,43 @@ describe('Social Set request ownership', () => {
 		readWorkspaces.length = 0;
 	});
 
+	it('expands client channels and distinguishes a partial selection from applying the whole set', async () => {
+		const existing = socialSet('workspace-a');
+		existing.accounts = [
+			{ social_account_id: 'photo', platform: 'instagram', display_order: 0 },
+			{
+				social_account_id: 'page',
+				platform: 'facebook',
+				display_order: 1,
+				default_output_profile: 'facebook.page_photo'
+			}
+		];
+		queryClient.setQueryData(openPostQueryKeys.socialSets('workspace-a'), [existing]);
+		const onToggle = vi.fn();
+		const onApply = vi.fn();
+		const screen = await render(SocialSetControl, {
+			workspaceId: 'workspace-a',
+			accounts: [
+				socialAccount('photo', 'instagram', 'client'),
+				socialAccount('page', 'facebook', 'client'),
+				socialAccount('elsewhere', 'bluesky', 'other')
+			],
+			selectedAccountIds: ['photo'],
+			onApply,
+			onToggle
+		});
+		await screen.getByTestId('composer-account-control').click();
+		const group = screen.getByRole('button', { name: existing.name, exact: true });
+		await expect.element(group).toHaveAttribute('aria-pressed', 'mixed');
+		await screen.getByRole('button', { name: `Channels in ${existing.name}` }).click();
+		await screen.getByRole('checkbox', { name: /client, Facebook/ }).click();
+		expect(onToggle).toHaveBeenCalledOnce();
+		expect(onToggle.mock.calls[0]?.[0]).toMatchObject({ id: 'page' });
+		await expect.element(screen.getByRole('checkbox', { name: /other, Bluesky/ })).toBeVisible();
+		await group.click();
+		expect(onApply).toHaveBeenCalledWith(existing);
+	});
+
 	it('keeps and edits account defaults when a Social Set is saved', async () => {
 		const existing = socialSet('workspace-a');
 		existing.accounts = [

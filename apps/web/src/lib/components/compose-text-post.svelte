@@ -100,6 +100,7 @@
 	import SocialSetControl from './social-set-control.svelte';
 	import ComposerRequiredFields from './composer-required-fields.svelte';
 	import ComposerPublishActions from './composer-publish-actions.svelte';
+	import PublicationReviewControl from './publication-review-control.svelte';
 	import ComposerEditActions from './composer-edit-actions.svelte';
 	import ComposerAIActionButton from './composer-ai-action-button.svelte';
 	import ComposerVoiceChip from './compose/composer-voice-chip.svelte';
@@ -568,7 +569,7 @@
 	let wideLayout = $state(false);
 
 	$effect(() => {
-		const query = window.matchMedia('(min-width: 1280px)');
+		const query = window.matchMedia('(min-width: 1120px)');
 		const update = () => (wideLayout = query.matches);
 		update();
 		query.addEventListener('change', update);
@@ -636,7 +637,7 @@
 	let saveOperationSequence = 0;
 	let composerSession: ComposerSession | null = null;
 	let unsubscribeComposerSession: (() => void) | null = null;
-	let allowNavigationOnce = false;
+	let pendingDraftSave: Promise<string | null> | null = null;
 
 	let selectedDate = $state<CalendarDate | undefined>(undefined);
 	let selectedTime = $state<string | null>(null);
@@ -851,10 +852,24 @@
 	$effect(() => {
 		unsavedChanges?.set(
 			unsavedChangesKey,
-			!loadingWorkspaces && !autoSavesDraft && composerWorkspaceStateDirty,
-			m.compose_leave_without_saving(),
-			// Workspace changes already have a save/discard/stay flow.
-			{ guardWorkspaceSwitch: false }
+			!loadingWorkspaces && composerWorkspaceStateDirty,
+			hasPendingPasteMediaUploads
+				? composerMedia.pasteMediaUploadBlocker()
+				: isSaving
+					? m.compose_leave_saving()
+					: m.compose_leave_without_saving(),
+			{
+				// Workspace changes have their own save/discard/stay flow.
+				guardWorkspaceSwitch: false,
+				discardable: !isSaving && !hasPendingPasteMediaUploads,
+				onPrompt: () => {
+					clearAutoSaveTimer();
+					void backUpUnsavedDraft(get(auth).user?.id ?? '', selectedWorkspaceId, publicationId);
+				},
+				onStay: scheduleAutoSave,
+				onDiscard: discardUnsavedTextDraft,
+				onSave: saveBeforeNavigation
+			}
 		);
 		return () => unsavedChanges?.clear(unsavedChangesKey);
 	});
@@ -2642,7 +2657,11 @@
 
 	onMount(() => {
 		const handleVisibilityChange = () => {
-			if (document.visibilityState === 'hidden') void flushPendingTextDraft();
+			if (document.visibilityState === 'hidden' && composerWorkspaceStateDirty) {
+				const actor = get(auth).user?.id ?? '';
+				void backUpUnsavedDraft(actor, selectedWorkspaceId, publicationId);
+				if (!unsavedChanges?.request) void flushPendingTextDraft();
+			}
 		};
 		const handlePageHide = () => {
 			composerDestroyed = true;
@@ -2704,34 +2723,7 @@
 
 	beforeNavigate((navigation) => {
 		if (navigation.shallow && navigation.type === 'goto') return;
-
-		if (hasPendingPasteMediaUploads) {
-			navigation.cancel();
-			error = composerMedia.pasteMediaUploadBlocker();
-			return;
-		}
-		if (allowNavigationOnce) {
-			allowNavigationOnce = false;
-			invalidatePendingComposerRequests();
-			return;
-		}
-		if (
-			!navigation.to?.url ||
-			!autoSavesDraft ||
-			!hasContent ||
-			getSaveSnapshot() === lastSavedSnapshot ||
-			draftConflict
-		) {
-			invalidatePendingComposerRequests();
-			return;
-		}
-		const target = `${navigation.to.url.pathname}${navigation.to.url.search}${navigation.to.url.hash}`;
-		navigation.cancel();
-		void flushPendingTextDraft().then((saved) => {
-			if (!saved) return;
-			allowNavigationOnce = true;
-			return goto(resolveAppPath(target));
-		});
+		if (!composerWorkspaceStateDirty) invalidatePendingComposerRequests();
 	});
 
 	$effect(() => {
@@ -3226,13 +3218,13 @@
 	}
 
 	function scheduleAutoSave() {
-		if (!autoSavesDraft) return;
-		if (autoSaveTimer) clearTimeout(autoSaveTimer);
+		if (!autoSavesDraft || unsavedChanges?.request || draftConflict) return;
+		clearAutoSaveTimer();
 		autoSaveTimer = setTimeout(() => {
-			if (!hasContent) return;
+			if ((!hasContent && !publicationId) || unsavedChanges?.request) return;
 			const snapshot = getSaveSnapshot();
 			if (snapshot !== lastSavedSnapshot) {
-				saveDraft();
+				void saveDraft({ allowEmpty: Boolean(publicationId) });
 			}
 		}, 2000);
 	}
@@ -3244,7 +3236,15 @@
 			allowEmpty?: boolean;
 		} = {}
 	): Promise<string | null> {
-		return saveDraftNow(options);
+		// Track the entire save, including session initialization and the caller's
+		// saved snapshot. The session's queue starts after those steps.
+		const previous = pendingDraftSave;
+		const pending = previous ? previous.then(() => saveDraftNow(options)) : saveDraftNow(options);
+		pendingDraftSave = pending;
+		void pending.finally(() => {
+			if (pendingDraftSave === pending) pendingDraftSave = null;
+		});
+		return pending;
 	}
 
 	function saveMutationViewIsCurrent(
@@ -3445,38 +3445,45 @@
 	}
 
 	let reviewBaseline: { id: string; workspaceId: string; snapshot: string } | undefined;
-	async function applyClientReview(post: Publication) {
-		if (
-			composerDestroyed ||
-			!reviewBaseline ||
-			post.id !== publicationId ||
-			post.id !== reviewBaseline.id ||
-			selectedWorkspaceId !== reviewBaseline.workspaceId ||
-			getSaveSnapshot() !== reviewBaseline.snapshot
-		)
-			throw new UserFacingError(m.compose_ai_build_failed());
-		await initializeFromPublication(post);
-		reviewBaseline = { id: post.id, workspaceId: selectedWorkspaceId, snapshot: getSaveSnapshot() };
+	function clientReviewPreparationIsCurrent(): boolean {
+		return (
+			!composerDestroyed &&
+			reviewBaseline?.id === publicationId &&
+			reviewBaseline?.workspaceId === selectedWorkspaceId &&
+			reviewBaseline?.snapshot === getSaveSnapshot()
+		);
 	}
+
+	async function applyClientReview(post: Publication) {
+		if (post.id !== publicationId || composerDestroyed) return;
+		if (clientReviewPreparationIsCurrent()) {
+			await initializeFromPublication(post);
+			reviewBaseline = {
+				id: post.id,
+				workspaceId: selectedWorkspaceId,
+				snapshot: getSaveSnapshot()
+			};
+		} else {
+			reviewState = post.review_state ?? '';
+		}
+	}
+
 	async function prepareClientReview(): Promise<Publication> {
-		clearAutoSaveTimer();
-		if (!(await flushPendingTextDraft())) throw new UserFacingError(m.compose_save_draft_failed());
-		const id = publicationId || (await saveDraft({ allowEmpty: true }));
+		reviewBaseline = undefined;
+		const workspaceId = selectedWorkspaceId;
+		const uploadBlocker = composerMedia.pasteMediaUploadBlocker();
+		if (uploadBlocker) throw new UserFacingError(uploadBlocker);
+		if (!(await flushPendingTextDraft()))
+			throw new UserFacingError(draftConflict?.detail || error || m.compose_save_draft_failed());
+		const id = publicationId;
 		if (!id) throw new UserFacingError(m.compose_save_draft_failed());
-		const baseline = { id, workspaceId: selectedWorkspaceId, snapshot: getSaveSnapshot() };
-		const post = await queryClient.query({
-			...publicationDetailQueryOptions(queryAPI, baseline.workspaceId, id),
-			staleTime: 0
-		});
-		if (!post) throw new UserFacingError(m.compose_save_draft_failed());
-		if (
-			composerDestroyed ||
-			publicationId !== id ||
-			selectedWorkspaceId !== baseline.workspaceId ||
-			getSaveSnapshot() !== baseline.snapshot
-		)
-			throw new UserFacingError(m.compose_ai_build_failed());
+		const baseline = { id, workspaceId, snapshot: lastSavedSnapshot };
+		const post = await queryAPI.getPublication(workspaceId, id, new AbortController().signal);
 		reviewBaseline = baseline;
+		if (!clientReviewPreparationIsCurrent() || post.revision !== revision) {
+			reviewBaseline = undefined;
+			throw new UserFacingError(m.compose_review_draft_changed());
+		}
 		return post;
 	}
 
@@ -3506,16 +3513,34 @@
 				error = toUserMessage(cause, m.compose_save_draft_failed());
 			}
 		}
+		const running = pendingDraftSave;
+		if (running && !(await running)) return false;
 		if (
 			flushed &&
 			autoSavesDraft &&
-			hasContent &&
+			(hasContent || publicationId) &&
 			getSaveSnapshot() !== lastSavedSnapshot &&
 			!draftConflict
 		) {
-			await saveDraft();
+			await saveDraft({ allowEmpty: Boolean(publicationId) });
 		}
 		return flushed && !draftConflict && getSaveSnapshot() === lastSavedSnapshot;
+	}
+
+	async function saveBeforeNavigation(): Promise<string | null> {
+		const saved = autoSavesDraft ? await flushPendingTextDraft() : await saveEditedPost(false);
+		return saved ? null : draftConflict?.detail || error || m.compose_save_draft_failed();
+	}
+
+	async function discardUnsavedTextDraft() {
+		clearAutoSaveTimer();
+		invalidatePendingComposerRequests();
+		await removeUnsavedDraft(get(auth).user?.id ?? '', selectedWorkspaceId, publicationId);
+	}
+
+	async function saveDraftFromToolbar() {
+		clearAutoSaveTimer();
+		if (await flushPendingTextDraft()) success = m.compose_draft_saved();
 	}
 
 	async function deleteDraft(): Promise<DestructiveActionOutcome> {
@@ -5119,7 +5144,13 @@
 {#snippet publishActions(className?: string)}
 	<ComposerPublishActions
 		class={className}
-		scheduleLabel={formatScheduledDisplay()}
+		scheduleLabel={m.compose_schedule()}
+		saveDraftLabel={m.compose_save_draft()}
+		onSaveDraft={saveDraftFromToolbar}
+		canSaveDraft={Boolean(selectedWorkspaceId) &&
+			(hasContent || Boolean(publicationId)) &&
+			!hasPendingPasteMediaUploads &&
+			!draftConflict}
 		quickScheduleLabel={selectedDate && selectedTime
 			? m.compose_schedule_selected_time({ schedule: formatScheduledDisplay() })
 			: queueSlotLabel
@@ -5143,8 +5174,23 @@
 		onDelete={publicationId ? requestDraftDelete : undefined}
 		blockedReasons={primaryBlockedReasons}
 		shortcutHint={formatShortcut('mod+shift+enter')}
-		onBlocked={focusFirstBlocker}
-	/>
+	>
+		{#snippet reviewAction()}
+			<PublicationReviewControl
+				workspaceId={selectedWorkspaceId}
+				{publicationId}
+				{reviewState}
+				toolbar
+				disabled={isSubmitting ||
+					(!hasContent && !publicationId) ||
+					hasPendingPasteMediaUploads ||
+					Boolean(draftConflict)}
+				prepare={prepareClientReview}
+				canUsePrepared={clientReviewPreparationIsCurrent}
+				onChanged={applyClientReview}
+			/>
+		{/snippet}
+	</ComposerPublishActions>
 {/snippet}
 
 {#if ConnectDialog}
@@ -5177,7 +5223,7 @@
 	{/if}
 	{#if !desktopComposerControls.current}
 		<div
-			class="sticky top-0 z-20 border-b bg-background/94 px-3 py-1.5 backdrop-blur-md"
+			class="sticky top-0 z-20 shrink-0 border-b bg-background/94 px-3 py-1.5 backdrop-blur-md"
 			data-testid="mobile-composer-controls"
 			data-keyboard-collapse
 		>
@@ -5209,8 +5255,6 @@
 						{/snippet}
 					</Tip>
 				{/if}
-				{@render saveIndicator()}
-				{@render validationMenu()}
 				{#if sidePreviewAccount}
 					<Tip label={m.compose_show_preview()}>
 						{#snippet trigger(tipProps)}
@@ -5218,13 +5262,13 @@
 								{...tipProps}
 								type="button"
 								variant="ghost"
-								size="icon"
-								class="size-11 shrink-0 text-muted-foreground"
+								size="sm"
+								class="h-11 shrink-0 gap-1 text-muted-foreground"
 								onclick={() => showPreview()}
-								aria-label={m.compose_show_preview()}
 								data-testid="composer-phone-preview"
 							>
 								<ThemeIcon role="eye" class="size-4" />
+								{m.compose_preview()}
 							</Button>
 						{/snippet}
 					</Tip>
@@ -5244,6 +5288,22 @@
 						</Button>
 					{/snippet}
 				</Tip>
+			</div>
+			<div class="pt-1" data-testid="mobile-composer-action-bar">
+				<div class="flex flex-wrap items-center justify-between">
+					{@render saveIndicator()}
+					{@render validationMenu()}
+				</div>
+				<DestinationNoticeList
+					notices={publishNotices}
+					accountLabels={deliveryAccountLabels}
+					class="mb-1"
+				/>
+				{#if isEditMode && !autoSavesDraft}
+					{@render editActions('w-full')}
+				{:else}
+					{@render publishActions('w-full')}
+				{/if}
 			</div>
 		</div>
 	{:else}
@@ -5416,6 +5476,10 @@
 			tone="success"
 			dismissLabel={m.common_dismiss()}
 			onDismiss={() => (success = '')}
+			actionLabel={success === m.compose_draft_saved() ? m.compose_open_drafts() : undefined}
+			onAction={success === m.compose_draft_saved()
+				? () => void goto(resolveAppPath('/publications?tab=drafts'))
+				: undefined}
 		/>
 	{/if}
 	<p class="sr-only" role="status" aria-live="polite">{composerMedia.pasteMediaAnnouncement}</p>
@@ -5522,17 +5586,22 @@
 							/>
 						</div>
 						{#if activeVariantAccount}
-							{@const postingAs =
-								capabilityResolver.resolvedCapabilities[activeVariantAccount.id]?.posting_as}
+							{@const resolved = capabilityResolver.resolvedCapabilities[activeVariantAccount.id]}
+							{@const identity = [
+								resolved?.posting_as ? m.compose_posting_to({ name: resolved.posting_as }) : '',
+								accountUsesManualFormat(activeVariantAccount) ? '' : resolved?.label
+							]
+								.filter(Boolean)
+								.join(' · ')}
 							<div
 								class={[
 									'flex items-center pt-1',
-									postingAs ? 'justify-between gap-2' : 'justify-end'
+									identity ? 'justify-between gap-2' : 'justify-end'
 								]}
 							>
-								{#if postingAs}
-									<p class="min-w-0 truncate text-xs text-muted-foreground">
-										{m.compose_posting_to({ name: postingAs })}
+								{#if identity}
+									<p class="min-w-0 truncate text-xs text-muted-foreground" title={identity}>
+										{identity}
 									</p>
 								{/if}
 								<ComposerVariantToolbar
@@ -5678,8 +5747,39 @@
 				{#if activeVariantAccount}
 					{@const accountPreview = previewForAccount(activeVariantAccount)}
 					{@const post = activePost}
+					{@const formats = destinationFormatOptions(activeVariantAccount)}
+					{@const resolved = capabilityResolver.resolvedCapabilities[activeVariantAccount.id]}
 					{#key activeVariantAccount.id}
 						<div data-testid="composer-account-editor">
+							{#if accountUsesManualFormat(activeVariantAccount) && formats.length > 0}
+								<div class="mb-3 flex flex-wrap items-center gap-2">
+									<label for="composer-variant-format" class="text-sm font-medium">
+										{m.compose_variant_format()}
+									</label>
+									<AppSelect
+										id="composer-variant-format"
+										class="max-w-full"
+										ariaLabel={m.compose_variant_format()}
+										value={requestedOutputProfiles[activeVariantAccount.id] ||
+											resolved?.output_profile ||
+											''}
+										options={formats}
+										onValueChange={(value) => selectDestinationFormat(activeVariantAccount, value)}
+										disabled={isSaving || isSubmitting}
+									/>
+								</div>
+							{/if}
+							{#if resolved?.issues?.some((issue) => issue.code === 'media_mime' || issue.code === 'media_count')}
+								<InlineNotice
+									tone="error"
+									size="compact"
+									class="mb-3"
+									message={m.compose_variant_media_incompatible({
+										account: accountLabel(activeVariantAccount),
+										format: resolved.label
+									})}
+								/>
+							{/if}
 							<ComposerPreview
 								model={previewForAccount(activeVariantAccount)}
 								editor={{
@@ -5700,7 +5800,7 @@
 											? m.tip_media_limit_reached({ count: composerMediaLimit })
 											: ''}
 								<div class="flex flex-wrap items-center gap-2 py-2">
-									<Tip label={m.media_picker_add_media()} hint={mediaBlockedReason}>
+									<Tip label={m.compose_add_photo_video()} hint={mediaBlockedReason}>
 										{#snippet trigger(tipProps)}
 											<!-- A disabled button gets no pointer events, so the wrapper carries its tooltip. -->
 											<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -5711,12 +5811,14 @@
 											>
 												<Button
 													variant="ghost"
-													size="icon"
-													aria-label={m.media_picker_add_media()}
+													size="sm"
+													class="min-h-11 gap-1.5 md:min-h-8 [@media(pointer:coarse)]:min-h-11"
 													disabled={!!mediaBlockedReason}
 													onclick={() => openMediaPicker(activePostIndex)}
-													><ThemeIcon role="image" class="size-4" /></Button
 												>
+													<ThemeIcon role="image" class="size-4" />
+													{m.compose_add_photo_video()}
+												</Button>
 											</span>
 										{/snippet}
 									</Tip>
@@ -5963,7 +6065,7 @@
 													? 'opacity-100'
 													: 'pointer-events-none opacity-0'}"
 											>
-												<Tip label={m.media_picker_add_media()} hint={addMediaBlockedReason}>
+												<Tip label={m.compose_add_photo_video()} hint={addMediaBlockedReason}>
 													{#snippet trigger(tipProps)}
 														<!-- A disabled button gets no pointer events, so the wrapper carries its tooltip. -->
 														<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -5974,13 +6076,13 @@
 														>
 															<button
 																type="button"
-																class="flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 md:size-7"
+																class="flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 md:min-h-8 [@media(pointer:coarse)]:min-h-11"
 																disabled={!!addMediaBlockedReason}
 																aria-busy={pendingMediaUploads.length > 0}
 																onclick={() => openMediaPicker(i)}
-																aria-label={m.media_picker_add_media()}
 															>
-																<ThemeIcon role="image" class="h-3.5 w-3.5" />
+																<ThemeIcon role="image" class="size-3.5" />
+																{m.compose_add_photo_video()}
 															</button>
 														</span>
 													{/snippet}
@@ -6180,23 +6282,6 @@
 			</aside>
 		{/if}
 	</div>
-	{#if !desktopComposerControls.current}
-		<div
-			class="shrink-0 border-t bg-background/95 px-3 py-2 backdrop-blur-md"
-			data-testid="mobile-composer-action-bar"
-		>
-			<DestinationNoticeList
-				notices={publishNotices}
-				accountLabels={deliveryAccountLabels}
-				class="mb-2"
-			/>
-			{#if isEditMode && !autoSavesDraft}
-				{@render editActions('w-full')}
-			{:else}
-				{@render publishActions('w-full')}
-			{/if}
-		</div>
-	{/if}
 </div>
 
 {#snippet previewHeading(account: SocialAccount)}
@@ -6251,6 +6336,7 @@
 	workspaceId={selectedWorkspaceId}
 	{publicationId}
 	{reviewState}
+	showReview={!autoSavesDraft}
 	prepareReview={prepareClientReview}
 	onReviewChanged={applyClientReview}
 	bind:reviewRequested={clientReviewRequested}

@@ -33,6 +33,9 @@
 		publicationId = '',
 		reviewState = '',
 		prepare,
+		canUsePrepared,
+		toolbar = false,
+		disabled = false,
 		onChanged,
 		openRequest = $bindable(false)
 	}: {
@@ -40,6 +43,9 @@
 		publicationId?: string;
 		reviewState?: string;
 		prepare?: () => Promise<Publication>;
+		canUsePrepared?: () => boolean;
+		toolbar?: boolean;
+		disabled?: boolean;
 		onChanged: (post: Publication) => void | Promise<void>;
 		/** Set to true to open the review dialog; the control resets it once handled. */
 		openRequest?: boolean;
@@ -96,6 +102,8 @@
 			queryMutationSessionIsCurrent(session);
 	}
 	async function show() {
+		if (busy) return;
+		post = undefined;
 		const current = scope();
 		busy = true;
 		error = '';
@@ -124,6 +132,10 @@
 	}
 	async function send() {
 		if (!post || busy || !reviewerId) return;
+		if (canUsePrepared && !canUsePrepared()) {
+			error = m.compose_review_draft_changed();
+			return;
+		}
 		const target = post,
 			current = scope();
 		busy = true;
@@ -178,9 +190,23 @@
 </script>
 
 {#if reviewState || (canEdit && workspaceCtx.currentWorkspace?.client_reviews_enabled && clients.length)}
-	<Button type="button" variant="outline" size="sm" onclick={() => void show()}
-		>{reviewState ? stateLabel(reviewState) : m.review_send()}</Button
+	<Button
+		type="button"
+		variant="outline"
+		size="sm"
+		class={toolbar ? 'min-h-11 md:min-h-8 [@media(pointer:coarse)]:min-h-11' : undefined}
+		{disabled}
+		onclick={() => void show()}
 	>
+		{toolbar
+			? m.compose_send_for_approval()
+			: reviewState
+				? stateLabel(reviewState)
+				: m.review_send()}
+	</Button>
+	{#if toolbar && reviewState}
+		<span class="sr-only" role="status">{stateLabel(reviewState)}</span>
+	{/if}
 {/if}
 <Dialog.Root bind:open>
 	<Dialog.Content class="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-2xl">
@@ -243,7 +269,7 @@
 						>{m.review_note()}<Textarea bind:value={note} maxlength={4000} disabled={busy} /></label
 					>
 					<PublicationReviewPreview publication={post} accounts={accounts.data ?? []} />
-					<Button onclick={() => void send()} disabled={busy || !reviewerId}
+					<Button onclick={() => void send()} disabled={busy || !reviewerId || Boolean(error)}
 						>{m.review_send()}</Button
 					>
 				{:else if canEdit && post.status === 'scheduled'}<p class="text-sm">

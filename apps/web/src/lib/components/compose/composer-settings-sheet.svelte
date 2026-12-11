@@ -14,6 +14,7 @@
 		workspaceId: string;
 		publicationId: string;
 		reviewState: string;
+		showReview: boolean;
 		/** Saves the draft so the review link points at current content. */
 		prepareReview: () => Promise<Publication>;
 		onReviewChanged: (publication: Publication) => void | Promise<void>;
@@ -35,6 +36,7 @@
 		workspaceId,
 		publicationId,
 		reviewState,
+		showReview,
 		prepareReview,
 		onReviewChanged,
 		reviewRequested = $bindable(false),
@@ -98,16 +100,18 @@
 				{/if}
 			</div>
 		{/if}
-		<div class="px-5">
-			<PublicationReviewControl
-				{workspaceId}
-				{publicationId}
-				{reviewState}
-				prepare={prepareReview}
-				onChanged={onReviewChanged}
-				bind:openRequest={reviewRequested}
-			/>
-		</div>
+		{#if showReview}
+			<div class="px-5">
+				<PublicationReviewControl
+					{workspaceId}
+					{publicationId}
+					{reviewState}
+					prepare={prepareReview}
+					onChanged={onReviewChanged}
+					bind:openRequest={reviewRequested}
+				/>
+			</div>
+		{/if}
 		<div class="p-5">
 			<ComposerRepostControl
 				workspaceID={workspaceId}
