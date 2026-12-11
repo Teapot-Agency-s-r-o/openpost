@@ -197,6 +197,7 @@ type EmailMessage struct {
 	Locale      string
 	ButtonColor string
 	ButtonInk   string
+	BrandName   string
 }
 
 // EmailKindPostReviewBatch is the semantic kind of the "posts wait for your
@@ -206,6 +207,7 @@ const EmailKindPostReviewBatch = "post_review_batch"
 // EmailBranding is the instance-level look of localized notification emails.
 type EmailBranding struct {
 	Locale      string
+	BrandName   string
 	ButtonColor string
 	ButtonInk   string
 }
@@ -880,6 +882,7 @@ func (s *Service) handleImmediateEmail(ctx context.Context, job emailDeliveryJob
 		Locale:         s.branding.Locale,
 		ButtonColor:    s.branding.ButtonColor,
 		ButtonInk:      s.branding.ButtonInk,
+		BrandName:      s.branding.BrandName,
 	})
 	if err != nil && job.Classification == EmailClassificationRequired {
 		// Provider responses may echo action content. Required notifications can

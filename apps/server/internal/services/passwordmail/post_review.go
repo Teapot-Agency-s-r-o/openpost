@@ -88,7 +88,8 @@ var postReviewTemplate = template.Must(template.New("post-review").Parse(`<!doct
 <div style="display:none;max-height:0;overflow:hidden">{{.Intro}}</div>
 <div style="box-sizing:border-box;max-width:640px;margin:auto;padding:20px">
 <div style="box-sizing:border-box;padding:24px;border-radius:14px;background:#FFFFFF">
-<h1 style="margin:0 0 16px;font-size:24px;line-height:1.3">{{.Subject}}</h1>
+{{if .BrandName}}<p style="margin:0 0 20px;font-size:18px;font-weight:bold">{{.BrandName}}</p>
+{{end}}<h1 style="margin:0 0 16px;font-size:24px;line-height:1.3">{{.Subject}}</h1>
 <p style="margin:0 0 8px">{{.Intro}}</p>
 <p style="margin:0 0 24px">{{.Action}}</p>
 <table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:separate;margin:0 0 24px"><tr>
@@ -114,11 +115,11 @@ func postReviewBatchContent(message notifications.EmailMessage) (messageContent,
 	count := max(message.Count, 1)
 	lang, copy := reviewEmailLocale(message.Locale)
 	view := struct {
-		Lang, Subject, Intro, Action, Button, LinkHint, Prefs string
-		ActionURL, PreferencesURL                             string
-		ButtonColor, ButtonInk                                template.CSS
+		Lang, BrandName, Subject, Intro, Action, Button, LinkHint, Prefs string
+		ActionURL, PreferencesURL                                        string
+		ButtonColor, ButtonInk                                           template.CSS
 	}{
-		Lang: lang, Subject: copy.Subject(count), Intro: copy.Intro(count), Action: copy.Action,
+		Lang: lang, BrandName: strings.Join(strings.Fields(message.BrandName), " "), Subject: copy.Subject(count), Intro: copy.Intro(count), Action: copy.Action,
 		Button: copy.Button, LinkHint: copy.LinkHint, Prefs: copy.Prefs,
 		ActionURL: actionURL, PreferencesURL: preferencesURL,
 		ButtonColor: template.CSS(hexOrDefault(message.ButtonColor, defaultButtonColor)),
@@ -128,7 +129,11 @@ func postReviewBatchContent(message notifications.EmailMessage) (messageContent,
 	if err := postReviewTemplate.Execute(&htmlBody, view); err != nil {
 		return messageContent{}, fmt.Errorf("render post review email: %w", err)
 	}
-	parts := []string{view.Subject, view.Intro + " " + view.Action, view.Button + ":\n" + actionURL}
+	parts := []string{}
+	if view.BrandName != "" {
+		parts = append(parts, view.BrandName)
+	}
+	parts = append(parts, view.Subject, view.Intro+" "+view.Action, view.Button+":\n"+actionURL)
 	if preferencesURL != "" {
 		parts = append(parts, view.Prefs+":\n"+preferencesURL)
 	}

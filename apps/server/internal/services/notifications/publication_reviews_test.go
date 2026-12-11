@@ -32,7 +32,7 @@ func TestDailyDigestLinksEachItemToItsAbsoluteURL(t *testing.T) {
 func TestReviewBatchSendsOneLocalizedEmailForManyPostsAndStaysIdempotent(t *testing.T) {
 	db := notificationsTestDB(t)
 	sender := &recordingNotificationSender{}
-	branding := EmailBranding{Locale: "sk", ButtonColor: "#3BC1CA", ButtonInk: "#FFFFFF"}
+	branding := EmailBranding{Locale: "sk", BrandName: "Teapot", ButtonColor: "#3BC1CA", ButtonInk: "#FFFFFF"}
 	service := NewService(db, Options{EmailDelivery: sender, PublicURL: "https://app.example.com/", EmailBranding: branding})
 	reviewIDs := make([]string, 50)
 	for i := range reviewIDs {
@@ -57,6 +57,7 @@ func TestReviewBatchSendsOneLocalizedEmailForManyPostsAndStaysIdempotent(t *test
 	require.Equal(t, branding.Locale, message.Locale)
 	require.Equal(t, branding.ButtonColor, message.ButtonColor)
 	require.Equal(t, branding.ButtonInk, message.ButtonInk)
+	require.Equal(t, "Teapot", message.BrandName)
 	require.Equal(t, "https://app.example.com/review?workspace_id=workspace-1", message.ActionURL)
 }
 

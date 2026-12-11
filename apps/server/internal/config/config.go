@@ -133,6 +133,7 @@ type Config struct {
 	EmailFrom                 string
 	// EmailLocale, EmailButtonColor and EmailButtonInk shape the client review email.
 	EmailLocale                string
+	EmailBrandName             string
 	EmailButtonColor           string
 	EmailButtonInk             string
 	ResendAPIKey               string
@@ -358,6 +359,7 @@ func Load() *Config {
 		EmailProvider:              getEnvEnum("OPENPOST_EMAIL_PROVIDER", "", "smtp", "resend", "cloudflare"),
 		EmailFrom:                  strings.TrimSpace(getEnvDefault("OPENPOST_EMAIL_FROM", "")),
 		EmailLocale:                strings.ToLower(strings.TrimSpace(getEnvDefault("OPENPOST_EMAIL_LOCALE", "en"))),
+		EmailBrandName:             strings.Join(strings.Fields(getEnvDefault("OPENPOST_EMAIL_BRAND_NAME", "")), " "),
 		EmailButtonColor:           strings.TrimSpace(getEnvDefault("OPENPOST_EMAIL_BUTTON_COLOR", "#1F1B17")),
 		EmailButtonInk:             strings.TrimSpace(getEnvDefault("OPENPOST_EMAIL_BUTTON_INK", "#FFFFFF")),
 		ResendAPIKey:               getEnvDefault("OPENPOST_RESEND_API_KEY", ""),

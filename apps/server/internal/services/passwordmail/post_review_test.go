@@ -19,7 +19,7 @@ func reviewMessage(locale string, count int) notifications.EmailMessage {
 	return notifications.EmailMessage{
 		Recipient: "client@example.com", Kind: notifications.EmailKindPostReviewBatch, Count: count, Locale: locale,
 		ActionURL: reviewURL, PreferencesURL: "https://app.example.test/settings?tab=notifications",
-		ButtonColor: "#3BC1CA", ButtonInk: "#FFFFFF",
+		ButtonColor: "#3BC1CA", ButtonInk: "#FFFFFF", BrandName: "Teapot",
 	}
 }
 
@@ -124,6 +124,26 @@ func TestSMTPSendsTextAndHTMLAlternatives(t *testing.T) {
 	require.Equal(t, []string{"text/plain; charset=UTF-8", "text/html; charset=UTF-8"}, types)
 }
 
+func TestPostReviewEmailBrandHeader(t *testing.T) {
+	empty := reviewMessage("sk", 2)
+	empty.BrandName = ""
+	plain, err := notificationEmailContent(empty)
+	require.NoError(t, err)
+	require.NotContains(t, plain.HTML, "font-weight:bold\">Teapot")
+
+	message := reviewMessage("sk", 2)
+	content, err := notificationEmailContent(message)
+	require.NoError(t, err)
+	require.Contains(t, content.HTML, `<p style="margin:0 0 20px;font-size:18px;font-weight:bold">Teapot</p>`)
+	require.True(t, strings.HasPrefix(content.Text, "Teapot\n\nPríspevky čakajú"))
+
+	message.BrandName = `<script>x</script> & "Co"`
+	content, err = notificationEmailContent(message)
+	require.NoError(t, err)
+	require.NotContains(t, content.HTML, "<script>")
+	require.Contains(t, content.HTML, "&lt;script&gt;x&lt;/script&gt; &amp; &#34;Co&#34;")
+}
+
 // TestWriteReviewEmailSamples renders each email to files for visual review when
 // REVIEW_EMAIL_SAMPLE_DIR is set. It is skipped in normal runs.
 func TestWriteReviewEmailSamples(t *testing.T) {
@@ -136,7 +156,7 @@ func TestWriteReviewEmailSamples(t *testing.T) {
 		"sk-3-posts": reviewMessage("sk", 3), "sk-1-post": reviewMessage("sk", 1), "sk-250-posts": reviewMessage("sk", 250),
 		"en-3-posts": reviewMessage("en", 3), "en-default-colour": func() notifications.EmailMessage {
 			message := reviewMessage("en", 12)
-			message.ButtonColor, message.ButtonInk = "", ""
+			message.ButtonColor, message.ButtonInk, message.BrandName = "", "", ""
 			return message
 		}(),
 	}

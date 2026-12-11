@@ -617,7 +617,7 @@ func main() {
 	postImportService := postimportservice.NewService(db, tokenManager)
 	notificationService := notifications.NewService(db, notifications.Options{
 		EmailDelivery: authMailSender, Encryptor: tokenEncryptor, PublicURL: cfg.PublicURL,
-		EmailBranding: notifications.EmailBranding{Locale: cfg.EmailLocale, ButtonColor: cfg.EmailButtonColor, ButtonInk: cfg.EmailButtonInk},
+		EmailBranding: notifications.EmailBranding{Locale: cfg.EmailLocale, BrandName: cfg.EmailBrandName, ButtonColor: cfg.EmailButtonColor, ButtonInk: cfg.EmailButtonInk},
 	})
 	tokenManager.SetNotifications(notificationService)
 	accountPreflightService := accountpreflightservice.NewService(db, tokenManager, notificationService)
