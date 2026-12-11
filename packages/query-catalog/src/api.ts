@@ -1,5 +1,5 @@
 import type { components } from "@openpost/api-contract";
-import type { ActivityPublicationBucket, QueryPage } from "./keys";
+import type { ActivityPublicationFilters, ActivityPublicationScope, QueryPage } from "./keys";
 
 export type Publication = components["schemas"]["PublicationResponse"];
 export type Workspace = components["schemas"]["WorkspaceResponse"];
@@ -23,8 +23,11 @@ export interface OpenPostQueryAPI {
   ): Promise<Publication>;
   listActivityPublications(
     workspaceId: string,
-    bucket: ActivityPublicationBucket,
-    page: QueryPage & { readonly search?: string },
+    bucket: ActivityPublicationScope,
+    page: QueryPage & {
+      readonly search?: string;
+      readonly filters?: ActivityPublicationFilters;
+    },
     signal: AbortSignal,
   ): Promise<QueryPageResult<Publication>>;
   listCalendarPublications(
