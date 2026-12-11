@@ -153,6 +153,14 @@ func (i *InstagramAdapter) SearchPublishingOptions(ctx context.Context, accessTo
 }
 
 func (i *InstagramAdapter) GenerateAuthURL(state string) (string, map[string]string) {
+	return i.generateAuthURL(state, instagramScopes())
+}
+
+func (i *InstagramAdapter) GeneratePublishOnlyAuthURL(state string) (string, map[string]string) {
+	return i.generateAuthURL(state, []string{"instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement"})
+}
+
+func (i *InstagramAdapter) generateAuthURL(state string, scopes []string) (string, map[string]string) {
 	if i.instagramLogin {
 		return i.instagramLoginAuthURL(state), nil
 	}
@@ -172,7 +180,7 @@ func (i *InstagramAdapter) GenerateAuthURL(state string) (string, map[string]str
 		params.Set("override_default_response_type", "true")
 		return facebookOAuthBaseURL + "/" + i.graphVersion + "/dialog/oauth?" + params.Encode(), nil
 	}
-	params.Set("scope", strings.Join(instagramScopes(), ","))
+	params.Set("scope", strings.Join(scopes, ","))
 	params.Set("auth_type", "rerequest")
 	return facebookOAuthBaseURL + "/" + i.graphVersion + "/dialog/oauth?" + params.Encode(), nil
 }

@@ -66,11 +66,19 @@ func (f *FacebookAdapter) graphURL(path string) string {
 }
 
 func (f *FacebookAdapter) GenerateAuthURL(state string) (string, map[string]string) {
+	return f.generateAuthURL(state, facebookScopes())
+}
+
+func (f *FacebookAdapter) GeneratePublishOnlyAuthURL(state string) (string, map[string]string) {
+	return f.generateAuthURL(state, []string{"pages_show_list", "pages_read_engagement", "pages_manage_posts"})
+}
+
+func (f *FacebookAdapter) generateAuthURL(state string, scopes []string) (string, map[string]string) {
 	params := url.Values{}
 	params.Set(oauthParamClientID, f.clientID)
 	params.Set(oauthParamRedirectURI, f.redirectURI)
 	params.Set("response_type", oauthResponseType)
-	params.Set("scope", strings.Join(facebookScopes(), ","))
+	params.Set("scope", strings.Join(scopes, ","))
 	params.Set("state", state)
 	params.Set("auth_type", "rerequest")
 	return facebookOAuthBaseURL + "/" + f.graphVersion + "/dialog/oauth?" + params.Encode(), nil

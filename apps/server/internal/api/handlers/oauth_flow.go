@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -212,13 +213,28 @@ func (h *OAuthHandler) generateProviderAuthURL(
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to create oauth state")
 	}
-	authURL, _ := adapter.GenerateAuthURL(state)
+	authURL := providerAuthURLForWorkspace(adapter, state, input.WorkspaceID)
 	if authURL == "" {
 		return nil, huma.Error400BadRequest(fmt.Sprintf("%s does not support OAuth redirect", input.Platform))
 	}
 	resp := &GetAuthURLOutput{}
 	resp.Body.URL = authURL
 	return resp, nil
+}
+
+// providerAuthURLForWorkspace limits the optional Meta publishing mode to one
+// workspace. Other workspaces continue to request the adapter's default scopes.
+func providerAuthURLForWorkspace(adapter platform.Adapter, state, workspaceID string) string {
+	if workspaceID != "" && workspaceID == strings.TrimSpace(os.Getenv("OPENPOST_META_PUBLISH_ONLY_WORKSPACE_ID")) {
+		if meta, ok := adapter.(interface {
+			GeneratePublishOnlyAuthURL(string) (string, map[string]string)
+		}); ok {
+			authURL, _ := meta.GeneratePublishOnlyAuthURL(state)
+			return authURL
+		}
+	}
+	authURL, _ := adapter.GenerateAuthURL(state)
+	return authURL
 }
 
 func (h *OAuthHandler) generateXAuthURL(
