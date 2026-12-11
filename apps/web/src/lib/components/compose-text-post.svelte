@@ -97,8 +97,10 @@
 	import { getOptionalUnsavedChanges } from '#lib/unsaved-changes.svelte.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Textarea } from '#lib/components/ui/textarea/index.ts';
 	import SocialSetControl from './social-set-control.svelte';
 	import ComposerRequiredFields from './composer-required-fields.svelte';
+	import { activeRequiredDestinationFields } from './compose/required-destination-fields';
 	import ComposerPublishActions from './composer-publish-actions.svelte';
 	import PublicationReviewControl from './publication-review-control.svelte';
 	import ComposerEditActions from './composer-edit-actions.svelte';
@@ -132,7 +134,7 @@
 	import WorkspaceActivationCompletion from './workspace-activation-completion.svelte';
 	import { formatSocialAccountLabel, formatSocialAccountName } from '#lib/utils.ts';
 	import { getPlatformKey, getPlatformName } from '#lib/utils.ts';
-	import { CalendarDate, isEqualDay } from '@internationalized/date';
+	import { CalendarDate, isEqualDay, parseDate } from '@internationalized/date';
 	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
 	import { ui, type PendingPrompt, type RepurposeHandoff } from '#lib/stores/ui.svelte.ts';
 	import ReorderList from '#lib/components/reorder-list.svelte';
@@ -237,7 +239,10 @@
 	import { ComposerCapabilityResolver } from './compose/capability-resolver.svelte';
 	import ComposerAIWorkspace from './compose/composer-ai-workspace.svelte';
 	import ComposerSettingsSheet from './compose/composer-settings-sheet.svelte';
-	import * as Sheet from '#lib/components/ui/sheet/index.ts';
+	import { RadioGroup, RadioGroupItem } from '#lib/components/ui/radio-group/index.ts';
+	import ComposerStep from './composer-step.svelte';
+	import { Tabs, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
+	import ComposerLivePreview from './composer-live-preview.svelte';
 	import WorkspaceSwitchDialog from './compose/workspace-switch-dialog.svelte';
 	import { ComposerDestinationAction } from './compose/destination-action.svelte';
 	import DestinationActionDialog from './compose/destination-action-dialog.svelte';
@@ -576,8 +581,8 @@
 		return () => query.removeEventListener('change', update);
 	});
 
-	// Below the side preview's width the preview opens in a sheet instead of a separate window.
-	let compactPreviewOpen = $state(false);
+	// Below the side preview's width the form and the preview share one column and a switch picks which shows.
+	let composerPane = $state<'edit' | 'preview'>('edit');
 
 	function showPreview(account?: SocialAccount) {
 		if (wideLayout) {
@@ -586,7 +591,7 @@
 			return;
 		}
 		if (account) sidePreviewAccountId = account.id;
-		compactPreviewOpen = true;
+		composerPane = 'preview';
 	}
 
 	function toggleSidePreview() {
@@ -1172,9 +1177,115 @@
 			selectedAccounts[0] ??
 			null
 	);
+	const previewPaneShown = $derived(
+		!wideLayout && composerPane === 'preview' && Boolean(sidePreviewAccount)
+	);
 	const activeVariantIsUnsynced = $derived(
 		activeVariantAccountId ? variants.has(activeVariantAccountId) : false
 	);
+
+	// Channels where the author picks the post type (photo, reel, story...) themselves.
+	const typeAccounts = $derived(
+		selectedAccounts.filter(
+			(account) =>
+				accountUsesManualFormat(account) &&
+				!capabilityResolver.resolvedCapabilities[account.id]?.format_selection_required &&
+				destinationFormatOptions(account).length > 0
+		)
+	);
+
+	// The required-details box (format choices, boards...) shows itself only when something is missing.
+	const requiredFieldsShown = $derived(
+		!activeVariantAccountId &&
+			(activeRequiredDestinationFields(
+				selectedAccounts.map((account) => account.id),
+				capabilityResolver.resolvedCapabilities,
+				requiredValuesByAccount
+			).length > 0 ||
+				selectedAccounts.some((account) => {
+					const resolved = capabilityResolver.resolvedCapabilities[account.id];
+					return (
+						resolved?.format_selection_required ||
+						(resolved?.issues ?? []).some((issue) => issue.code === 'media_required')
+					);
+				}))
+	);
+
+	// "First comment" is one field for the whole post. It is written to every selected
+	// channel that supports it, and read back from the first one that has a value.
+	const firstCommentAccounts = $derived(
+		posts[0]
+			? selectedAccounts.filter((account) =>
+					visibleSettings(account, posts[0]).some(
+						(field) => field.key === 'first_comment' && !field.unavailable_reason
+					)
+				)
+			: []
+	);
+	function firstCommentFor(account: SocialAccount): string {
+		const post = posts[0];
+		if (!post || !firstCommentAccounts.some((candidate) => candidate.id === account.id)) return '';
+		return (
+			parseComposerSettingOptionalString(
+				segmentSettingsByPost[post.key]?.[account.id]?.first_comment
+			) ?? ''
+		);
+	}
+	const firstCommentValue = $derived(
+		firstCommentAccounts.map(firstCommentFor).find((value) => value !== '') ?? ''
+	);
+	function setFirstComment(value: string) {
+		for (const account of firstCommentAccounts)
+			updatePreviewSettings(account, 0, { first_comment: value });
+	}
+
+	// "When to publish": a date and time, or a draft with no date.
+	let whenChoice = $state<'schedule' | 'draft' | null>(null);
+	const whenMode = $derived(whenChoice ?? (selectedDate && selectedTime ? 'schedule' : 'draft'));
+	$effect(() => {
+		if (selectedDate && selectedTime) whenChoice = null;
+	});
+	function chooseWhen(value: string) {
+		if (value === 'draft') {
+			whenChoice = 'draft';
+			selectedDate = undefined;
+			selectedTime = null;
+			scheduleInputError = '';
+			scheduleAutoSave();
+			return;
+		}
+		whenChoice = 'schedule';
+		if (!selectedDate || !selectedTime) void fillNextSlot(false).then(() => scheduleAutoSave());
+	}
+	function changeWhenDate(value: string) {
+		scheduleInputError = '';
+		try {
+			selectedDate = value ? parseDate(value) : undefined;
+		} catch {
+			return;
+		}
+		scheduleAutoSave();
+	}
+	function changeWhenTime(value: string) {
+		scheduleInputError = '';
+		selectedTime = value || null;
+		scheduleAutoSave();
+	}
+	const composerStatusLabel = $derived.by(() => {
+		const state =
+			reviewState === 'pending'
+				? m.review_pending()
+				: reviewState === 'approved'
+					? m.review_approved()
+					: reviewState === 'changes_requested'
+						? m.review_changes_requested()
+						: m.compose_bar_draft();
+		const when =
+			selectedDate && selectedTime
+				? m.compose_bar_schedule({ schedule: formatScheduledDisplay() })
+				: m.compose_bar_no_schedule();
+		return `${state} ${when} · ${m.compose_bar_channels({ count: selectedAccounts.length })}`;
+	});
 	const editorTextIsYouTubeDescription = $derived(
 		activeVariantAccount
 			? getPlatformKey(activeVariantAccount.platform) === 'youtube'
@@ -5258,7 +5369,7 @@
 />
 
 <div
-	class="flex min-h-0 flex-1 flex-col overflow-hidden"
+	class="flex min-h-0 flex-1 flex-col overflow-hidden max-md:h-[calc(100dvh-3rem-env(safe-area-inset-top)-var(--mobile-bottom-nav-clearance))] max-md:flex-none"
 	data-testid="text-thread-composer-content"
 	bind:this={composerContentElement}
 >
@@ -5271,169 +5382,71 @@
 				: 'border-b px-3 py-3 sm:px-4'}
 		/>
 	{/if}
-	{#if !desktopComposerControls.current}
-		<div
-			class="sticky top-0 z-20 shrink-0 border-b bg-background/94 px-3 py-1.5 backdrop-blur-md"
-			data-testid="mobile-composer-controls"
-			data-keyboard-collapse
-		>
-			<div class="flex min-w-0 items-center gap-1">
-				<div class="min-w-0 flex-1">
-					{@render socialSetControl()}
-				</div>
-				{#if accountControlLoading}
-					<Tip label={m.compose_accounts_loading()}>
-						{#snippet trigger(tipProps)}
-							<!-- A disabled button gets no pointer events, so the wrapper carries its tooltip. -->
-							<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-							<span {...tipProps} tabindex="0" class="inline-flex shrink-0">
-								<Button
-									type="button"
-									variant="outline"
-									size="icon"
-									class="size-11 shrink-0"
-									disabled
-									aria-label={m.compose_accounts_loading()}
-									data-testid="composer-account-loading"
-								>
-									<ProtectedIcon
-										icon="loading"
-										class="size-4 animate-spin motion-reduce:animate-none"
-									/>
-								</Button>
-							</span>
-						{/snippet}
-					</Tip>
-				{/if}
-				{#if sidePreviewAccount}
-					<Tip label={m.compose_show_preview()}>
-						{#snippet trigger(tipProps)}
-							<Button
-								{...tipProps}
-								type="button"
-								variant="ghost"
-								size="sm"
-								class="h-11 shrink-0 gap-1 text-muted-foreground"
-								onclick={() => showPreview()}
-								data-testid="composer-phone-preview"
-							>
-								<ThemeIcon role="eye" class="size-4" />
-								{m.compose_preview()}
-							</Button>
-						{/snippet}
-					</Tip>
-				{/if}
-				<Tip label={m.compose_post_settings()}>
-					{#snippet trigger(tipProps)}
-						<Button
-							{...tipProps}
-							type="button"
-							variant="ghost"
-							size="icon"
-							class="size-11 shrink-0 text-muted-foreground"
-							onclick={() => (composerSettingsOpen = true)}
-							aria-label={m.compose_post_settings()}
-						>
-							<ThemeIcon role="settings" class="size-4" />
-						</Button>
-					{/snippet}
-				</Tip>
-			</div>
-			<div class="pt-1" data-testid="mobile-composer-action-bar">
-				<div class="flex flex-wrap items-center justify-between">
-					{@render saveIndicator()}
-					{@render validationMenu()}
-				</div>
-				<DestinationNoticeList
-					notices={publishNotices}
-					accountLabels={deliveryAccountLabels}
-					class="mb-1"
-				/>
-				{#if isEditMode && !autoSavesDraft}
-					{@render editActions('w-full')}
-				{:else}
-					{@render publishActions('w-full')}
-				{/if}
-			</div>
+	<!-- Slim top strip: save state, problems, settings and preview. The actions live in the bar at the bottom. -->
+	<div
+		class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 md:px-4 md:py-2"
+		data-testid={desktopComposerControls.current
+			? 'desktop-composer-controls'
+			: 'mobile-composer-controls'}
+	>
+		<div class="flex min-w-0 flex-wrap items-center gap-2">
+			{@render saveIndicator()}
 		</div>
-	{:else}
-		<div
-			class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
-			data-testid="desktop-composer-controls"
-		>
-			<div class="flex flex-wrap items-center gap-2">
-				{@render socialSetControl()}
-
-				{#if accountControlLoading}
+		<div class="flex flex-wrap items-center gap-1.5 md:gap-2">
+			{@render validationMenu()}
+			<Tip label={m.compose_post_settings()}>
+				{#snippet trigger(tipProps)}
 					<Button
+						{...tipProps}
 						type="button"
 						variant="ghost"
-						size="sm"
-						class="gap-1.5 text-xs"
-						disabled
-						data-testid="composer-account-loading"
+						size="icon"
+						class="size-11 text-muted-foreground md:size-8"
+						onclick={() => (composerSettingsOpen = true)}
+						aria-label={m.compose_post_settings()}
 					>
-						<ProtectedIcon
-							icon="loading"
-							class="size-3.5 animate-spin motion-reduce:animate-none"
-						/>
-						{m.compose_accounts_loading()}
+						<ThemeIcon role="settings" class="size-4" />
 					</Button>
-				{/if}
-				{@render saveIndicator()}
-			</div>
-
-			<div class="flex flex-wrap items-center gap-1.5 md:gap-2">
-				{@render validationMenu()}
-				<Tip label={m.compose_post_settings()}>
+				{/snippet}
+			</Tip>
+			{#if wideLayout}
+				<Tip label={sidePreviewVisible ? m.compose_hide_preview() : m.compose_show_preview()}>
 					{#snippet trigger(tipProps)}
 						<Button
 							{...tipProps}
 							variant="ghost"
 							size="icon"
-							class="text-muted-foreground"
-							onclick={() => (composerSettingsOpen = true)}
-							aria-label={m.compose_post_settings()}
-						>
-							<ThemeIcon role="settings" class="size-4" />
-						</Button>
-					{/snippet}
-				</Tip>
-
-				<Tip
-					label={wideLayout && sidePreviewVisible
-						? m.compose_hide_preview()
-						: m.compose_show_preview()}
-				>
-					{#snippet trigger(tipProps)}
-						<Button
-							{...tipProps}
-							variant="ghost"
-							size="icon"
-							class={['text-muted-foreground', !wideLayout && !sidePreviewAccount && 'hidden']}
+							class={['text-muted-foreground', !sidePreviewAccount && 'hidden']}
 							onclick={() => showPreview()}
-							aria-label={wideLayout && sidePreviewVisible
-								? m.compose_hide_preview()
-								: m.compose_show_preview()}
-							aria-pressed={wideLayout ? sidePreviewVisible : undefined}
+							aria-label={sidePreviewVisible ? m.compose_hide_preview() : m.compose_show_preview()}
+							aria-pressed={sidePreviewVisible}
 							data-testid="composer-side-preview-toggle"
 						>
 							<ThemeIcon role="eye" class="size-4" />
 						</Button>
 					{/snippet}
 				</Tip>
-
-				{#if isEditMode && !autoSavesDraft}
-					{@render editActions()}
-				{:else}
-					{@render publishActions()}
-				{/if}
-			</div>
-			<DestinationNoticeList
-				notices={publishNotices}
-				accountLabels={deliveryAccountLabels}
-				class="basis-full text-end"
-			/>
+			{/if}
+		</div>
+	</div>
+	{#if !wideLayout && sidePreviewAccount}
+		<!-- Phones and narrow windows: the form and the preview take turns in one column. -->
+		<div class="shrink-0 border-b bg-background px-3 py-1.5" data-testid="composer-pane-switch">
+			<Tabs
+				value={composerPane}
+				onValueChange={(value) => (composerPane = value === 'preview' ? 'preview' : 'edit')}
+			>
+				<TabsList class="w-full" aria-label={m.compose_pane_label()}>
+					<TabsTrigger value="edit" class="min-h-11 flex-1 md:min-h-8"
+						>{m.compose_pane_edit()}</TabsTrigger
+					>
+					<TabsTrigger
+						value="preview"
+						class="min-h-11 flex-1 md:min-h-8"
+						data-testid="composer-phone-preview">{m.compose_preview()}</TabsTrigger
+					>
+				</TabsList>
+			</Tabs>
 		</div>
 	{/if}
 
@@ -5574,7 +5587,10 @@
 					onCreateAnother={resetAfterDeliveryFeedback}
 				/>
 			{/if}
-			<div class="mx-auto w-full max-w-2xl px-3 py-4 md:px-6 md:py-6">
+			<div
+				class={['mx-auto w-full max-w-3xl px-3 py-4 md:px-6 md:py-6', previewPaneShown && 'hidden']}
+				data-testid="composer-form"
+			>
 				{#if error}
 					<InlineNotice
 						tone="error"
@@ -5599,6 +5615,29 @@
 						{/snippet}
 					</InlineNotice>
 				{/if}
+				<ComposerStep number={1} title={m.compose_step_channels()} id="composer-step-channels">
+					<div class="flex min-w-0 flex-wrap items-center gap-2">
+						<div class="min-w-0 flex-1">
+							{@render socialSetControl()}
+						</div>
+						{#if accountControlLoading}
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								class="gap-1.5 text-xs"
+								disabled
+								data-testid="composer-account-loading"
+							>
+								<ProtectedIcon
+									icon="loading"
+									class="size-3.5 animate-spin motion-reduce:animate-none"
+								/>
+								{m.compose_accounts_loading()}
+							</Button>
+						{/if}
+					</div>
+				</ComposerStep>
 				{#each Object.entries(ai.aiAttachmentRequirements).filter(([accountID]) => selectedAccountIds.includes(accountID) && (!activeVariantAccountId || activeVariantAccountId === accountID)) as [accountID, requirement] (accountID)}
 					{@const account = selectedAccounts.find((item) => item.id === accountID)}
 					{@const attached = posts.some((post) =>
@@ -5629,694 +5668,734 @@
 						</section>
 					{/if}
 				{/each}
-				{#if selectedAccounts.length > 0}
-					<section class="mb-3" aria-label={m.common_destinations()}>
-						<div class="flex items-center border-b">
-							<ComposerDestinationTabs
-								accounts={selectedAccounts}
-								activeAccountId={activeVariantAccountId}
-								onActivate={activateVariantTab}
-								{accountLabel}
-								issuesFor={accountIssueMessages}
-								isCustomFor={(account) =>
-									nativeHasCustomText(account) || variantHasMediaOverride(account.id)}
+				<ComposerStep number={2} title={m.compose_step_type()} id="composer-step-type">
+					{#each typeAccounts as account (account.id)}
+						{@const formats = destinationFormatOptions(account)}
+						{@const resolved = capabilityResolver.resolvedCapabilities[account.id]}
+						<div class="mb-2 flex flex-wrap items-center gap-2 last:mb-0">
+							<label for="composer-variant-format-{account.id}" class="min-w-0 text-sm font-medium">
+								{typeAccounts.length > 1
+									? `${accountLabel(account)} · ${getPlatformName(account.platform)}`
+									: m.compose_variant_format()}
+							</label>
+							<AppSelect
+								id="composer-variant-format-{account.id}"
+								class="max-w-full"
+								ariaLabel={typeAccounts.length > 1
+									? `${accountLabel(account)} · ${m.compose_variant_format()}`
+									: m.compose_variant_format()}
+								value={requestedOutputProfiles[account.id] || resolved?.output_profile || ''}
+								options={formats}
+								onValueChange={(value) => selectDestinationFormat(account, value)}
+								disabled={isSaving || isSubmitting}
 							/>
 						</div>
-						{#if activeVariantAccount}
-							{@const resolved = capabilityResolver.resolvedCapabilities[activeVariantAccount.id]}
-							{@const identity = [
-								resolved?.posting_as ? m.compose_posting_to({ name: resolved.posting_as }) : '',
-								accountUsesManualFormat(activeVariantAccount) ? '' : resolved?.label
-							]
-								.filter(Boolean)
-								.join(' · ')}
-							<div
-								class={[
-									'flex items-center pt-1',
-									identity ? 'justify-between gap-2' : 'justify-end'
-								]}
-							>
-								{#if identity}
-									<p class="min-w-0 truncate text-xs text-muted-foreground" title={identity}>
-										{identity}
-									</p>
-								{/if}
-								<ComposerVariantToolbar
-									hasContentOverride={nativeHasCustomText(activeVariantAccount)}
-									resetTextLabel={nativeHasCustomText(activeVariantAccount) &&
-									(!joinedDescriptionKey(activeVariantAccount) ||
-										nativeHasCaptionOverride(activeVariantAccount))
-										? joinedDescriptionKey(activeVariantAccount)
-											? m.common_reset()
-											: m.compose_reset_field()
-										: undefined}
-									hasMediaOverride={variantHasMediaOverride(activeVariantAccount.id)}
-									isUnsynced={activeVariantIsUnsynced}
-									uploadsPending={hasPendingPasteMediaUploads}
-									restorableImages={composerMedia.restorableImages}
-									restorablePending={!!composerMedia.fittingImageId}
-									multiAccount={selectedAccounts.length > 1}
-									onPreview={() => showPreview(activeVariantAccount!)}
-									onUseOriginalImage={composerMedia.restoreOriginalImage}
-									onSettings={() =>
-										capabilityResolver.openDestinationSettings(activeVariantAccount!)}
-									onResetField={(field) => resetNativeField(activeVariantAccount!, field)}
-									onToggleSync={() => {
-										const account = activeVariantAccount!;
-										if (nativeHasCustomText(account) || variantHasMediaOverride(account.id))
-											restoreSharedContent(account);
-										else detachSharedContent(account.id);
-									}}
-									onResync={() => restoreSharedContent(activeVariantAccount!)}
-									onDestinationAction={destinationActions.openDestinationAction}
+					{/each}
+					{#if !activeVariantAccountId && selectedAccounts.length > 0}
+						<ComposerRequiredFields
+							accounts={selectedAccounts}
+							resolvedByAccount={capabilityResolver.resolvedCapabilities}
+							valuesByAccount={requiredValuesByAccount}
+							optionGroupsByAccount={capabilityResolver.destinationOptionsByAccount}
+							optionErrorsByAccount={capabilityResolver.destinationOptionsErrors}
+							optionsLoadingAccountIds={capabilityResolver.destinationOptionsLoadingAccountIds}
+							onChange={updateAccountSetting}
+							onFormatChange={selectDestinationFormat}
+							onAddMedia={() => openMediaPicker(activePostIndex)}
+							mediaActionDisabled={hasPendingPasteMediaUploads}
+						/>
+					{/if}
+					{#if typeAccounts.length === 0 && !requiredFieldsShown}
+						<p class="text-sm text-muted-foreground">
+							{selectedAccounts.length > 0
+								? m.compose_type_automatic()
+								: m.compose_type_pick_channel()}
+						</p>
+					{/if}
+				</ComposerStep>
+
+				<section
+					class="mb-3 rounded-xl border bg-card p-3.5 md:p-4"
+					aria-labelledby="composer-step-text-heading"
+					data-testid="composer-step"
+					data-step="3"
+				>
+					{@render stepHeading(3, m.common_post_text(), 'composer-step-text-heading')}
+					{#if selectedAccounts.length > 0}
+						<section class="mb-3" aria-label={m.common_destinations()}>
+							<div class="flex items-center border-b">
+								<ComposerDestinationTabs
+									accounts={selectedAccounts}
+									activeAccountId={activeVariantAccountId}
+									onActivate={activateVariantTab}
+									{accountLabel}
+									issuesFor={accountIssueMessages}
+									isCustomFor={(account) =>
+										nativeHasCustomText(account) || variantHasMediaOverride(account.id)}
 								/>
 							</div>
-						{/if}
-					</section>
-				{/if}
-
-				{#if joinedAccounts.length > 0}
-					<p class="mb-3 text-sm text-muted-foreground" data-testid="composer-thread-joined">
-						{m.compose_thread_joined_on({
-							networks: [
-								...new Set(joinedAccounts.map((account) => getPlatformName(account.platform)))
-							].join(', ')
-						})}
-					</p>
-				{/if}
-				{#if activeVariantAccount && activeAccountIssues.length > 0}
-					<InlineNotice
-						tone="warning"
-						size="compact"
-						class="mb-3"
-						label={getPlatformName(activeVariantAccount.platform)}
-					>
-						<ul class="space-y-0.5" data-testid="composer-account-issues">
-							{#each activeAccountIssues as issue (issue)}<li>{issue}</li>{/each}
-						</ul>
-						{#snippet actions()}
-							<Button
-								variant="ghost"
-								size="sm"
-								onclick={() => capabilityResolver.openDestinationSettings(activeVariantAccount!)}
-								>{m.compose_platform_settings()}</Button
-							>
-						{/snippet}
-					</InlineNotice>
-				{/if}
-				{#if skippedCustomAccounts.length > 0}
-					<InlineNotice tone="warning" size="compact" class="mb-3" message={skippedCustomMessage}>
-						{#snippet actions()}
-							<Button variant="ghost" size="sm" onclick={applySharedToCustomVariants}
-								>{m.compose_custom_apply_too()}</Button
-							>
-							<Button variant="ghost" size="sm" onclick={keepCustomVariantsSeparate}
-								>{m.compose_custom_keep_separate()}</Button
-							>
-						{/snippet}
-					</InlineNotice>
-				{/if}
-				{#if !activeVariantAccountId && selectedAccounts.length > 0}
-					<ComposerRequiredFields
-						accounts={selectedAccounts}
-						resolvedByAccount={capabilityResolver.resolvedCapabilities}
-						valuesByAccount={requiredValuesByAccount}
-						optionGroupsByAccount={capabilityResolver.destinationOptionsByAccount}
-						optionErrorsByAccount={capabilityResolver.destinationOptionsErrors}
-						optionsLoadingAccountIds={capabilityResolver.destinationOptionsLoadingAccountIds}
-						onChange={updateAccountSetting}
-						onFormatChange={selectDestinationFormat}
-						onAddMedia={() => openMediaPicker(activePostIndex)}
-						mediaActionDisabled={hasPendingPasteMediaUploads}
-					/>
-				{/if}
-
-				{#if ai.visibleAIStrategies.length > 0}
-					<AIStrategySummary strategies={ai.visibleAIStrategies} />
-				{/if}
-
-				{#if textCardAccounts.length && !textCardNoticeDismissed}
-					<InlineNotice
-						class="mb-3"
-						message={m.text_card_notice({
-							platform: [
-								...new Set(textCardAccounts.map((account) => getPlatformName(account.platform)))
-							].join(', ')
-						})}
-						dismissLabel={m.common_dismiss()}
-						onDismiss={() => (textCardNoticeDismissed = true)}
-					>
-						{#snippet actions()}<Button
-								variant="ghost"
-								size="sm"
-								aria-label={m.text_card_customize()}
-								onclick={() =>
-									capabilityResolver.openDestinationSettings(
-										activeVariantAccount && textCardAccounts.includes(activeVariantAccount)
-											? activeVariantAccount
-											: textCardAccounts[0]
-									)}
-								><ThemeIcon role="settings" class="size-4 sm:hidden" /><span
-									class="hidden sm:inline">{m.text_card_customize()}</span
-								></Button
-							>{/snippet}
-					</InlineNotice>
-				{/if}
-				{#each selectedAccounts as account (account.id)}
-					<TextCardPreview
-						request={cardRequestForAccount(account)}
-						savedPreview={savedCardPreviews[account.id]}
-						identity={textCardIdentityForAccount(account)}
-						defaults={textCardDefaultsForAccount(account)}
-						showImages={false}
-						onResult={(result) => textCardResults.set(account.id, result)}
-					/>
-				{/each}
-
-				{#if composerMedia.fittingImageId || composerMedia.imagePreparationNotice}<p
-						class="py-2 text-sm text-muted-foreground"
-						role="status"
-					>
-						{composerMedia.fittingImageId
-							? m.common_preparing_image()
-							: composerMedia.imagePreparationNotice}
-					</p>{/if}
-				{#if activeVariantAccount}
-					{@const accountPreview = previewForAccount(activeVariantAccount)}
-					{@const post = activePost}
-					{@const formats = destinationFormatOptions(activeVariantAccount)}
-					{@const resolved = capabilityResolver.resolvedCapabilities[activeVariantAccount.id]}
-					{#key activeVariantAccount.id}
-						<div data-testid="composer-account-editor">
-							{#if accountUsesManualFormat(activeVariantAccount) && formats.length > 0}
-								<div class="mb-3 flex flex-wrap items-center gap-2">
-									<label for="composer-variant-format" class="text-sm font-medium">
-										{m.compose_variant_format()}
-									</label>
-									<AppSelect
-										id="composer-variant-format"
-										class="max-w-full"
-										ariaLabel={m.compose_variant_format()}
-										value={requestedOutputProfiles[activeVariantAccount.id] ||
-											resolved?.output_profile ||
-											''}
-										options={formats}
-										onValueChange={(value) => selectDestinationFormat(activeVariantAccount, value)}
-										disabled={isSaving || isSubmitting}
+							{#if activeVariantAccount}
+								{@const resolved = capabilityResolver.resolvedCapabilities[activeVariantAccount.id]}
+								{@const identity = [
+									resolved?.posting_as ? m.compose_posting_to({ name: resolved.posting_as }) : '',
+									accountUsesManualFormat(activeVariantAccount) ? '' : resolved?.label
+								]
+									.filter(Boolean)
+									.join(' · ')}
+								<div
+									class={[
+										'flex items-center pt-1',
+										identity ? 'justify-between gap-2' : 'justify-end'
+									]}
+								>
+									{#if identity}
+										<p class="min-w-0 truncate text-xs text-muted-foreground" title={identity}>
+											{identity}
+										</p>
+									{/if}
+									<ComposerVariantToolbar
+										hasContentOverride={nativeHasCustomText(activeVariantAccount)}
+										resetTextLabel={nativeHasCustomText(activeVariantAccount) &&
+										(!joinedDescriptionKey(activeVariantAccount) ||
+											nativeHasCaptionOverride(activeVariantAccount))
+											? joinedDescriptionKey(activeVariantAccount)
+												? m.common_reset()
+												: m.compose_reset_field()
+											: undefined}
+										hasMediaOverride={variantHasMediaOverride(activeVariantAccount.id)}
+										isUnsynced={activeVariantIsUnsynced}
+										uploadsPending={hasPendingPasteMediaUploads}
+										restorableImages={composerMedia.restorableImages}
+										restorablePending={!!composerMedia.fittingImageId}
+										multiAccount={selectedAccounts.length > 1}
+										onPreview={() => showPreview(activeVariantAccount!)}
+										onUseOriginalImage={composerMedia.restoreOriginalImage}
+										onSettings={() =>
+											capabilityResolver.openDestinationSettings(activeVariantAccount!)}
+										onResetField={(field) => resetNativeField(activeVariantAccount!, field)}
+										onToggleSync={() => {
+											const account = activeVariantAccount!;
+											if (nativeHasCustomText(account) || variantHasMediaOverride(account.id))
+												restoreSharedContent(account);
+											else detachSharedContent(account.id);
+										}}
+										onResync={() => restoreSharedContent(activeVariantAccount!)}
+										onDestinationAction={destinationActions.openDestinationAction}
 									/>
 								</div>
 							{/if}
-							{#if resolved?.issues?.some((issue) => issue.code === 'media_mime' || issue.code === 'media_count')}
-								<InlineNotice
-									tone="error"
-									size="compact"
-									class="mb-3"
-									message={m.compose_variant_media_incompatible({
-										account: accountLabel(activeVariantAccount),
-										format: resolved.label
-									})}
+						</section>
+					{/if}
+
+					{#if joinedAccounts.length > 0}
+						<p class="mb-3 text-sm text-muted-foreground" data-testid="composer-thread-joined">
+							{m.compose_thread_joined_on({
+								networks: [
+									...new Set(joinedAccounts.map((account) => getPlatformName(account.platform)))
+								].join(', ')
+							})}
+						</p>
+					{/if}
+					{#if activeVariantAccount && activeAccountIssues.length > 0}
+						<InlineNotice
+							tone="warning"
+							size="compact"
+							class="mb-3"
+							label={getPlatformName(activeVariantAccount.platform)}
+						>
+							<ul class="space-y-0.5" data-testid="composer-account-issues">
+								{#each activeAccountIssues as issue (issue)}<li>{issue}</li>{/each}
+							</ul>
+							{#snippet actions()}
+								<Button
+									variant="ghost"
+									size="sm"
+									onclick={() => capabilityResolver.openDestinationSettings(activeVariantAccount!)}
+									>{m.compose_platform_settings()}</Button
+								>
+							{/snippet}
+						</InlineNotice>
+					{/if}
+					{#if skippedCustomAccounts.length > 0}
+						<InlineNotice tone="warning" size="compact" class="mb-3" message={skippedCustomMessage}>
+							{#snippet actions()}
+								<Button variant="ghost" size="sm" onclick={applySharedToCustomVariants}
+									>{m.compose_custom_apply_too()}</Button
+								>
+								<Button variant="ghost" size="sm" onclick={keepCustomVariantsSeparate}
+									>{m.compose_custom_keep_separate()}</Button
+								>
+							{/snippet}
+						</InlineNotice>
+					{/if}
+
+					{#if ai.visibleAIStrategies.length > 0}
+						<AIStrategySummary strategies={ai.visibleAIStrategies} />
+					{/if}
+
+					{#if textCardAccounts.length && !textCardNoticeDismissed}
+						<InlineNotice
+							class="mb-3"
+							message={m.text_card_notice({
+								platform: [
+									...new Set(textCardAccounts.map((account) => getPlatformName(account.platform)))
+								].join(', ')
+							})}
+							dismissLabel={m.common_dismiss()}
+							onDismiss={() => (textCardNoticeDismissed = true)}
+						>
+							{#snippet actions()}<Button
+									variant="ghost"
+									size="sm"
+									aria-label={m.text_card_customize()}
+									onclick={() =>
+										capabilityResolver.openDestinationSettings(
+											activeVariantAccount && textCardAccounts.includes(activeVariantAccount)
+												? activeVariantAccount
+												: textCardAccounts[0]
+										)}
+									><ThemeIcon role="settings" class="size-4 sm:hidden" /><span
+										class="hidden sm:inline">{m.text_card_customize()}</span
+									></Button
+								>{/snippet}
+						</InlineNotice>
+					{/if}
+					{#each selectedAccounts as account (account.id)}
+						<TextCardPreview
+							request={cardRequestForAccount(account)}
+							savedPreview={savedCardPreviews[account.id]}
+							identity={textCardIdentityForAccount(account)}
+							defaults={textCardDefaultsForAccount(account)}
+							showImages={false}
+							onResult={(result) => textCardResults.set(account.id, result)}
+						/>
+					{/each}
+
+					{#if composerMedia.fittingImageId || composerMedia.imagePreparationNotice}<p
+							class="py-2 text-sm text-muted-foreground"
+							role="status"
+						>
+							{composerMedia.fittingImageId
+								? m.common_preparing_image()
+								: composerMedia.imagePreparationNotice}
+						</p>{/if}
+					{#if activeVariantAccount}
+						{@const accountPreview = previewForAccount(activeVariantAccount)}
+						{@const post = activePost}
+						{@const resolved = capabilityResolver.resolvedCapabilities[activeVariantAccount.id]}
+						{#key activeVariantAccount.id}
+							<div data-testid="composer-account-editor">
+								{#if resolved?.issues?.some((issue) => issue.code === 'media_mime' || issue.code === 'media_count')}
+									<InlineNotice
+										tone="error"
+										size="compact"
+										class="mb-3"
+										message={m.compose_variant_media_incompatible({
+											account: accountLabel(activeVariantAccount),
+											format: resolved.label
+										})}
+									/>
+								{/if}
+								<ComposerPreview
+									model={previewForAccount(activeVariantAccount)}
+									editor={{
+										text: nativePostText,
+										media: composerMedia.previewMediaOpen ? undefined : nativePostMedia,
+										title: nativePostTitle,
+										card: nativeLinkCard,
+										poll: nativePoll
+									}}
 								/>
-							{/if}
-							<ComposerPreview
-								model={previewForAccount(activeVariantAccount)}
-								editor={{
-									text: nativePostText,
-									media: composerMedia.previewMediaOpen ? undefined : nativePostMedia,
-									title: nativePostTitle,
-									card: nativeLinkCard,
-									poll: nativePoll
-								}}
-							/>
-							{#if post}
-								{@const pendingMediaUploads = composerMedia.visiblePasteMediaUploads(post)}
-								{@const mediaBlockedReason = isSubmitting
-									? m.tip_wait_for_save()
-									: pendingMediaUploads.length > 0
-										? m.tip_wait_for_uploads()
-										: getEditorMediaIdsForPost(post).length >= composerMediaLimit
-											? m.tip_media_limit_reached({ count: composerMediaLimit })
-											: ''}
-								<div class="flex flex-wrap items-center gap-2 py-2">
-									<Tip label={m.compose_add_photo_video()} hint={mediaBlockedReason}>
-										{#snippet trigger(tipProps)}
-											<!-- A disabled button gets no pointer events, so the wrapper carries its tooltip. -->
-											<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-											<span
-												{...tipProps}
-												tabindex={mediaBlockedReason ? 0 : undefined}
-												class="inline-flex"
-											>
-												<Button
-													variant="ghost"
-													size="sm"
-													class="min-h-11 gap-1.5 md:min-h-8 [@media(pointer:coarse)]:min-h-11"
-													disabled={!!mediaBlockedReason}
-													onclick={() => openMediaPicker(activePostIndex)}
-												>
-													<ThemeIcon role="image" class="size-4" />
-													{m.compose_add_photo_video()}
-												</Button>
-											</span>
-										{/snippet}
-									</Tip>
-									{#if posts.some((source) => getEditorMediaIdsForPost(source).length)}
-										<Button
-											variant="ghost"
-											size="sm"
-											aria-expanded={composerMedia.previewMediaOpen}
-											onclick={() =>
-												(composerMedia.previewMediaOpen = !composerMedia.previewMediaOpen)}
-											>{m.compose_edit_media()}</Button
-										>
-									{/if}
-									{#if !post.poll && !accountPreview.poll && supportsNativePoll(visibleSettings(activeVariantAccount))}
-										<Tip label={m.compose_add_poll()}>
+								{#if post}
+									{@const pendingMediaUploads = composerMedia.visiblePasteMediaUploads(post)}
+									{@const mediaBlockedReason = isSubmitting
+										? m.tip_wait_for_save()
+										: pendingMediaUploads.length > 0
+											? m.tip_wait_for_uploads()
+											: getEditorMediaIdsForPost(post).length >= composerMediaLimit
+												? m.tip_media_limit_reached({ count: composerMediaLimit })
+												: ''}
+									<div class="mt-3 border-t pt-3">
+										{@render stepHeading(4, m.compose_step_media(), 'composer-step-media-heading')}
+									</div>
+									<div class="flex flex-wrap items-center gap-2 py-2">
+										<Tip label={m.compose_add_photo_video()} hint={mediaBlockedReason}>
 											{#snippet trigger(tipProps)}
-												<Button
+												<!-- A disabled button gets no pointer events, so the wrapper carries its tooltip. -->
+												<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+												<span
 													{...tipProps}
-													variant="ghost"
-													size="icon"
-													aria-label={m.compose_add_poll()}
-													disabled={accountControlLoading}
-													aria-busy={accountControlLoading}
-													onclick={() => {
-														pollCreationAccountID = activeVariantAccount!.id;
-														pollEditorPostKey = post.key;
-													}}><ThemeIcon role="poll" class="size-4" /></Button
+													tabindex={mediaBlockedReason ? 0 : undefined}
+													class="inline-flex"
 												>
+													<Button
+														variant="ghost"
+														size="sm"
+														class="min-h-11 gap-1.5 md:min-h-8 [@media(pointer:coarse)]:min-h-11"
+														disabled={!!mediaBlockedReason}
+														onclick={() => openMediaPicker(activePostIndex)}
+													>
+														<ThemeIcon role="image" class="size-4" />
+														{m.compose_add_photo_video()}
+													</Button>
+												</span>
 											{/snippet}
 										</Tip>
-									{/if}
-									<ComposerCharCounter
-										content={accountPreview.segments[0]?.text ?? ''}
-										limits={editorPlatformLimits}
-									/>
-								</div>
-								{#if composerMedia.previewMediaOpen}
-									<div data-testid="composer-media-editor">
-										{#each posts as source, index (source.key)}
-											<div
-												role="region"
-												aria-label={m.compose_drop_zone({ number: index + 1 })}
-												onfocusin={() => setActivePost(index)}
+										{#if posts.some((source) => getEditorMediaIdsForPost(source).length)}
+											<Button
+												variant="ghost"
+												size="sm"
+												aria-expanded={composerMedia.previewMediaOpen}
+												onclick={() =>
+													(composerMedia.previewMediaOpen = !composerMedia.previewMediaOpen)}
+												>{m.compose_edit_media()}</Button
 											>
-												<ComposerMediaGrid
-													mediaIds={getEditorMediaIdsForPost(source)}
-													mediaCount={getEditorMediaIdsForPost(source).length +
-														composerMedia.visiblePasteMediaUploads(source).length}
-													altTexts={editorMediaAltTexts}
-													altTextMaxLength={activeAltTextMaxLength}
-													captioningIds={composerMedia.captioningMediaIds}
-													failedCaptionIds={composerMedia.failedCaptionMediaIds}
-													bind:editingAltMediaId={composerMedia.editingAltMediaId}
-													pendingUploads={composerMedia.visiblePasteMediaUploads(source)}
-													queue={composerMedia.pasteMediaUploadQueue}
-													{isVideoMedia}
-													onRemoveMedia={(mediaIndex) =>
-														composerMedia.removeMedia(index, mediaIndex)}
-													onAltText={composerMedia.setMediaAltText}
-													onRetryCaption={composerMedia.retryMediaAltText}
-												/>
-											</div>
-										{/each}
-									</div>
-								{:else}
-									<PasteUploadList
-										uploads={pendingMediaUploads}
-										mediaCount={getEditorMediaIdsForPost(post).length + pendingMediaUploads.length}
-										baseCount={getEditorMediaIdsForPost(post).length}
-										queue={composerMedia.pasteMediaUploadQueue}
-									/>
-								{/if}
-							{/if}
-							{#each posts as sourcePost, index (sourcePost.key)}
-								{#if sourcePost.poll && !accountPreview.segments.some((segment) => segment.id === sourcePost.key && segment.poll)}
-									<div class="border-t py-3">
-										<PreviewPollEditor
-											value={sourcePost.poll}
-											destination={pollDestinationFor(sourcePost, activeVariantAccount)}
-											settings={pollProjection(sourcePost, activeVariantAccount).settings}
-											onChange={(poll) => updateSharedPoll(sourcePost, poll)}
-											onLegacyChange={(values) =>
-												updatePreviewSettings(activeVariantAccount!, index, values)}
-											onCustomizeText={() =>
-												customizePollText(sourcePost, activeVariantAccount!, index)}
+										{/if}
+										{#if !post.poll && !accountPreview.poll && supportsNativePoll(visibleSettings(activeVariantAccount))}
+											<Tip label={m.compose_add_poll()}>
+												{#snippet trigger(tipProps)}
+													<Button
+														{...tipProps}
+														variant="ghost"
+														size="icon"
+														aria-label={m.compose_add_poll()}
+														disabled={accountControlLoading}
+														aria-busy={accountControlLoading}
+														onclick={() => {
+															pollCreationAccountID = activeVariantAccount!.id;
+															pollEditorPostKey = post.key;
+														}}><ThemeIcon role="poll" class="size-4" /></Button
+													>
+												{/snippet}
+											</Tip>
+										{/if}
+										<ComposerCharCounter
+											content={accountPreview.segments[0]?.text ?? ''}
+											limits={editorPlatformLimits}
 										/>
 									</div>
-								{/if}
-								{@render sharedPollControl(sourcePost, index, 'dialog')}
-							{/each}
-						</div>
-					{/key}
-				{:else}
-					<!-- Posts -->
-					<div class="space-y-0">
-						{#if undoReorderIDs}<Button variant="ghost" size="sm" onclick={undoThreadReorder}
-								>{m.interaction_reorder_undo()}</Button
-							>{/if}
-						<ReorderList
-							items={posts}
-							scope={`${selectedWorkspaceId}:${publicationId}`}
-							label={m.common_post_text()}
-							onReorder={handleReorder}
-						>
-							{#snippet item(post, i, handle)}
-								{@const editorContent = getEditorContentForPost(post)}
-								{@const editorMediaIds = getEditorMediaIdsForPost(post)}
-								{@const pendingMediaUploads = composerMedia.visiblePasteMediaUploads(post)}
-								{@const pasteFeedback = composerMedia.visiblePasteMediaFeedback(post)}
-								{@const editorMediaCount = editorMediaIds.length + pendingMediaUploads.length}
-								{@const addMediaBlockedReason = isSubmitting
-									? m.tip_wait_for_save()
-									: pendingMediaUploads.length > 0
-										? m.tip_wait_for_uploads()
-										: editorMediaCount >= composerMediaLimit
-											? m.tip_media_limit_reached({ count: composerMediaLimit })
-											: !!activeVariantAccountId && !activeVariantIsUnsynced
-												? m.tip_customize_to_change_media()
-												: ''}
-								<div
-									class="group/post relative {composerMedia.isDraggingFile && activePostIndex === i
-										? 'bg-primary/5'
-										: ''}"
-									role="region"
-									aria-label={m.compose_drop_zone({ number: i + 1 })}
-									onfocusin={() => setActivePost(i)}
-									ondragover={composerMedia.handleDragOver}
-									ondragleave={composerMedia.handleDragLeave}
-									ondrop={(e) => composerMedia.handleDrop(e, i)}
-								>
-									{#if isThread && i < posts.length - 1}
-										<div class="absolute start-3 top-0 bottom-0 w-px bg-border"></div>
-									{/if}
-
-									<div class="relative flex gap-3 {isThread ? 'ps-7' : ''}">
-										{#if isThread}
-											<div class="relative flex flex-col items-center pt-3">
-												<button
-													type="button"
-													class="drag-handle group/handle relative z-10 -ms-6 flex size-11 cursor-grab items-center justify-center text-xs font-medium text-muted-foreground tabular-nums active:cursor-grabbing md:-ms-4 md:size-6 [@media(pointer:coarse)]:size-11"
-													aria-label={`${m.compose_thread_post({ number: i + 1 })}. ${m.common_drag_to_reorder()}`}
-													{...handle}
+									{#if composerMedia.previewMediaOpen}
+										<div data-testid="composer-media-editor">
+											{#each posts as source, index (source.key)}
+												<div
+													role="region"
+													aria-label={m.compose_drop_zone({ number: index + 1 })}
+													onfocusin={() => setActivePost(index)}
 												>
-													<span
-														class="flex size-6 items-center justify-center rounded-full border bg-background transition-colors group-hover/handle:bg-muted group-hover/handle:text-foreground"
-													>
-														<span
-															class="group-hover/handle:hidden group-focus-visible/handle:hidden"
-															aria-hidden="true">{i + 1}</span
-														>
-														<ThemeIcon
-															role="drag"
-															class="hidden size-3.5 group-hover/handle:block group-focus-visible/handle:block"
-														/>
-													</span>
-												</button>
-											</div>
+													<ComposerMediaGrid
+														mediaIds={getEditorMediaIdsForPost(source)}
+														mediaCount={getEditorMediaIdsForPost(source).length +
+															composerMedia.visiblePasteMediaUploads(source).length}
+														altTexts={editorMediaAltTexts}
+														altTextMaxLength={activeAltTextMaxLength}
+														captioningIds={composerMedia.captioningMediaIds}
+														failedCaptionIds={composerMedia.failedCaptionMediaIds}
+														bind:editingAltMediaId={composerMedia.editingAltMediaId}
+														pendingUploads={composerMedia.visiblePasteMediaUploads(source)}
+														queue={composerMedia.pasteMediaUploadQueue}
+														{isVideoMedia}
+														onRemoveMedia={(mediaIndex) =>
+															composerMedia.removeMedia(index, mediaIndex)}
+														onAltText={composerMedia.setMediaAltText}
+														onRetryCaption={composerMedia.retryMediaAltText}
+													/>
+												</div>
+											{/each}
+										</div>
+									{:else}
+										<PasteUploadList
+											uploads={pendingMediaUploads}
+											mediaCount={getEditorMediaIdsForPost(post).length +
+												pendingMediaUploads.length}
+											baseCount={getEditorMediaIdsForPost(post).length}
+											queue={composerMedia.pasteMediaUploadQueue}
+										/>
+									{/if}
+								{/if}
+								{#each posts as sourcePost, index (sourcePost.key)}
+									{#if sourcePost.poll && !accountPreview.segments.some((segment) => segment.id === sourcePost.key && segment.poll)}
+										<div class="border-t py-3">
+											<PreviewPollEditor
+												value={sourcePost.poll}
+												destination={pollDestinationFor(sourcePost, activeVariantAccount)}
+												settings={pollProjection(sourcePost, activeVariantAccount).settings}
+												onChange={(poll) => updateSharedPoll(sourcePost, poll)}
+												onLegacyChange={(values) =>
+													updatePreviewSettings(activeVariantAccount!, index, values)}
+												onCustomizeText={() =>
+													customizePollText(sourcePost, activeVariantAccount!, index)}
+											/>
+										</div>
+									{/if}
+									{@render sharedPollControl(sourcePost, index, 'dialog')}
+								{/each}
+							</div>
+						{/key}
+					{:else}
+						<!-- Posts -->
+						<div class="space-y-0">
+							{#if undoReorderIDs}<Button variant="ghost" size="sm" onclick={undoThreadReorder}
+									>{m.interaction_reorder_undo()}</Button
+								>{/if}
+							<ReorderList
+								items={posts}
+								scope={`${selectedWorkspaceId}:${publicationId}`}
+								label={m.common_post_text()}
+								onReorder={handleReorder}
+							>
+								{#snippet item(post, i, handle)}
+									{@const editorContent = getEditorContentForPost(post)}
+									<div
+										class="group/post relative {composerMedia.isDraggingFile &&
+										activePostIndex === i
+											? 'bg-primary/5'
+											: ''}"
+										role="region"
+										aria-label={m.compose_drop_zone({ number: i + 1 })}
+										onfocusin={() => setActivePost(i)}
+										ondragover={composerMedia.handleDragOver}
+										ondragleave={composerMedia.handleDragLeave}
+										ondrop={(e) => composerMedia.handleDrop(e, i)}
+									>
+										{#if isThread && i < posts.length - 1}
+											<div class="absolute start-3 top-0 bottom-0 w-px bg-border"></div>
 										{/if}
 
-										<div class="min-w-0 flex-1">
-											{#if i === 0 && writingPrompt && !activeVariantAccountId}
-												<ComposerPromptNote
-													prompt={writingPrompt}
-													onDismiss={() => (writingPrompt = null)}
-												/>
-											{/if}
-											<div class="relative">
-												{#key `${post.key}:${activeVariantAccountId ?? 'shared'}`}
-													<PostEditor
-														id="post-textarea-{i}"
-														label={editorTextIsYouTubeDescription
-															? m.common_description()
-															: m.common_post_text()}
-														value={editorValue(post)}
-														onchange={(value) => editorChanged(post, i, value)}
-														lookup={mentionLookup()}
-														minimumQueryLength={mentionMinimumQueryLength}
-														oncreate={activeVariantAccountId ? undefined : createSavedMention}
-														onpaste={(event) => composerMedia.handlePaste(event, i)}
-														onfocus={() => setActivePost(i)}
-														placeholder={i === 0
-															? editorTextIsYouTubeDescription
-																? m.compose_describe_video()
-																: writingPrompt
-																	? m.compose_prompt_placeholder()
-																	: m.compose_ai_idea_placeholder()
-															: m.compose_add_to_thread()}
-														class="relative z-10 w-full border-0 bg-transparent py-2 {isThread
-															? 'pe-12'
-															: 'pe-3 md:pe-4'} text-base leading-7 text-foreground md:py-3 md:text-lg md:leading-8"
-														style="min-height: {i === 0 ? '120px' : '56px'};"
-														disabled={isSubmitting ||
-															ai.buildingPost ||
-															(!!activeVariantAccountId && !activeVariantIsUnsynced)}
-													/>
-												{/key}
-											</div>
-
-											{#if pasteFeedback.length > 0}
-												<div
-													class="mb-3 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
-													role="status"
-													aria-live="polite"
-													data-testid="composer-paste-feedback"
-												>
-													<ul class="min-w-0 flex-1 space-y-1">
-														{#each pasteFeedback as message (message)}
-															<li>{message}</li>
-														{/each}
-													</ul>
+										<div class="relative flex gap-3 {isThread ? 'ps-7' : ''}">
+											{#if isThread}
+												<div class="relative flex flex-col items-center pt-3">
 													<button
 														type="button"
-														class="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-destructive/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-														onclick={() => (composerMedia.pasteMediaFeedback = null)}
-														aria-label={m.common_dismiss()}
+														class="drag-handle group/handle relative z-10 -ms-6 flex size-11 cursor-grab items-center justify-center text-xs font-medium text-muted-foreground tabular-nums active:cursor-grabbing md:-ms-4 md:size-6 [@media(pointer:coarse)]:size-11"
+														aria-label={`${m.compose_thread_post({ number: i + 1 })}. ${m.common_drag_to_reorder()}`}
+														{...handle}
 													>
-														<ThemeIcon role="close" class="size-3.5" />
+														<span
+															class="flex size-6 items-center justify-center rounded-full border bg-background transition-colors group-hover/handle:bg-muted group-hover/handle:text-foreground"
+														>
+															<span
+																class="group-hover/handle:hidden group-focus-visible/handle:hidden"
+																aria-hidden="true">{i + 1}</span
+															>
+															<ThemeIcon
+																role="drag"
+																class="hidden size-3.5 group-hover/handle:block group-focus-visible/handle:block"
+															/>
+														</span>
 													</button>
 												</div>
 											{/if}
 
-											<ComposerMediaGrid
-												mediaIds={editorMediaIds}
-												mediaCount={editorMediaCount}
-												altTexts={editorMediaAltTexts}
-												altTextMaxLength={activeAltTextMaxLength}
-												captioningIds={composerMedia.captioningMediaIds}
-												failedCaptionIds={composerMedia.failedCaptionMediaIds}
-												bind:editingAltMediaId={composerMedia.editingAltMediaId}
-												pendingUploads={pendingMediaUploads}
-												queue={composerMedia.pasteMediaUploadQueue}
-												{isVideoMedia}
-												onRemoveMedia={(mi) => composerMedia.removeMedia(i, mi)}
-												onAltText={composerMedia.setMediaAltText}
-												onRetryCaption={composerMedia.retryMediaAltText}
-											/>
+											<div class="min-w-0 flex-1">
+												{#if i === 0 && writingPrompt && !activeVariantAccountId}
+													<ComposerPromptNote
+														prompt={writingPrompt}
+														onDismiss={() => (writingPrompt = null)}
+													/>
+												{/if}
+												<div class="relative">
+													{#key `${post.key}:${activeVariantAccountId ?? 'shared'}`}
+														<PostEditor
+															id="post-textarea-{i}"
+															label={editorTextIsYouTubeDescription
+																? m.common_description()
+																: m.common_post_text()}
+															value={editorValue(post)}
+															onchange={(value) => editorChanged(post, i, value)}
+															lookup={mentionLookup()}
+															minimumQueryLength={mentionMinimumQueryLength}
+															oncreate={activeVariantAccountId ? undefined : createSavedMention}
+															onpaste={(event) => composerMedia.handlePaste(event, i)}
+															onfocus={() => setActivePost(i)}
+															placeholder={i === 0
+																? editorTextIsYouTubeDescription
+																	? m.compose_describe_video()
+																	: writingPrompt
+																		? m.compose_prompt_placeholder()
+																		: m.compose_ai_idea_placeholder()
+																: m.compose_add_to_thread()}
+															class="relative z-10 w-full border-0 bg-transparent py-2 {isThread
+																? 'pe-12'
+																: 'pe-3 md:pe-4'} text-base leading-7 text-foreground md:py-3 md:text-lg md:leading-8"
+															style="min-height: {i === 0 ? '120px' : '56px'};"
+															disabled={isSubmitting ||
+																ai.buildingPost ||
+																(!!activeVariantAccountId && !activeVariantIsUnsynced)}
+														/>
+													{/key}
+												</div>
 
-											{@render sharedPollControl(post, i, 'summary')}
+												<!-- Text tools -->
+												<div
+													class="flex flex-wrap items-center gap-2 pb-2 transition-opacity {activePostIndex ===
+													i
+														? 'opacity-100'
+														: 'pointer-events-none opacity-0'}"
+												>
+													<ComposerCharCounter
+														content={getEditorContentForPost(post)}
+														limits={editorPlatformLimits}
+														shortening={textShortening.shorteningKey === 'counter'}
+														onShorten={(limit) => textShortening.shortenFromCounter(i, limit)}
+													/>
 
-											<!-- Bottom bar -->
-											<div
-												class="flex flex-wrap items-center gap-2 pb-2 transition-opacity {activePostIndex ===
-												i
-													? 'opacity-100'
-													: 'pointer-events-none opacity-0'}"
-											>
-												<Tip label={m.compose_add_photo_video()} hint={addMediaBlockedReason}>
-													{#snippet trigger(tipProps)}
-														<!-- A disabled button gets no pointer events, so the wrapper carries its tooltip. -->
-														<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-														<span
-															{...tipProps}
-															tabindex={addMediaBlockedReason ? 0 : undefined}
-															class="inline-flex"
-														>
-															<button
-																type="button"
-																class="flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 md:min-h-8 [@media(pointer:coarse)]:min-h-11"
-																disabled={!!addMediaBlockedReason}
-																aria-busy={pendingMediaUploads.length > 0}
-																onclick={() => openMediaPicker(i)}
-															>
-																<ThemeIcon role="image" class="size-3.5" />
-																{m.compose_add_photo_video()}
-															</button>
-														</span>
-													{/snippet}
-												</Tip>
-												{#if !post.poll}
-													{@const anyDestinationSupportsPolls =
-														selectedAccounts.length === 0 ||
-														selectedAccounts.some((account) =>
-															supportsNativePoll(visibleSettings(account))
-														)}
-													{@const pollDisabled =
-														accountControlLoading || !anyDestinationSupportsPolls}
-													<Tip
-														label={m.compose_add_poll()}
-														hint={!accountControlLoading && !anyDestinationSupportsPolls
-															? m.compose_poll_unavailable()
-															: ''}
-													>
+													<Tip label={m.compose_add_post()} shortcut={formatShortcut('mod+enter')}>
 														{#snippet trigger(tipProps)}
-															<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-															<span
+															<button
 																{...tipProps}
-																tabindex={pollDisabled ? 0 : undefined}
-																class="inline-flex"
+																type="button"
+																class="-mx-2 flex min-h-11 items-center gap-1.5 px-2 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground md:mx-0 md:min-h-7 md:px-0"
+																onclick={addPost}
+																aria-keyshortcuts="Control+Enter Meta+Enter"
 															>
-																<button
-																	type="button"
-																	class="flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 md:size-7"
-																	disabled={pollDisabled}
-																	aria-busy={accountControlLoading}
-																	onclick={() => {
-																		pollCreationAccountID = undefined;
-																		pollEditorPostKey = post.key;
-																	}}
-																	aria-label={m.compose_add_poll()}
-																>
-																	<ThemeIcon role="poll" class="h-3.5 w-3.5" />
-																</button>
-															</span>
+																<ThemeIcon role="add" class="h-3 w-3" />{m.compose_add_post()}
+															</button>
 														{/snippet}
 													</Tip>
+
+													{#if i === 0 && !activeVariantAccountId && !isThread}
+														<ComposerVoiceChip
+															workspaceId={selectedWorkspaceId}
+															voiceProfileId={ai.aiVoiceProfileID}
+															voiceName={ai.aiVoiceName}
+															onChange={(profile, defaultName) => {
+																ai.aiVoiceProfileID = profile?.id ?? '';
+																ai.aiVoiceName = profile?.name ?? defaultName;
+															}}
+														/>
+														<ComposerAIActionButton
+															hasText={Boolean(posts[0]?.content.trim())}
+															building={ai.buildingPost}
+															disabled={!canBuildPost}
+															ideateLabel={m.common_ideas()}
+															buildLabel={ai.generationUndo
+																? m.compose_ai_build_again()
+																: m.compose_ai_build()}
+															buildingLabel={m.compose_ai_building()}
+															onclick={ai.buildPostWithAI}
+														/>
+													{/if}
+												</div>
+												{#if isThread}
+													{@render mediaBlock(post, i)}
 												{/if}
 
-												<ComposerCharCounter
-													content={getEditorContentForPost(post)}
-													limits={editorPlatformLimits}
-													shortening={textShortening.shorteningKey === 'counter'}
-													onShorten={(limit) => textShortening.shortenFromCounter(i, limit)}
-												/>
-
-												<Tip label={m.compose_add_post()} shortcut={formatShortcut('mod+enter')}>
-													{#snippet trigger(tipProps)}
-														<button
-															{...tipProps}
-															type="button"
-															class="-mx-2 flex min-h-11 items-center gap-1.5 px-2 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground md:mx-0 md:min-h-7 md:px-0"
-															onclick={addPost}
-															aria-keyshortcuts="Control+Enter Meta+Enter"
-														>
-															<ThemeIcon role="add" class="h-3 w-3" />{m.compose_add_post()}
-														</button>
-													{/snippet}
-												</Tip>
-
-												{#if i === 0 && !activeVariantAccountId && !isThread}
-													<ComposerVoiceChip
-														workspaceId={selectedWorkspaceId}
-														voiceProfileId={ai.aiVoiceProfileID}
-														voiceName={ai.aiVoiceName}
-														onChange={(profile, defaultName) => {
-															ai.aiVoiceProfileID = profile?.id ?? '';
-															ai.aiVoiceName = profile?.name ?? defaultName;
-														}}
-													/>
-													<ComposerAIActionButton
-														hasText={Boolean(posts[0]?.content.trim())}
-														building={ai.buildingPost}
-														disabled={!canBuildPost}
-														ideateLabel={m.common_ideas()}
-														buildLabel={ai.generationUndo
-															? m.compose_ai_build_again()
-															: m.compose_ai_build()}
-														buildingLabel={m.compose_ai_building()}
-														onclick={ai.buildPostWithAI}
-													/>
-												{/if}
-											</div>
-
-											{#if i === 0 && !activeVariantAccountId && !isThread && ai.postBuilderError}
-												<p class="border-t py-3 text-sm text-destructive" role="alert">
-													{ai.postBuilderError}
-												</p>
-											{:else if i === 0 && !activeVariantAccountId && ai.generationUndo}
-												<div class="space-y-3 border-t py-3">
-													<div class="flex flex-wrap items-center gap-2">
-														<p class="min-w-0 flex-1 text-sm text-muted-foreground">
-															{m.compose_ai_ready({ count: selectedAccounts.length })}
-														</p>
-														{#if isThread}
-															<Button
-																type="button"
-																variant="ghost"
-																size="sm"
-																class="min-h-11 md:min-h-8"
-																onclick={ai.convertGeneratedThreadToPost}
-															>
-																{m.compose_ai_convert_to_post()}
-															</Button>
-														{/if}
-														{#if ai.latestGenerationUndo && ai.latestGenerationUndo !== ai.generationUndo}
+												{#if i === 0 && !activeVariantAccountId && !isThread && ai.postBuilderError}
+													<p class="border-t py-3 text-sm text-destructive" role="alert">
+														{ai.postBuilderError}
+													</p>
+												{:else if i === 0 && !activeVariantAccountId && ai.generationUndo}
+													<div class="space-y-3 border-t py-3">
+														<div class="flex flex-wrap items-center gap-2">
+															<p class="min-w-0 flex-1 text-sm text-muted-foreground">
+																{m.compose_ai_ready({ count: selectedAccounts.length })}
+															</p>
+															{#if isThread}
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="sm"
+																	class="min-h-11 md:min-h-8"
+																	onclick={ai.convertGeneratedThreadToPost}
+																>
+																	{m.compose_ai_convert_to_post()}
+																</Button>
+															{/if}
+															{#if ai.latestGenerationUndo && ai.latestGenerationUndo !== ai.generationUndo}
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="sm"
+																	class="min-h-11 gap-1.5 md:min-h-8"
+																	onclick={ai.undoLatestGenerationApply}
+																>
+																	<ThemeIcon role="undo" class="size-3.5" />
+																	{m.common_undo()}
+																</Button>
+															{/if}
 															<Button
 																type="button"
 																variant="ghost"
 																size="sm"
 																class="min-h-11 gap-1.5 md:min-h-8"
-																onclick={ai.undoLatestGenerationApply}
+																onclick={ai.restoreIdea}
 															>
 																<ThemeIcon role="undo" class="size-3.5" />
-																{m.common_undo()}
+																{m.compose_ai_restore_idea()}
 															</Button>
-														{/if}
-														<Button
-															type="button"
-															variant="ghost"
-															size="sm"
-															class="min-h-11 gap-1.5 md:min-h-8"
-															onclick={ai.restoreIdea}
-														>
-															<ThemeIcon role="undo" class="size-3.5" />
-															{m.compose_ai_restore_idea()}
-														</Button>
+														</div>
 													</div>
-												</div>
-												{#if ai.aiMemeCandidates.length > 0 || ai.aiMemeError}
-													<div class="border-t py-4">
-														<AIMemeRecommendation
-															candidates={ai.aiMemeCandidates}
-															copy={ai.aiMemeCopy}
-															bind:selectedCandidateId={ai.aiMemeSelectedID}
-															error={ai.aiMemeError}
-															onUse={ai.useAIMeme}
-															onEdit={ai.editAIMeme}
-															onRetry={ai.previewAIMemeCandidate}
-														/>
-													</div>
+													{#if ai.aiMemeCandidates.length > 0 || ai.aiMemeError}
+														<div class="border-t py-4">
+															<AIMemeRecommendation
+																candidates={ai.aiMemeCandidates}
+																copy={ai.aiMemeCopy}
+																bind:selectedCandidateId={ai.aiMemeSelectedID}
+																error={ai.aiMemeError}
+																onUse={ai.useAIMeme}
+																onEdit={ai.editAIMeme}
+																onRetry={ai.previewAIMemeCandidate}
+															/>
+														</div>
+													{/if}
 												{/if}
-											{/if}
-											{#if isThread}
-												<button
-													type="button"
-													class="absolute end-0 top-1 z-20 flex size-11 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-muted hover:text-destructive focus-visible:opacity-100 md:top-3 md:size-7 md:opacity-0 md:group-hover/post:opacity-100 [@media(pointer:coarse)]:size-11"
-													onclick={() => removePost(i)}
-													aria-label={m.compose_remove_post()}
-												>
-													<ThemeIcon role="delete" class="h-3.5 w-3.5" />
-												</button>
-											{/if}
+												{#if isThread}
+													<button
+														type="button"
+														class="absolute end-0 top-1 z-20 flex size-11 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-muted hover:text-destructive focus-visible:opacity-100 md:top-3 md:size-7 md:opacity-0 md:group-hover/post:opacity-100 [@media(pointer:coarse)]:size-11"
+														onclick={() => removePost(i)}
+														aria-label={m.compose_remove_post()}
+													>
+														<ThemeIcon role="delete" class="h-3.5 w-3.5" />
+													</button>
+												{/if}
+											</div>
 										</div>
 									</div>
-								</div>
-							{/snippet}
-						</ReorderList>
-					</div>
+								{/snippet}
+							</ReorderList>
+						</div>
+					{/if}
+				</section>
+
+				{#if !activeVariantAccountId && !isThread && posts[0]}
+					<ComposerStep number={4} title={m.compose_step_media()} id="composer-step-media">
+						<div
+							role="group"
+							aria-label={m.compose_step_media()}
+							ondragover={composerMedia.handleDragOver}
+							ondragleave={composerMedia.handleDragLeave}
+							ondrop={(event) => composerMedia.handleDrop(event, 0)}
+							onfocusin={() => setActivePost(0)}
+						>
+							{@render mediaBlock(posts[0], 0)}
+						</div>
+					</ComposerStep>
 				{/if}
+
+				<ComposerStep
+					number={5}
+					title={m.publishing_setting_first_comment()}
+					note={m.compose_step_optional()}
+					id="composer-step-first-comment"
+				>
+					<p
+						class="mb-2 flex gap-2 rounded-lg bg-muted/60 p-2.5 text-xs text-muted-foreground"
+						id="composer-first-comment-explain"
+					>
+						<span
+							class="flex size-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold"
+							aria-hidden="true">?</span
+						>
+						<span
+							><span class="font-semibold text-foreground">{m.compose_first_comment_title()}</span>
+							{m.compose_first_comment_explain()}</span
+						>
+					</p>
+					<Textarea
+						id="composer-first-comment"
+						class="min-h-16"
+						aria-label={m.publishing_setting_first_comment()}
+						aria-describedby="composer-first-comment-explain"
+						value={firstCommentValue}
+						oninput={(event) => setFirstComment(event.currentTarget.value)}
+						disabled={isSubmitting || firstCommentAccounts.length === 0}
+					/>
+					{#if selectedAccounts.length > 0 && firstCommentAccounts.length === 0}
+						<p class="mt-1 text-xs text-muted-foreground">
+							{m.compose_first_comment_unsupported()}
+						</p>
+					{/if}
+				</ComposerStep>
+
+				<ComposerStep number={6} title={m.compose_step_when()} id="composer-step-when">
+					<RadioGroup
+						value={whenMode}
+						onValueChange={chooseWhen}
+						class="grid gap-2"
+						aria-label={m.compose_step_when()}
+					>
+						<label
+							class={[
+								'flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-sm',
+								whenMode === 'schedule' && 'border-primary bg-primary/5'
+							]}
+						>
+							<RadioGroupItem value="schedule" class="mt-0.5" />
+							<span class="min-w-0"
+								><span class="block font-medium">{m.compose_when_schedule()}</span><span
+									class="block text-xs text-muted-foreground">{m.compose_when_schedule_hint()}</span
+								></span
+							>
+						</label>
+						<label
+							class={[
+								'flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-sm',
+								whenMode === 'draft' && 'border-primary bg-primary/5'
+							]}
+						>
+							<RadioGroupItem value="draft" class="mt-0.5" />
+							<span class="min-w-0"
+								><span class="block font-medium">{m.compose_when_draft()}</span><span
+									class="block text-xs text-muted-foreground">{m.compose_when_draft_hint()}</span
+								></span
+							>
+						</label>
+					</RadioGroup>
+					{#if whenMode === 'schedule'}
+						<div class="mt-2.5 flex flex-wrap items-center gap-2">
+							<Input
+								type="date"
+								class="h-11 w-44 md:h-9"
+								aria-label={m.workflows_date_only()}
+								value={selectedDate?.toString() ?? ''}
+								onchange={(event) => changeWhenDate(event.currentTarget.value)}
+								disabled={isSubmitting}
+							/>
+							<Input
+								type="time"
+								class="h-11 w-32 md:h-9"
+								aria-label={m.batch_time()}
+								value={selectedTime ?? ''}
+								onchange={(event) => changeWhenTime(event.currentTarget.value)}
+								disabled={isSubmitting}
+							/>
+							<span class="text-xs text-muted-foreground"
+								>{m.compose_when_timezone({ zone: scheduleTimezoneLabel })}</span
+							>
+						</div>
+						{#if scheduleInputError}
+							<p class="mt-1 text-xs text-destructive" role="alert">{scheduleInputError}</p>
+						{/if}
+					{/if}
+				</ComposerStep>
 			</div>
+			{#if previewPaneShown && sidePreviewAccount}
+				<div
+					class="mx-auto w-full max-w-xl px-3 py-4 md:px-6 md:py-6"
+					data-testid="composer-compact-preview"
+				>
+					<ComposerLivePreview
+						accounts={selectedAccounts}
+						activeAccountId={sidePreviewAccount.id}
+						{accountLabel}
+						modelFor={previewForAccount}
+						{firstCommentFor}
+						onActivate={(id) => (sidePreviewAccountId = id)}
+					/>
+				</div>
+			{/if}
 		</div>
 		{#if wideLayout && sidePreviewVisible && sidePreviewAccount && !activeVariantAccount}
-			{@const sidePreviewModel = previewForAccount(sidePreviewAccount)}
 			<aside
-				class="flex w-[22rem] shrink-0 flex-col border-s bg-muted/20"
+				class="flex w-[24rem] shrink-0 flex-col border-s bg-muted/20"
 				aria-label={m.compose_preview()}
 				data-testid="composer-side-preview"
 			>
 				<div
 					class="flex shrink-0 items-center justify-between gap-2 border-b bg-background/60 px-4 py-3"
 				>
-					{@render previewHeading(sidePreviewAccount)}
+					<h2 class="text-sm font-semibold">{m.compose_preview()}</h2>
 					<Tip label={m.compose_hide_preview()}>
 						{#snippet trigger(tipProps)}
 							<Button
@@ -6334,49 +6413,167 @@
 					</Tip>
 				</div>
 				<div class="min-h-0 flex-1 overflow-y-auto p-4">
-					<ComposerPreview model={sidePreviewModel} />
+					<ComposerLivePreview
+						accounts={selectedAccounts}
+						activeAccountId={sidePreviewAccount.id}
+						{accountLabel}
+						modelFor={previewForAccount}
+						{firstCommentFor}
+						onActivate={(id) => (sidePreviewAccountId = id)}
+					/>
 				</div>
 			</aside>
 		{/if}
 	</div>
+
+	<!-- Always-visible action bar: the three ways to finish a post. -->
+	<div
+		class="shrink-0 border-t bg-background px-3 py-2 md:px-4"
+		data-testid="composer-action-bar"
+		role="group"
+		aria-label={m.day_posts_actions()}
+	>
+		<DestinationNoticeList
+			notices={publishNotices}
+			accountLabels={deliveryAccountLabels}
+			class="mb-1 text-end"
+		/>
+		<div
+			class="flex min-w-0 flex-col gap-1.5 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-x-4"
+		>
+			<p class="min-w-0 text-xs text-muted-foreground md:text-sm" role="status">
+				{composerStatusLabel}
+			</p>
+			{#if isEditMode && !autoSavesDraft}
+				{@render editActions('w-full md:w-auto')}
+			{:else}
+				{@render publishActions('w-full md:w-auto')}
+			{/if}
+		</div>
+	</div>
 </div>
 
-{#snippet previewHeading(account: SocialAccount)}
-	{#if !activeVariantAccount && selectedAccounts.length > 1}
-		<AppSelect
-			class="h-8 min-w-0 flex-1 text-sm"
-			ariaLabel={m.compose_preview_as()}
-			value={account.id}
-			options={selectedAccounts.map((option) => ({
-				value: option.id,
-				label: `${accountLabel(option)} · ${getPlatformName(option.platform)}`
-			}))}
-			onValueChange={(value) => (sidePreviewAccountId = value)}
-		/>
-	{:else}
-		<p class="min-w-0 truncate text-sm font-medium">
-			{m.compose_preview()} · {getPlatformName(account.platform)}
-		</p>
-	{/if}
+{#snippet stepHeading(number: number, title: string, id: string)}
+	<div class="mb-2.5 flex items-center gap-2.5">
+		<span
+			class="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground tabular-nums"
+			aria-hidden="true">{number}</span
+		>
+		<h2 {id} class="text-sm font-semibold">{title}</h2>
+	</div>
 {/snippet}
 
-{#if !wideLayout && sidePreviewAccount}
-	<Sheet.Root bind:open={compactPreviewOpen}>
-		<Sheet.Content
-			side={desktopComposerControls.current ? 'right' : 'bottom'}
-			class="w-full! gap-0 p-0 max-sm:max-h-[90dvh] max-sm:rounded-t-xl sm:max-w-md!"
-			data-testid="composer-compact-preview"
+{#snippet mediaBlock(post: PostItem, i: number)}
+	{@const editorMediaIds = getEditorMediaIdsForPost(post)}
+	{@const pendingMediaUploads = composerMedia.visiblePasteMediaUploads(post)}
+	{@const pasteFeedback = composerMedia.visiblePasteMediaFeedback(post)}
+	{@const editorMediaCount = editorMediaIds.length + pendingMediaUploads.length}
+	{@const addMediaBlockedReason = isSubmitting
+		? m.tip_wait_for_save()
+		: pendingMediaUploads.length > 0
+			? m.tip_wait_for_uploads()
+			: editorMediaCount >= composerMediaLimit
+				? m.tip_media_limit_reached({ count: composerMediaLimit })
+				: !!activeVariantAccountId && !activeVariantIsUnsynced
+					? m.tip_customize_to_change_media()
+					: ''}
+	{#if pasteFeedback.length > 0}
+		<div
+			class="mb-3 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+			role="status"
+			aria-live="polite"
+			data-testid="composer-paste-feedback"
 		>
-			<Sheet.Header class="border-b px-4 py-3 pe-16 text-start">
-				<Sheet.Title class="sr-only">{m.compose_preview()}</Sheet.Title>
-				{@render previewHeading(sidePreviewAccount)}
-			</Sheet.Header>
-			<div class="min-h-0 flex-1 overflow-y-auto p-4">
-				<ComposerPreview model={previewForAccount(sidePreviewAccount)} />
-			</div>
-		</Sheet.Content>
-	</Sheet.Root>
-{/if}
+			<ul class="min-w-0 flex-1 space-y-1">
+				{#each pasteFeedback as message (message)}
+					<li>{message}</li>
+				{/each}
+			</ul>
+			<button
+				type="button"
+				class="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-destructive/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+				onclick={() => (composerMedia.pasteMediaFeedback = null)}
+				aria-label={m.common_dismiss()}
+			>
+				<ThemeIcon role="close" class="size-3.5" />
+			</button>
+		</div>
+	{/if}
+
+	<ComposerMediaGrid
+		mediaIds={editorMediaIds}
+		mediaCount={editorMediaCount}
+		altTexts={editorMediaAltTexts}
+		altTextMaxLength={activeAltTextMaxLength}
+		captioningIds={composerMedia.captioningMediaIds}
+		failedCaptionIds={composerMedia.failedCaptionMediaIds}
+		bind:editingAltMediaId={composerMedia.editingAltMediaId}
+		pendingUploads={pendingMediaUploads}
+		queue={composerMedia.pasteMediaUploadQueue}
+		{isVideoMedia}
+		onRemoveMedia={(mi) => composerMedia.removeMedia(i, mi)}
+		onAltText={composerMedia.setMediaAltText}
+		onRetryCaption={composerMedia.retryMediaAltText}
+	/>
+
+	{@render sharedPollControl(post, i, 'summary')}
+
+	<div
+		class="flex flex-wrap items-center gap-2 pb-1 transition-opacity {activePostIndex === i
+			? 'opacity-100'
+			: 'pointer-events-none opacity-0'}"
+	>
+		<Tip label={m.compose_add_photo_video()} hint={addMediaBlockedReason}>
+			{#snippet trigger(tipProps)}
+				<!-- A disabled button gets no pointer events, so the wrapper carries its tooltip. -->
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<span {...tipProps} tabindex={addMediaBlockedReason ? 0 : undefined} class="inline-flex">
+					<button
+						type="button"
+						class="flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 md:min-h-8 [@media(pointer:coarse)]:min-h-11"
+						disabled={!!addMediaBlockedReason}
+						aria-busy={pendingMediaUploads.length > 0}
+						onclick={() => openMediaPicker(i)}
+					>
+						<ThemeIcon role="image" class="size-3.5" />
+						{m.compose_add_photo_video()}
+					</button>
+				</span>
+			{/snippet}
+		</Tip>
+		{#if !post.poll}
+			{@const anyDestinationSupportsPolls =
+				selectedAccounts.length === 0 ||
+				selectedAccounts.some((account) => supportsNativePoll(visibleSettings(account)))}
+			{@const pollDisabled = accountControlLoading || !anyDestinationSupportsPolls}
+			<Tip
+				label={m.compose_add_poll()}
+				hint={!accountControlLoading && !anyDestinationSupportsPolls
+					? m.compose_poll_unavailable()
+					: ''}
+			>
+				{#snippet trigger(tipProps)}
+					<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+					<span {...tipProps} tabindex={pollDisabled ? 0 : undefined} class="inline-flex">
+						<button
+							type="button"
+							class="flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 md:size-7"
+							disabled={pollDisabled}
+							aria-busy={accountControlLoading}
+							onclick={() => {
+								pollCreationAccountID = undefined;
+								pollEditorPostKey = post.key;
+							}}
+							aria-label={m.compose_add_poll()}
+						>
+							<ThemeIcon role="poll" class="h-3.5 w-3.5" />
+						</button>
+					</span>
+				{/snippet}
+			</Tip>
+		{/if}
+	</div>
+{/snippet}
 
 <ComposerAIWorkspace {ai} accounts={selectedAccounts} workspaceId={selectedWorkspaceId} />
 
