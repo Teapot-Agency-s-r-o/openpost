@@ -130,11 +130,11 @@ test.describe("calendar date selection", () => {
       .locator("[data-calendar-item]")
       .filter({ hasText: "Scheduled before review" });
     await expect(chip).toHaveAccessibleName(
-      `Scheduled before review was required · ${needsApproval}`,
+      `Scheduled before review was required · ${needsApproval} · Scheduled`,
     );
     await expect(
       page.locator("[data-calendar-item]").filter({ hasText: "Published already" }),
-    ).toHaveAccessibleName("Published already");
+    ).toHaveAccessibleName("Published already · Published");
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page
@@ -167,10 +167,15 @@ test.describe("post list and details", () => {
     await page.goto("/publications?tab=drafts");
     await expect(page.getByRole("heading", { name: "Posts", exact: true })).toBeVisible();
     await expect(page.getByRole("searchbox", { name: "Search posts" })).toBeVisible();
-    const selectedTab = page.getByRole("tab", { name: "Drafts", exact: true });
-    await expect(selectedTab).toHaveCSS("border-radius", "0px");
-    await expect(selectedTab).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const statusChip = (status: string) => page.locator(`[data-chip="${status}"]`);
+    // The chips replace the old tabs: one list, narrowed by status, each with its count.
+    await expect(statusChip("draft")).toHaveAttribute("aria-pressed", "true");
+    await expect(statusChip("draft").getByTestId("overview-chip-count")).toHaveText("1");
+    await expect(statusChip("all").getByTestId("overview-chip-count")).toHaveText("1");
     await expect(page.getByTestId("publication-list")).toContainText("A clear launch note");
+    await expect(page.getByTestId("publication-list").locator('[data-status="draft"]')).toHaveText(
+      "Draft",
+    );
 
     await page.getByRole("searchbox", { name: "Search posts" }).fill("does not exist");
     await expect(page.getByTestId("publication-list")).toHaveCount(0);
@@ -188,24 +193,17 @@ test.describe("post list and details", () => {
     await expect(page.getByRole("heading", { name: "Posts", exact: true })).toBeVisible();
     await page.getByRole("link", { name: "List" }).click();
     await expect(page).toHaveURL(/\/publications(?:\?.*)?$/);
-    await expect(page.getByRole("tab", { name: "Drafts" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    await page.getByRole("tab", { name: "Published", exact: true }).click();
-    // The tab is written to the URL asynchronously and the URL wins on reload.
+    await expect(statusChip("draft")).toHaveAttribute("aria-pressed", "true");
+    await statusChip("published").click();
+    // The chip is written to the URL asynchronously and the URL wins on reload.
     await expect(page).toHaveURL(/[?&]tab=published(?:&|$)/);
     await page.reload();
-    await expect(page.getByRole("tab", { name: "Published", exact: true })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await expect(statusChip("published")).toHaveAttribute("aria-pressed", "true");
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole("tab", { name: "Drafts", exact: true }).click();
-    await expect(page.getByRole("tab", { name: "Drafts", exact: true })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await statusChip("all").click();
+    await expect(statusChip("all")).toHaveAttribute("aria-pressed", "true");
+    await expect(page).not.toHaveURL(/[?&]tab=/);
+    await expect(page.getByTestId("publication-list")).toContainText("A clear launch note");
   });
 
   test("publication delivery details keep distinct targets for the same account", async ({
@@ -419,7 +417,7 @@ test.describe("schedule clock", () => {
           ).toContainText(fixture.day);
         }
         await page.getByRole("link", { name: "List", exact: true }).click();
-        await page.getByRole("tab", { name: "Scheduled", exact: true }).click();
+        await page.locator('[data-chip="scheduled"]').click();
         for (const fixture of fixtures.filter((item) => item.status !== "published")) {
           await expect(page.locator("article").filter({ hasText: fixture.text })).toContainText(
             `${fixture.day}, ${fixture.time}`,
@@ -428,8 +426,8 @@ test.describe("schedule clock", () => {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.setViewportSize({ width: 1280, height: 900 });
         await page.reload();
-        await expect(page.getByRole("tab", { name: "Scheduled", exact: true })).toHaveAttribute(
-          "aria-selected",
+        await expect(page.locator('[data-chip="scheduled"]')).toHaveAttribute(
+          "aria-pressed",
           "true",
         );
         const scheduled = page.locator("article").filter({ hasText: fixtures[0].text });
@@ -444,12 +442,12 @@ test.describe("schedule clock", () => {
         const list = page.getByRole("link", { name: "List", exact: true });
         await list.focus();
         await page.keyboard.press("Enter");
-        await expect(page.getByRole("tab", { name: "Scheduled", exact: true })).toHaveAttribute(
-          "aria-selected",
+        await expect(page.locator('[data-chip="scheduled"]')).toHaveAttribute(
+          "aria-pressed",
           "true",
         );
         await expect(scheduled).toContainText(`Oct 2, ${clock.scheduledTime}`);
-        await page.getByRole("tab", { name: "Published", exact: true }).click();
+        await page.locator('[data-chip="published"]').click();
         await expect(page.locator("article").filter({ hasText: fixtures[3].text })).toContainText(
           `${fixtures[3].day}, ${fixtures[3].time}`,
         );
@@ -751,13 +749,27 @@ test("matches client group and channel on the same destination in Posts and Cale
   await authenticatePage(page, owner.token);
   await page.goto("/publications");
   await expect(page.getByTestId("publication-list")).toContainText(crossed);
-  await page.getByRole("button", { name: "Client group", exact: true }).click();
-  await page.getByRole("option", { name: "Group brand", exact: true }).click();
+  await expect(
+    page.locator('[data-chip="scheduled"]').getByTestId("overview-chip-count"),
+  ).toHaveText("2");
+  await page.getByRole("button", { name: /^Client:/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Group brand", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(page.getByTestId("publication-list")).toContainText(crossed);
   await page.getByRole("button", { name: "Channel", exact: true }).click();
   await page.getByRole("option", { name: "Facebook", exact: true }).click();
   await expect(page.getByTestId("publication-list")).toContainText(matching);
   await expect(page.getByTestId("publication-list")).not.toContainText(crossed);
+  // Counts follow the same filters, and each post shows its client and channel.
+  await expect(
+    page.locator('[data-chip="scheduled"]').getByTestId("overview-chip-count"),
+  ).toHaveText("1");
+  await expect(
+    page.getByTestId("publication-list").getByTestId("publication-row-client"),
+  ).toHaveText("Group brand");
+  await expect(page.getByTestId("publication-list").getByTestId("overview-channels")).toContainText(
+    "FB",
+  );
 
   await page.goto("/calendar");
   const matchingCard = page.locator("[data-calendar-item]").filter({ hasText: matching }).first();
@@ -772,12 +784,12 @@ test("matches client group and channel on the same destination in Posts and Cale
         .evaluate((img: HTMLImageElement) => img.naturalWidth),
     )
     .toBeGreaterThan(0);
-  await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await page.getByRole("button", { name: "Client group", exact: true }).click();
-  await page.getByRole("option", { name: "Group brand", exact: true }).click();
+  await page.getByRole("button", { name: /^Client:/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Group brand", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(crossedCard).toBeVisible();
-  await page.getByRole("button", { name: "All networks", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "Facebook", exact: true }).click();
+  await page.getByRole("button", { name: "Channel", exact: true }).click();
+  await page.getByRole("option", { name: "Facebook", exact: true }).click();
   await expect(matchingCard).toBeVisible();
   await expect(crossedCard).toHaveCount(0);
 });

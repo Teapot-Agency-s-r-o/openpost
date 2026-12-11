@@ -45,7 +45,17 @@
 	} from '#lib/components/compose/schedule-timezone.ts';
 	import { publicationPreviewMedia } from '#lib/publication-preview.ts';
 	import MediaPreviewImage from '#lib/components/media-preview-image.svelte';
-	import AppSelect from '#lib/components/app-select.svelte';
+	import OverviewFilters from '#lib/components/overview-filters.svelte';
+	import OverviewStatusBadge from '#lib/components/overview-status-badge.svelte';
+	import OverviewThumbnail from '#lib/components/overview-thumbnail.svelte';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
+	import { Label } from '#lib/components/ui/label/index.ts';
+	import {
+		channelCode,
+		overviewStatus,
+		overviewStatusLabel,
+		type OverviewStatus
+	} from '#lib/publications/overview-status.ts';
 	import PlatformIcon from '#lib/components/platform-icon.svelte';
 	import SocialAccountAvatar from '#lib/components/social-account-avatar.svelte';
 	import PageContainer from '#lib/components/page-container.svelte';
@@ -74,7 +84,7 @@
 	type Publication = components['schemas']['PublicationResponse'];
 	type Rendition = components['schemas']['RenditionResponse'];
 	type CalendarView = 'month' | 'week';
-	type CalendarStatus = 'all' | 'scheduled' | 'published';
+	type CalendarStatus = 'all' | OverviewStatus;
 
 	type CalendarDay = {
 		date: Date;
@@ -103,6 +113,8 @@
 		accounts: AccountBadge[];
 		platforms: string[];
 		review: CalendarReviewMarker | null;
+		overview: OverviewStatus;
+		clients: string[];
 		publication?: Publication;
 	};
 
@@ -128,7 +140,7 @@
 	let selectedStatus = $state<CalendarStatus>('all');
 	let selectedWorkspaceIds = $state<string[]>([]);
 	let selectedPlatform = $state('all');
-	let clientGroupId = $state('all');
+	let clientGroupIds = $state<string[]>([]);
 	let socialSets = $state.raw<components['schemas']['SocialSetResponse'][]>([]);
 	let selectedAccountIds = $state<string[] | null>(null);
 	let publications = $state<Publication[]>([]);
@@ -192,10 +204,16 @@
 	const visibleSocialSets = $derived(
 		socialSets.filter((group) => activeWorkspaceIds.includes(group.workspace_id))
 	);
-	const selectedGroup = $derived(visibleSocialSets.find((group) => group.id === clientGroupId));
+	const selectedGroups = $derived(
+		visibleSocialSets.filter((group) => clientGroupIds.includes(group.id))
+	);
 	const groupAccounts = $derived(
-		selectedGroup
-			? new Set((selectedGroup.accounts ?? []).map((member) => member.social_account_id))
+		selectedGroups.length > 0
+			? new Set(
+					selectedGroups.flatMap((group) =>
+						(group.accounts ?? []).map((member) => member.social_account_id)
+					)
+				)
 			: null
 	);
 	$effect(() => {
@@ -208,7 +226,7 @@
 				socialSets = results.flatMap((result) =>
 					result.status === 'fulfilled' ? result.value : []
 				);
-				if (!socialSets.some((group) => group.id === clientGroupId)) clientGroupId = 'all';
+				clientGroupIds = clientGroupIds.filter((id) => socialSets.some((group) => group.id === id));
 			}
 		);
 		return () => {
@@ -285,7 +303,7 @@
 		allItems.filter((item) => {
 			const scheduledDay = workspaceDateKeyFromISO(item.occursAt, viewerTimeZone);
 			const inVisibleMonth = scheduledDay ? visibleDayKeys.has(scheduledDay) : false;
-			const statusMatches = selectedStatus === 'all' || item.status === selectedStatus;
+			const statusMatches = selectedStatus === 'all' || item.overview === selectedStatus;
 			const destinationMatches =
 				(groupAccounts === null && selectedPlatform === 'all' && selectedAccountIds === null) ||
 				item.accounts.some(
@@ -311,7 +329,7 @@
 	);
 
 	function clearFilters() {
-		clientGroupId = 'all';
+		clientGroupIds = [];
 		selectedStatus = 'all';
 		selectedPlatform = 'all';
 		selectedAccountIds = null;
@@ -346,13 +364,28 @@
 			? focusedCompactDateKey
 			: selectedCompactDay.key
 	);
+	// The bar owns client, channel and status; the popover keeps workspace and account.
 	const activeFilterCount = $derived(
-		Number(groupAccounts !== null) +
-			Number(selectedAccountIds !== null) +
-			Number(selectedStatus !== 'all') +
-			Number(selectedPlatform !== 'all') +
+		Number(selectedAccountIds !== null) +
 			Number(selectedWorkspaceIds.length > 0 && selectedWorkspaceIds.length !== workspaces.length)
 	);
+	const overviewClients = $derived(
+		visibleSocialSets.map((group) => ({
+			value: group.id,
+			label:
+				activeWorkspaceIds.length > 1
+					? `${group.name} · ${workspaceName(group.workspace_id)}`
+					: group.name
+		}))
+	);
+	const overviewChannels = $derived(
+		availablePlatforms.map((platform) => ({ value: platform, label: platformLabel(platform) }))
+	);
+	function clearOverviewFilters() {
+		clientGroupIds = [];
+		selectedPlatform = 'all';
+		selectedStatus = 'all';
+	}
 
 	async function onCompactDateKeyDown(event: KeyboardEvent, day: CalendarDay) {
 		const index = displayDays.findIndex((entry) => entry.key === day.key);
@@ -598,6 +631,8 @@
 			accounts,
 			platforms: unique(accounts.map((account) => account.platform)),
 			review: calendarReviewMarker(publication, workspaceRequiresReview(publication.workspace_id)),
+			overview: overviewStatus(publication),
+			clients: clientNamesFor(accounts),
 			publication
 		};
 	}
@@ -611,17 +646,21 @@
 		);
 	}
 
-	function itemStatusLabel(item: CalendarItem) {
-		return item.status === 'published'
-			? m.calendar_status_published()
-			: m.calendar_status_scheduled();
+	/** Clients (social sets) whose accounts the post goes to. */
+	function clientNamesFor(accounts: AccountBadge[]) {
+		const ids = new Set(accounts.map((account) => account.id));
+		return socialSets
+			.filter((group) => (group.accounts ?? []).some((member) => ids.has(member.social_account_id)))
+			.map((group) => group.name);
 	}
 
 	function itemCardLabel(item: CalendarItem) {
 		return [
 			m.calendar_publication_card({ title: item.title }),
 			item.review?.prominent ? item.review.label : '',
-			item.accounts.length > 0 ? accountCountLabel(item.accounts.length) : ''
+			item.accounts.length > 0 ? accountCountLabel(item.accounts.length) : '',
+			item.clients.join(', '),
+			overviewStatusLabel(item.overview)
 		]
 			.filter(Boolean)
 			.join(' · ');
@@ -1223,17 +1262,6 @@
 		}).formatRange(weekDays[0].date, weekDays[6].date);
 	}
 
-	function statusFilterLabel() {
-		switch (selectedStatus) {
-			case 'scheduled':
-				return m.calendar_status_scheduled();
-			case 'published':
-				return m.calendar_status_published();
-			default:
-				return m.common_all_posts();
-		}
-	}
-
 	function formatTime(value: string) {
 		return formatClockTime(value, viewerTimeZone);
 	}
@@ -1308,8 +1336,47 @@
 			{/if}
 		</span>
 	{/snippet}
+	{#snippet phoneExtraFilters()}
+		{#if workspaces.length > 1}
+			<fieldset class="space-y-1">
+				<legend class="text-xs font-medium text-muted-foreground">{m.common_workspaces()}</legend>
+				<div class="divide-y rounded-lg border">
+					{#each workspaces as workspace (workspace.id)}
+						<Label class="flex min-h-11 items-center gap-3 px-3 text-sm font-normal">
+							<Checkbox
+								checked={workspaceSelected(workspace.id)}
+								onCheckedChange={() => toggleWorkspace(workspace.id)}
+							/>
+							<span class="truncate">{workspace.name}</span>
+						</Label>
+					{/each}
+				</div>
+			</fieldset>
+		{/if}
+		{#if availableAccounts.length > 0}
+			<fieldset class="space-y-1">
+				<legend class="text-xs font-medium text-muted-foreground">{m.common_accounts()}</legend>
+				<div class="divide-y rounded-lg border">
+					{#each availableAccounts as account (account.id)}
+						<Label class="flex min-h-11 items-center gap-3 px-3 text-sm font-normal">
+							<Checkbox
+								checked={selectedAccountIds === null || selectedAccountIds.includes(account.id)}
+								onCheckedChange={() => toggleAccount(account.id)}
+							/>
+							<span class="truncate">{account.label}</span>
+						</Label>
+					{/each}
+				</div>
+			</fieldset>
+		{/if}
+	{/snippet}
 	{#snippet chipStatus(item: CalendarItem)}
 		<span class="ms-auto flex shrink-0 items-center gap-1">
+			{#each item.platforms.slice(0, 2) as platform (platform)}
+				<span class="text-[9.5px] leading-none font-bold text-current/70" aria-hidden="true"
+					>{channelCode(platform)}</span
+				>
+			{/each}
 			{#if item.status === 'published'}
 				<Tip label={m.calendar_published_locked()}>
 					{#snippet trigger(tipProps)}
@@ -1349,7 +1416,7 @@
 										bind:ref={filtersTriggerElement}
 										variant="outline"
 										size="sm"
-										class="gap-1.5"
+										class="hidden gap-1.5 sm:inline-flex"
 									>
 										<ThemeIcon role="filter" class="size-4" />
 										{m.common_filters()}
@@ -1421,91 +1488,6 @@
 									</div>
 								{/if}
 
-								{#if visibleSocialSets.length > 0}
-									<div class="space-y-1">
-										<p class="text-xs font-medium text-muted-foreground">
-											{m.posts_client_group()}
-										</p>
-										<AppSelect
-											class="w-full"
-											ariaLabel={m.posts_client_group()}
-											bind:value={clientGroupId}
-											options={[
-												{ value: 'all', label: m.posts_all_client_groups() },
-												...visibleSocialSets.map((group) => ({
-													value: group.id,
-													label:
-														activeWorkspaceIds.length > 1
-															? `${group.name} · ${workspaceName(group.workspace_id)}`
-															: group.name
-												}))
-											]}
-										/>
-									</div>
-								{/if}
-
-								<div class="space-y-1">
-									<p class="text-xs font-medium text-muted-foreground">
-										{m.calendar_platform_filter()}
-									</p>
-									<DropdownMenu.Root>
-										<DropdownMenu.Trigger>
-											{#snippet child({ props })}
-												<Button {...props} variant="outline" class="w-full justify-between">
-													<span class="truncate">
-														{selectedPlatform === 'all'
-															? m.common_all_networks()
-															: platformLabel(selectedPlatform)}
-													</span>
-												</Button>
-											{/snippet}
-										</DropdownMenu.Trigger>
-										<DropdownMenu.Content class="w-52" align="end">
-											<DropdownMenu.Label>{m.calendar_platform_filter()}</DropdownMenu.Label>
-											<DropdownMenu.RadioGroup bind:value={selectedPlatform}>
-												<DropdownMenu.RadioItem value="all" class="gap-2">
-													<span>{m.common_all_networks()}</span>
-												</DropdownMenu.RadioItem>
-												{#each availablePlatforms as platform (platform)}
-													<DropdownMenu.RadioItem value={platform} class="gap-2">
-														<PlatformIcon {platform} class="size-4" />
-														<span>{platformLabel(platform)}</span>
-													</DropdownMenu.RadioItem>
-												{/each}
-											</DropdownMenu.RadioGroup>
-										</DropdownMenu.Content>
-									</DropdownMenu.Root>
-								</div>
-
-								<div class="space-y-1">
-									<p class="text-xs font-medium text-muted-foreground">
-										{m.common_status()}
-									</p>
-									<DropdownMenu.Root>
-										<DropdownMenu.Trigger>
-											{#snippet child({ props })}
-												<Button {...props} variant="outline" class="w-full justify-between">
-													<span class="truncate">{statusFilterLabel()}</span>
-												</Button>
-											{/snippet}
-										</DropdownMenu.Trigger>
-										<DropdownMenu.Content class="w-48" align="end">
-											<DropdownMenu.Label>{m.common_status()}</DropdownMenu.Label>
-											<DropdownMenu.RadioGroup bind:value={selectedStatus}>
-												<DropdownMenu.RadioItem value="all">
-													{m.common_all_posts()}
-												</DropdownMenu.RadioItem>
-												<DropdownMenu.RadioItem value="scheduled">
-													{m.calendar_status_scheduled()}
-												</DropdownMenu.RadioItem>
-												<DropdownMenu.RadioItem value="published">
-													{m.calendar_status_published()}
-												</DropdownMenu.RadioItem>
-											</DropdownMenu.RadioGroup>
-										</DropdownMenu.Content>
-									</DropdownMenu.Root>
-								</div>
-
 								<div class="space-y-1">
 									<p class="text-xs font-medium text-muted-foreground">
 										{m.common_accounts()}
@@ -1563,7 +1545,7 @@
 										</DropdownMenu.Content>
 									</DropdownMenu.Root>
 								</div>
-								{#if hasSelectedFilters}
+								{#if activeFilterCount > 0}
 									<Button variant="ghost" size="sm" class="w-full" onclick={clearFilters}
 										>{m.common_clear_filters()}</Button
 									>
@@ -1600,6 +1582,24 @@
 						</Tip>
 					</div>
 				</div>
+				<div class="flex flex-wrap items-end gap-2">
+					<OverviewFilters
+						clients={overviewClients}
+						bind:clientIds={clientGroupIds}
+						channels={overviewChannels}
+						bind:channel={selectedPlatform}
+						showStatus
+						bind:status={selectedStatus}
+						statusOptions={['scheduled', 'published']}
+						extraActiveCount={activeFilterCount}
+						onclear={clearFilters}
+						class="w-full sm:w-auto"
+					>
+						{#snippet extra()}
+							{@render phoneExtraFilters()}
+						{/snippet}
+					</OverviewFilters>
+				</div>
 				{#if hasSelectedFilters}
 					<div
 						class="flex flex-wrap items-center gap-1.5"
@@ -1609,29 +1609,30 @@
 						{#if selectedStatus !== 'all'}
 							<button
 								type="button"
-								class="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(pointer:coarse)]:h-11"
+								class="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:hidden [@media(pointer:coarse)]:h-11"
 								onclick={() => (selectedStatus = 'all')}
-								aria-label={`${m.common_remove()}: ${statusFilterLabel()}`}
+								aria-label={`${m.common_remove()}: ${overviewStatusLabel(selectedStatus)}`}
 							>
-								<span>{statusFilterLabel()}</span>
+								<span>{overviewStatusLabel(selectedStatus)}</span>
 								<ThemeIcon role="close" class="size-3 text-muted-foreground" />
 							</button>
 						{/if}
-						{#if selectedGroup}
+						{#each selectedGroups as group (group.id)}
 							<Button
 								variant="ghost"
 								size="sm"
-								onclick={() => (clientGroupId = 'all')}
-								aria-label={`${m.common_remove()}: ${selectedGroup.name}`}
+								class="sm:hidden"
+								onclick={() => (clientGroupIds = clientGroupIds.filter((id) => id !== group.id))}
+								aria-label={`${m.common_remove()}: ${group.name}`}
 							>
-								<span class="truncate">{selectedGroup.name}</span>
+								<span class="truncate">{group.name}</span>
 								<ThemeIcon role="close" class="size-3.5" />
 							</Button>
-						{/if}
+						{/each}
 						{#if selectedPlatform !== 'all'}
 							<button
 								type="button"
-								class="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(pointer:coarse)]:h-11"
+								class="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:hidden [@media(pointer:coarse)]:h-11"
 								onclick={() => (selectedPlatform = 'all')}
 								aria-label={`${m.common_remove()}: ${platformLabel(selectedPlatform)}`}
 							>
@@ -1885,7 +1886,18 @@
 											class="w-14 shrink-0 pt-0.5 text-xs font-medium text-muted-foreground tabular-nums"
 											>{formatTime(item.occursAt)}</time
 										>
+										<OverviewThumbnail
+											media={item.publication
+												? publicationPreviewMedia(item.publication)
+												: undefined}
+											platforms={item.platforms}
+											class="size-14"
+										/>
 										<span class="min-w-0 flex-1">
+											{#if item.clients.length}<span
+													class="block truncate text-xs font-medium text-muted-foreground"
+													>{item.clients.join(', ')}</span
+												>{/if}
 											<span class="line-clamp-2 block text-sm leading-snug font-medium"
 												>{item.title}</span
 											>
@@ -1893,7 +1905,7 @@
 											<span
 												class="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
 											>
-												<Badge>{itemStatusLabel(item)}</Badge>
+												<OverviewStatusBadge status={item.overview} />
 												{#if item.review?.prominent}<span class="font-medium text-foreground"
 														>{item.review.label}</span
 													>{/if}
@@ -2243,7 +2255,16 @@
 						>
 							{formatTime(item.occursAt)}
 						</time>
+						<OverviewThumbnail
+							media={item.publication ? publicationPreviewMedia(item.publication) : undefined}
+							platforms={item.platforms}
+							class="size-14"
+						/>
 						<span class="min-w-0 flex-1">
+							{#if item.clients.length}<span
+									class="block truncate text-xs font-medium text-muted-foreground"
+									>{item.clients.join(', ')}</span
+								>{/if}
 							<span class="line-clamp-2 text-sm leading-snug font-medium">{item.title}</span>
 							<span class="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
 								<span class="inline-flex items-center gap-1.5">
@@ -2254,7 +2275,7 @@
 									></span>
 									<span>{item.workspaceName}</span>
 								</span>
-								<span>{itemStatusLabel(item)}</span>
+								<OverviewStatusBadge status={item.overview} />
 								{#if item.review}<span
 										class={item.review.prominent ? 'font-medium text-foreground' : ''}
 										>{item.review.label}</span

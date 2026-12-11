@@ -1,5 +1,5 @@
 import { m } from '#lib/paraglide/messages.js';
-import { type ActivityPublicationBucket, type OpenPostQueryAPI } from '@openpost/query-catalog';
+import { type ActivityPublicationScope, type OpenPostQueryAPI } from '@openpost/query-catalog';
 import { client } from '#lib/api/client.ts';
 import { queryGET, queryPageResult } from './transport';
 
@@ -7,11 +7,14 @@ type QueryTransport = Pick<typeof client, 'GET'>;
 
 interface ActivityPublicationsQuery {
 	workspace_id: string;
-	activity_bucket: ActivityPublicationBucket;
+	activity_bucket: ActivityPublicationScope;
 	limit: number;
 	offset: number;
 	cursor?: string;
 	search?: string;
+	platform?: string;
+	social_account_ids?: string;
+	review_state?: string;
 }
 
 interface FailedJobsQuery {
@@ -61,6 +64,11 @@ export function createOpenPostQueryAPI(transport: QueryTransport): OpenPostQuery
 			};
 			if (page.cursor) query.cursor = page.cursor;
 			if (page.search?.trim()) query.search = page.search.trim();
+			if (page.filters?.platform) query.platform = page.filters.platform;
+			if (page.filters?.socialAccountIds?.length)
+				query.social_account_ids = page.filters.socialAccountIds.join(',');
+			if (page.filters?.reviewStates?.length)
+				query.review_state = page.filters.reviewStates.join(',');
 			const { data, response } = await queryGET({
 				signal,
 				fallback: m.activity_failed_posts(),

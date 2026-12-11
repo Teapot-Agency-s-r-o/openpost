@@ -125,8 +125,10 @@ test.describe("approver review", () => {
     await expect(approver.getByText("Nothing is waiting for your review.")).toBeVisible();
     await approver.context().close();
 
-    await page.goto(`/publications?tab=drafts&workspace_id=${fixture.workspaceID}`);
-    await expect(page.getByText("Client approved", { exact: true })).toHaveCount(2);
+    await page.goto(`/publications?tab=approved&workspace_id=${fixture.workspaceID}`);
+    await expect(
+      page.getByTestId("publication-list").getByText("Client approved", { exact: true }),
+    ).toHaveCount(2);
   });
 
   test("review-only access confines the approver to their review inbox", async ({
