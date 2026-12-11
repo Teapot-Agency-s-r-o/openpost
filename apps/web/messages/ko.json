@@ -1914,7 +1914,6 @@
 	"compose_apply_media_description": "선택한 대상의 미디어와 미디어 정보를 이 대상의 버전으로 바꿉니다.",
 	"compose_copy_rendition": "게시 버전 복사 대상…",
 	"compose_copy_rendition_description": "이 대상의 텍스트, 미디어, 일정 상속을 선택한 대상에 복사합니다. 형식과 플랫폼 설정은 그대로 유지됩니다.",
-	"social_set_custom_selection": "사용자 지정 선택",
 	"social_set_default": "기본값",
 	"social_set_delete_description": "기존 임시저장은 저장된 대상을 유지합니다. 재사용 가능한 세트만 제거됩니다.",
 	"social_set_delete_failed": "소셜 세트를 삭제하지 못했습니다.",

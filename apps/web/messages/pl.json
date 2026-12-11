@@ -1980,7 +1980,6 @@
 	"compose_apply_media_description": "Zastąp multimedia i ich szczegóły w wybranych miejscach docelowych wersją z tego miejsca docelowego.",
 	"compose_copy_rendition": "Kopiuj wariant do…",
 	"compose_copy_rendition_description": "Skopiuj tekst, multimedia i dziedziczenie harmonogramu z tego miejsca docelowego do wybranych miejsc docelowych. Ich format i ustawienia platformy pozostaną bez zmian.",
-	"social_set_custom_selection": "Wybór niestandardowy",
 	"social_set_default": "Domyślny",
 	"social_set_delete_description": "Istniejące wersje robocze zachowają zapisane miejsca docelowe. Usunięty zostanie tylko zestaw wielokrotnego użytku.",
 	"social_set_delete_failed": "Nie udało się usunąć zestawu kont. Spróbuj ponownie.",

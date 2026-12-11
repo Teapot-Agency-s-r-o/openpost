@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import '../../routes/layout.css';
 import type { components } from '#lib/api/types.js';
 import { client, type SocialAccount } from '#lib/api/client.ts';
@@ -30,7 +30,7 @@ describe('Social Set request ownership', () => {
 		readWorkspaces.length = 0;
 	});
 
-	it('expands client channels and distinguishes a partial selection from applying the whole set', async () => {
+	it('shows a client as a row with its channels and applies the whole client from an empty choice', async () => {
 		const existing = socialSet('workspace-a');
 		existing.accounts = [
 			{ social_account_id: 'photo', platform: 'instagram', display_order: 0 },
@@ -51,20 +51,179 @@ describe('Social Set request ownership', () => {
 				socialAccount('page', 'facebook', 'client'),
 				socialAccount('elsewhere', 'bluesky', 'other')
 			],
+			selectedAccountIds: [],
+			onApply,
+			onToggle
+		});
+		await screen.getByTestId('composer-account-control').click();
+		await expect
+			.element(screen.getByTestId('client-tree-summary'))
+			.toHaveTextContent('Nothing selected');
+		// Channels stay folded until the client is opened; channels without a client are listed apart.
+		await expect
+			.element(screen.getByRole('checkbox', { name: /client, Facebook/ }))
+			.not.toBeInTheDocument();
+		await expect.element(screen.getByRole('checkbox', { name: /other, Bluesky/ })).toBeVisible();
+		await screen.getByRole('button', { name: `Channels in ${existing.name}` }).click();
+		await expect.element(screen.getByRole('checkbox', { name: /client, Facebook/ })).toBeVisible();
+		await screen.getByRole('checkbox', { name: `${existing.name}: all channels` }).click();
+		expect(onApply).toHaveBeenCalledWith(existing);
+		expect(onToggle).not.toHaveBeenCalled();
+	});
+
+	it('shows a mixed client checkbox and completes or clears the client channel by channel', async () => {
+		const existing = socialSet('workspace-a');
+		existing.accounts = [
+			{ social_account_id: 'photo', platform: 'instagram', display_order: 0 },
+			{ social_account_id: 'page', platform: 'facebook', display_order: 1 }
+		];
+		queryClient.setQueryData(openPostQueryKeys.socialSets('workspace-a'), [existing]);
+		const onToggle = vi.fn();
+		const onApply = vi.fn();
+		const accounts = [
+			socialAccount('photo', 'instagram', 'client'),
+			socialAccount('page', 'facebook', 'client')
+		];
+		const screen = await render(SocialSetControl, {
+			workspaceId: 'workspace-a',
+			accounts,
 			selectedAccountIds: ['photo'],
 			onApply,
 			onToggle
 		});
 		await screen.getByTestId('composer-account-control').click();
-		const group = screen.getByRole('button', { name: existing.name, exact: true });
-		await expect.element(group).toHaveAttribute('aria-pressed', 'mixed');
-		await screen.getByRole('button', { name: `Channels in ${existing.name}` }).click();
-		await screen.getByRole('checkbox', { name: /client, Facebook/ }).click();
+		const clientBox = screen.getByRole('checkbox', { name: `${existing.name}: all channels` });
+		await expect.element(clientBox).toHaveAttribute('aria-checked', 'mixed');
+		await expect.element(screen.getByText('1 of 2 channels', { exact: true })).toBeVisible();
+		await expect
+			.element(screen.getByTestId('client-tree-summary'))
+			.toHaveTextContent('1 channel at 1 client');
+		await clientBox.click();
+		// Only the missing channel is added; the existing choice is never replaced.
 		expect(onToggle).toHaveBeenCalledOnce();
 		expect(onToggle.mock.calls[0]?.[0]).toMatchObject({ id: 'page' });
-		await expect.element(screen.getByRole('checkbox', { name: /other, Bluesky/ })).toBeVisible();
-		await group.click();
-		expect(onApply).toHaveBeenCalledWith(existing);
+		expect(onApply).not.toHaveBeenCalled();
+	});
+
+	it('clears every checked channel of a fully selected client', async () => {
+		const existing = socialSet('workspace-a');
+		existing.accounts = [
+			{ social_account_id: 'photo', platform: 'instagram', display_order: 0 },
+			{ social_account_id: 'page', platform: 'facebook', display_order: 1 }
+		];
+		queryClient.setQueryData(openPostQueryKeys.socialSets('workspace-a'), [existing]);
+		const onToggle = vi.fn();
+		const screen = await render(SocialSetControl, {
+			workspaceId: 'workspace-a',
+			accounts: [
+				socialAccount('photo', 'instagram', 'client'),
+				socialAccount('page', 'facebook', 'client')
+			],
+			selectedAccountIds: ['photo', 'page'],
+			onApply: vi.fn(),
+			onToggle
+		});
+		await screen.getByTestId('composer-account-control').click();
+		const clientBox = screen.getByRole('checkbox', { name: `${existing.name}: all channels` });
+		await expect.element(clientBox).toBeChecked();
+		await clientBox.click();
+		expect(onToggle.mock.calls.map((call) => call[0].id).sort()).toEqual(['page', 'photo']);
+	});
+
+	it('filters by client or channel, marks the match and opens matching clients', async () => {
+		const bakery = socialSet('bakery');
+		bakery.name = 'Pekáreň Zlatý klas';
+		bakery.accounts = [{ social_account_id: 'bk-ig', platform: 'instagram', display_order: 0 }];
+		const cafe = socialSet('cafe');
+		cafe.name = 'Kaviareň Pod lipou';
+		cafe.accounts = [{ social_account_id: 'cf-ig', platform: 'instagram', display_order: 0 }];
+		const other = socialSet('other');
+		other.name = 'Teapot';
+		other.accounts = [{ social_account_id: 'tp-ig', platform: 'instagram', display_order: 0 }];
+		queryClient.setQueryData(openPostQueryKeys.socialSets('workspace-a'), [bakery, cafe, other]);
+		const screen = await render(SocialSetControl, {
+			workspaceId: 'workspace-a',
+			accounts: [
+				socialAccount('bk-ig', 'instagram', 'pekaren.zlatyklas'),
+				socialAccount('cf-ig', 'instagram', 'pekne.pod.lipou'),
+				socialAccount('tp-ig', 'instagram', 'teapot.agency')
+			],
+			selectedAccountIds: [],
+			onApply: vi.fn(),
+			onToggle: vi.fn()
+		});
+		await screen.getByTestId('composer-account-control').click();
+		await screen.getByRole('searchbox', { name: 'Search clients or channels' }).fill('pek');
+		// Accents are ignored; both matches open on their own and Teapot disappears.
+		await expect.element(screen.getByRole('group', { name: 'Pekáreň Zlatý klas' })).toBeVisible();
+		await expect.element(screen.getByRole('group', { name: 'Kaviareň Pod lipou' })).toBeVisible();
+		await expect.element(screen.getByRole('group', { name: 'Teapot' })).not.toBeInTheDocument();
+		await expect.element(screen.getByText(/found in channel .*pekne\.pod\.lipou/)).toBeVisible();
+		await expect
+			.element(screen.getByTestId('client-tree-summary'))
+			.toHaveTextContent('Found: 2 of 3 clients');
+		expect(document.querySelectorAll('[data-testid="client-tree"] mark').length).toBeGreaterThan(0);
+		await expect
+			.element(screen.getByRole('checkbox', { name: /pekne.pod.lipou, Instagram/ }))
+			.toBeVisible();
+		await screen.getByRole('button', { name: 'Clear search' }).click();
+		await expect.element(screen.getByRole('group', { name: 'Teapot' })).toBeVisible();
+	});
+
+	it('summarizes the choice, clears it and closes with Done', async () => {
+		const first = socialSet('first');
+		first.name = 'Šperk Holíč';
+		first.accounts = [
+			{ social_account_id: 'sh-ig', platform: 'instagram', display_order: 0 },
+			{ social_account_id: 'sh-fb', platform: 'facebook', display_order: 1 }
+		];
+		const second = socialSet('second');
+		second.name = 'Teapot';
+		second.accounts = [{ social_account_id: 'tp-ig', platform: 'instagram', display_order: 0 }];
+		queryClient.setQueryData(openPostQueryKeys.socialSets('workspace-a'), [first, second]);
+		const onClearAll = vi.fn();
+		const screen = await render(SocialSetControl, {
+			workspaceId: 'workspace-a',
+			accounts: [
+				socialAccount('sh-ig', 'instagram', 'sperkholic'),
+				socialAccount('sh-fb', 'facebook', 'sperkholic'),
+				socialAccount('tp-ig', 'instagram', 'teapot')
+			],
+			selectedAccountIds: ['sh-ig', 'tp-ig'],
+			onApply: vi.fn(),
+			onToggle: vi.fn(),
+			onClearAll
+		});
+		const control = screen.getByTestId('composer-account-control');
+		await expect.element(control).toHaveTextContent('2 channels · 2 clients');
+		await control.click();
+		await expect
+			.element(screen.getByTestId('client-tree-summary'))
+			.toHaveTextContent('2 channels at 2 clients');
+		await screen.getByRole('button', { name: 'Clear selection' }).click();
+		expect(onClearAll).toHaveBeenCalledOnce();
+		await screen.getByRole('button', { name: 'Done' }).click();
+		await expect.element(screen.getByTestId('client-tree')).not.toBeInTheDocument();
+	});
+
+	it('lets a keyboard user expand a client and reach its channels', async () => {
+		const existing = socialSet('workspace-a');
+		existing.accounts = [{ social_account_id: 'photo', platform: 'instagram', display_order: 0 }];
+		queryClient.setQueryData(openPostQueryKeys.socialSets('workspace-a'), [existing]);
+		const screen = await render(SocialSetControl, {
+			workspaceId: 'workspace-a',
+			accounts: [socialAccount('photo', 'instagram', 'client')],
+			selectedAccountIds: [],
+			onApply: vi.fn(),
+			onToggle: vi.fn()
+		});
+		await screen.getByTestId('composer-account-control').click();
+		const expander = screen.getByRole('button', { name: `Channels in ${existing.name}` });
+		await expect.element(expander).toHaveAttribute('aria-expanded', 'false');
+		(expander.element() as HTMLElement).focus();
+		await userEvent.keyboard('{Enter}');
+		await expect.element(expander).toHaveAttribute('aria-expanded', 'true');
+		await expect.element(screen.getByRole('checkbox', { name: /client, Instagram/ })).toBeVisible();
 	});
 
 	it('keeps and edits account defaults when a Social Set is saved', async () => {

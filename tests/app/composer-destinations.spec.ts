@@ -832,6 +832,89 @@ test.describe("text cards", () => {
   });
 });
 
+test.describe("client tree destination picker", () => {
+  test("picks channels per client, shows the mixed state and filters by search", async ({
+    page,
+    request,
+  }) => {
+    const auth = await registerUser(request, `client-tree-${randomUUID()}@example.com`);
+    const workspace = await createWorkspace(request, auth.token, "Client tree");
+    const headers = { Authorization: `Bearer ${auth.token}` };
+    const channels = [
+      { id: randomUUID(), platform: "x", name: "bakery-x" },
+      { id: randomUUID(), platform: "mastodon", name: "bakery-mastodon" },
+      { id: randomUUID(), platform: "bluesky", name: "cafe-sky" },
+      { id: randomUUID(), platform: "threads", name: "cafe-threads" },
+    ];
+    for (const account of channels)
+      execute(
+        `INSERT INTO social_accounts (id,workspace_id,slug,platform,account_id,account_username,access_token_encrypted,is_active) VALUES ('${account.id}','${workspace.id}','${account.name}','${account.platform}','${account.id}','${account.name}','\\x00',true);`,
+      );
+    for (const [name, members] of [
+      ["Bakery Golden", channels.slice(0, 2)],
+      ["Cafe Linden", channels.slice(2)],
+    ] as const) {
+      const created = await request.post("/api/v1/social-sets", {
+        headers,
+        data: {
+          workspace_id: workspace.id,
+          name,
+          is_default: false,
+          accounts: members.map((member) => ({ social_account_id: member.id })),
+        },
+      });
+      expect(created.ok(), await created.text()).toBe(true);
+    }
+    const draft = await request.post("/api/v1/publications", {
+      headers,
+      data: {
+        workspace_id: workspace.id,
+        content_profile: "short_text",
+        title: "Client tree",
+        source_text: "Client tree",
+      },
+    });
+    expect(draft.ok(), await draft.text()).toBe(true);
+    const publication = await draft.json();
+
+    await authenticatePage(page, auth.token);
+    await page.goto(`/publications/${publication.id}`);
+    const control = page.getByTestId("composer-account-control");
+    await control.click();
+    const tree = page.getByTestId("client-tree");
+    const bakery = tree.getByRole("checkbox", { name: "Bakery Golden: all channels" });
+    const cafe = tree.getByRole("checkbox", { name: "Cafe Linden: all channels" });
+    // A fresh draft starts with every channel checked; clear it to start from nothing.
+    await expect(tree.getByTestId("client-tree-summary")).toContainText("4 channels at 2 clients");
+    await tree.getByRole("button", { name: "Clear selection" }).click();
+    await expect(bakery).not.toBeChecked();
+    await expect(tree.getByTestId("client-tree-summary")).toContainText("Nothing selected");
+
+    // One click checks every channel of the client.
+    await cafe.click();
+    await expect(cafe).toBeChecked();
+    await expect(tree.getByTestId("client-tree-summary")).toContainText("2 channels at 1 client");
+
+    // Unchecking a single channel leaves the client mixed.
+    await tree.getByRole("button", { name: "Channels in Cafe Linden" }).click();
+    await tree.getByRole("checkbox", { name: /cafe-threads/ }).click();
+    await expect(cafe).toHaveAttribute("aria-checked", "mixed");
+    await bakery.click();
+    await expect(tree.getByTestId("client-tree-summary")).toContainText("3 channels at 2 clients");
+
+    // Search by channel name opens the matching client and hides the other one.
+    await tree.getByRole("searchbox", { name: "Search clients or channels" }).fill("mastod");
+    await expect(tree.getByRole("checkbox", { name: /bakery-mastodon/ })).toBeVisible();
+    await expect(cafe).toHaveCount(0);
+    await tree.getByRole("button", { name: "Clear search" }).click();
+    await expect(cafe).toBeVisible();
+
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(tree).toHaveCount(0);
+    await expect(control).toContainText("3 channels · 2 clients");
+  });
+});
+
 test("shows live edits in the side preview at notebook width", async ({ page, request }) => {
   await page.setViewportSize({ width: 1180, height: 900 });
   const auth = await registerUser(request, `live-preview-${randomUUID()}@example.com`);

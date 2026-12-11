@@ -1945,7 +1945,6 @@
 	"compose_apply_media_description": "Substitua a mídia e os detalhes de mídia nos destinos selecionados pela versão deste destino.",
 	"compose_copy_rendition": "Copiar versão para…",
 	"compose_copy_rendition_description": "Copie o texto, a mídia e a herança de agendamento deste destino para os destinos selecionados. O formato e as configurações de plataforma ficam inalterados.",
-	"social_set_custom_selection": "Seleção personalizada",
 	"social_set_default": "Padrão",
 	"social_set_delete_description": "Rascunhos existentes mantêm seus destinos salvos. Isso só remove o conjunto reutilizável.",
 	"social_set_delete_failed": "Não foi possível excluir o conjunto social.",

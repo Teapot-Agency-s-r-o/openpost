@@ -1914,7 +1914,6 @@
 	"compose_apply_media_description": "Seçili hedeflerdeki medyayı ve medya ayrıntılarını bu hedefin sürümüyle değiştir.",
 	"compose_copy_rendition": "Sürümü şuraya kopyala…",
 	"compose_copy_rendition_description": "Bu hedefin metnini, medyasını ve plan mirasını seçili hedeflere kopyala. Onların biçim ve platform ayarları değişmeden kalır.",
-	"social_set_custom_selection": "Özel seçim",
 	"social_set_default": "Varsayılan",
 	"social_set_delete_description": "Mevcut taslaklar kayıtlı hedeflerini korur. Bu yalnızca yeniden kullanılabilir Social Set'i kaldırır.",
 	"social_set_delete_failed": "Social Set silinemedi.",

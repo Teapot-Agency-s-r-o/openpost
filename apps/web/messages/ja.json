@@ -1914,7 +1914,6 @@
 	"compose_apply_media_description": "この投稿先のバージョンで、選択した投稿先のメディアとメディア詳細を置き換えます。",
 	"compose_copy_rendition": "投稿バージョンをコピー…",
 	"compose_copy_rendition_description": "この投稿先のテキスト、メディア、予約継承を選択した投稿先にコピーします。形式とプラットフォーム設定は変更されません。",
-	"social_set_custom_selection": "任意の選択",
 	"social_set_default": "デフォルト",
 	"social_set_delete_description": "既存の下書きは保存済みの投稿先を引き継ぎます。削除されるのは再利用できるセットのみです。",
 	"social_set_delete_failed": "ソーシャルセットを削除できませんでした。",

@@ -1914,7 +1914,6 @@
 	"compose_apply_media_description": "Ersetze Medien und Medien­details auf den gewählten Zielen durch die Version dieses Ziels.",
 	"compose_copy_rendition": "Variante kopieren nach …",
 	"compose_copy_rendition_description": "Kopiere Text, Medien und Planungs­vererbung dieses Ziels auf die gewählten Ziele. Format und Plattform­einstellungen bleiben unverändert.",
-	"social_set_custom_selection": "Eigene Auswahl",
 	"social_set_default": "Standard",
 	"social_set_delete_description": "Bestehende Entwürfe behalten ihre gespeicherten Ziele. Dies entfernt nur das wieder­verwendbare Set.",
 	"social_set_delete_failed": "Social Set konnte nicht gelöscht werden.",
