@@ -101,6 +101,13 @@ func validatePublicationListInput(input *ListPublicationsInput) (int, *timestamp
 	if input.Status != "" && input.ActivityBucket != "" {
 		return 0, nil, publicationListRange{}, huma.Error400BadRequest("status and activity_bucket cannot be used together")
 	}
+	for _, state := range splitPublicationListValues(input.ReviewState) {
+		switch state {
+		case "none", "pending", "approved", "changes_requested", "needs_review":
+		default:
+			return 0, nil, publicationListRange{}, huma.Error400BadRequest("review_state must list none, pending, approved, changes_requested or needs_review")
+		}
+	}
 	cursorValue := strings.TrimSpace(input.Cursor)
 	if cursorValue != "" && input.Offset != 0 {
 		return 0, nil, publicationListRange{}, huma.Error400BadRequest("cursor and offset cannot be used together")
@@ -197,8 +204,9 @@ func publicationListQuery(
 	if input.ContentProfile != "" {
 		query = query.Where("publication.content_profile = ?", input.ContentProfile)
 	}
-	if platform := strings.TrimSpace(input.Platform); platform != "" {
-		query = query.Where("EXISTS (SELECT 1 FROM renditions AS rendition WHERE rendition.publication_id = publication.id AND rendition.platform = ?)", platform)
+	query = publicationDestinationFilterQuery(query, input)
+	if reviewStates := splitPublicationListValues(input.ReviewState); len(reviewStates) > 0 {
+		query = publicationReviewStateQuery(query, reviewStates)
 	}
 	if search := strings.TrimSpace(input.Search); search != "" {
 		query = query.Where(textsearch.Matches("publication.title || ' ' || publication.source_text"), search)
@@ -220,6 +228,60 @@ func publicationListQuery(
 			Where(publicationCalendarOccurrenceSQL+" < ?", ranges.calendarBefore)
 	}
 	return query
+}
+
+// splitPublicationListValues parses a comma-separated query value into its
+// trimmed, non-empty, de-duplicated parts.
+func splitPublicationListValues(value string) []string {
+	var parts []string
+	seen := map[string]struct{}{}
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if _, ok := seen[part]; ok {
+			continue
+		}
+		seen[part] = struct{}{}
+		parts = append(parts, part)
+	}
+	return parts
+}
+
+// publicationDestinationFilterQuery keeps posts that have at least one
+// destination matching the platform and the account list together, so a
+// channel filter and a client filter describe the same destination.
+func publicationDestinationFilterQuery(query *bun.SelectQuery, input *ListPublicationsInput) *bun.SelectQuery {
+	platform := strings.TrimSpace(input.Platform)
+	accountIDs := splitPublicationListValues(input.SocialAccountIDs)
+	if platform == "" && len(accountIDs) == 0 {
+		return query
+	}
+	condition := "rendition.publication_id = publication.id"
+	args := []interface{}{}
+	if platform != "" {
+		condition += " AND rendition.platform = ?"
+		args = append(args, platform)
+	}
+	if len(accountIDs) > 0 {
+		condition += " AND rendition.social_account_id IN (?)"
+		args = append(args, bun.List(accountIDs))
+	}
+	return query.Where("EXISTS (SELECT 1 FROM renditions AS rendition WHERE "+condition+")", args...)
+}
+
+// publicationReviewStateQuery filters by review_state. The value "none"
+// matches posts that were never sent for review.
+func publicationReviewStateQuery(query *bun.SelectQuery, states []string) *bun.SelectQuery {
+	values := make([]string, 0, len(states))
+	for _, state := range states {
+		if state == "none" {
+			state = ""
+		}
+		values = append(values, state)
+	}
+	return query.Where("publication.review_state IN (?)", bun.List(values))
 }
 
 func publicationActivityBucketQuery(query *bun.SelectQuery, bucket string) *bun.SelectQuery {
@@ -245,6 +307,9 @@ func publicationActivityBucketQuery(query *bun.SelectQuery, bucket string) *bun.
 				models.PublicationStatusFailed,
 			})).
 			Where("(publication.status <> ? OR publication.scheduled_at IS NULL)", models.PublicationStatusReady)
+	case "all":
+		// Every bucket together; only dismissed failures stay hidden.
+		return query.Where("(publication.status <> ? OR publication.failure_dismissed_at IS NULL)", models.PublicationStatusFailed)
 	default:
 		return query.Where("1 = 0")
 	}

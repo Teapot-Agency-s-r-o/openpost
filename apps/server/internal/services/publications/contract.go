@@ -101,19 +101,21 @@ type PublicationUpdateBody struct {
 }
 
 type ListPublicationsInput struct {
-	WorkspaceID    string `query:"workspace_id" required:"true" doc:"Workspace ID"`
-	Status         string `query:"status" doc:"Optional status filter"`
-	ActivityBucket string `query:"activity_bucket" enum:"scheduled,published,failed,draft" doc:"Optional Publication activity bucket filter"`
-	ContentProfile string `query:"content_profile" doc:"Optional content profile filter"`
-	Platform       string `query:"platform" doc:"Optional destination platform filter"`
-	Search         string `query:"search" doc:"Case-insensitive title or source-text search"`
-	Cursor         string `query:"cursor" doc:"Opaque cursor for stable newest-first pagination"`
-	CreatedFrom    string `query:"created_from" doc:"Include publications created at or after this RFC3339 timestamp"`
-	CreatedBefore  string `query:"created_before" doc:"Include publications created before this RFC3339 timestamp"`
-	CalendarFrom   string `query:"calendar_from" doc:"Include calendar occurrences at or after this RFC3339 timestamp"`
-	CalendarBefore string `query:"calendar_before" doc:"Include calendar occurrences before this RFC3339 timestamp"`
-	Limit          int    `query:"limit" doc:"Limit, default 50"`
-	Offset         int    `query:"offset" doc:"Offset"`
+	WorkspaceID      string `query:"workspace_id" required:"true" doc:"Workspace ID"`
+	Status           string `query:"status" doc:"Optional status filter"`
+	ActivityBucket   string `query:"activity_bucket" enum:"scheduled,published,failed,draft,all" doc:"Optional Publication activity bucket filter; all keeps every bucket together"`
+	ContentProfile   string `query:"content_profile" doc:"Optional content profile filter"`
+	Platform         string `query:"platform" doc:"Optional destination platform filter"`
+	SocialAccountIDs string `query:"social_account_ids" doc:"Optional comma-separated social account IDs; keeps posts with a destination on any of them"`
+	ReviewState      string `query:"review_state" doc:"Optional comma-separated review states: none, pending, approved, changes_requested, needs_review"`
+	Search           string `query:"search" doc:"Case-insensitive title or source-text search"`
+	Cursor           string `query:"cursor" doc:"Opaque cursor for stable newest-first pagination"`
+	CreatedFrom      string `query:"created_from" doc:"Include publications created at or after this RFC3339 timestamp"`
+	CreatedBefore    string `query:"created_before" doc:"Include publications created before this RFC3339 timestamp"`
+	CalendarFrom     string `query:"calendar_from" doc:"Include calendar occurrences at or after this RFC3339 timestamp"`
+	CalendarBefore   string `query:"calendar_before" doc:"Include calendar occurrences before this RFC3339 timestamp"`
+	Limit            int    `query:"limit" doc:"Limit, default 50"`
+	Offset           int    `query:"offset" doc:"Offset"`
 }
 
 type PublicationResponse struct {
