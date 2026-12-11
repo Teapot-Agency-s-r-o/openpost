@@ -194,7 +194,9 @@
 		type="button"
 		variant="outline"
 		size="sm"
-		class={toolbar ? 'min-h-11 md:min-h-8 [@media(pointer:coarse)]:min-h-11' : undefined}
+		class={toolbar
+			? 'min-h-11 max-md:px-2 max-md:text-xs max-md:leading-tight max-md:whitespace-normal md:min-h-8 [@media(pointer:coarse)]:min-h-11'
+			: undefined}
 		{disabled}
 		onclick={() => void show()}
 	>

@@ -847,7 +847,7 @@ test("keeps a locked Facebook photo format and the original attachments when ret
   await page.getByTestId("composer-phone-preview").click();
   const preview = page.getByTestId("composer-compact-preview");
   await expect(preview.getByText("Two photos ready for Facebook", { exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Edit", exact: true }).click();
   await expect(preview).toBeHidden();
   await expect(format).toContainText("Facebook Page photo");
   await format.click();

@@ -68,26 +68,29 @@
 </script>
 
 <div
-	class={cn('flex min-w-0 flex-wrap items-center justify-end gap-1.5 md:gap-2', className)}
+	class={cn(
+		'flex min-w-0 flex-wrap items-center justify-end gap-1.5 md:gap-2 max-md:[&>*]:flex-1',
+		className
+	)}
 	data-testid="composer-action-controls"
 >
 	<Button
 		type="button"
 		variant="outline"
 		size="sm"
-		class="min-h-11 md:min-h-8 [@media(pointer:coarse)]:min-h-11"
+		class="min-h-11 max-md:px-2 max-md:text-xs max-md:leading-tight max-md:whitespace-normal md:min-h-8 [@media(pointer:coarse)]:min-h-11"
 		disabled={busy || !canSaveDraft}
 		onclick={onSaveDraft}>{saveDraftLabel}</Button
 	>
 	{@render reviewAction?.()}
-	<div class="inline-flex shrink-0 items-center gap-1.5">
+	<div class="inline-flex shrink-0 items-center gap-1.5 max-md:flex">
 		<Tip label={scheduleLabel} hint={canOpenSchedule ? '' : scheduleDisabledReason}>
 			{#snippet trigger(tipProps)}
 				<Button
 					{...tipProps}
 					type="button"
 					size="sm"
-					class="min-h-11 md:min-h-8 [@media(pointer:coarse)]:min-h-11"
+					class="min-h-11 max-md:flex-1 max-md:px-2 max-md:text-xs md:min-h-8 [@media(pointer:coarse)]:min-h-11"
 					disabled={busy || !canOpenSchedule}
 					onclick={onSchedule}
 					data-testid="composer-primary-delivery-action">{scheduleLabel}</Button

@@ -83,6 +83,7 @@
   "Draft": ["activity_status_draft", "video_editor_export_quality_draft"],
   "Edit": [
     "common_edit",
+    "compose_pane_edit",
     "image_editor_edit",
     "video_editor_inspector_edit",
     "video_editor_tools",
