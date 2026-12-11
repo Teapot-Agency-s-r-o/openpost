@@ -1090,7 +1090,7 @@
 					? m.common_results_for({ count: 0, query: searchTerm })
 					: emptyTitle}
 			actionLabel={hasDestinationFilters
-				? m.messages_clear_filters()
+				? m.common_clear_filters()
 				: searchTerm
 					? m.posts_clear_search()
 					: m.common_new_post()}

@@ -3585,7 +3585,7 @@
 		clearAutoSaveTimer();
 		error = '';
 		if (await flushPendingTextDraft()) {
-			success = m.compose_draft_saved();
+			success = m.common_draft_saved();
 			return;
 		}
 		// Never leave the click without an answer.
@@ -5195,7 +5195,7 @@
 	<ComposerPublishActions
 		class={className}
 		scheduleLabel={m.compose_schedule()}
-		saveDraftLabel={m.compose_save_draft()}
+		saveDraftLabel={m.common_save_draft()}
 		onSaveDraft={saveDraftFromToolbar}
 		canSaveDraft={Boolean(selectedWorkspaceId) &&
 			(hasContent || Boolean(publicationId)) &&
@@ -5533,8 +5533,8 @@
 			tone="success"
 			dismissLabel={m.common_dismiss()}
 			onDismiss={() => (success = '')}
-			actionLabel={success === m.compose_draft_saved() ? m.compose_open_drafts() : undefined}
-			onAction={success === m.compose_draft_saved()
+			actionLabel={success === m.common_draft_saved() ? m.compose_open_drafts() : undefined}
+			onAction={success === m.common_draft_saved()
 				? () => void goto(resolveAppPath('/publications?tab=drafts'))
 				: undefined}
 		/>
