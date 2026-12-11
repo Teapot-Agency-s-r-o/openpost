@@ -305,6 +305,34 @@ describe("publication invalidation cache plans", () => {
     expect(client.getQueryState(failedJobs)?.isInvalidated).toBe(false);
   });
 
+  it("refreshes the all-posts list and status counts when a bucket moves", async () => {
+    const client = new QueryClient();
+    const all = openPostQueryKeys.publications.activity("workspace-1", "all", { limit: 40 }, "", {
+      socialAccountIds: ["account-1"],
+    });
+    const counts = openPostQueryKeys.publications.activityCounts("workspace-1", "launch", {
+      platform: "instagram",
+    });
+    const published = openPostQueryKeys.publications.activity("workspace-1", "published", {
+      limit: 40,
+    });
+    const otherWorkspaceAll = openPostQueryKeys.publications.activity("workspace-2", "all", {
+      limit: 40,
+    });
+    seed(client, all, counts, published, otherWorkspaceAll);
+
+    await applyPlan(
+      client,
+      publicationInvalidationCachePlan([
+        { workspaceId: "workspace-1", scopes: ["activity"], activities: ["scheduled"] },
+      ]),
+    );
+
+    for (const queryKey of [all, counts]) expectInvalidated(client, queryKey);
+    expect(client.getQueryState(published)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(otherWorkspaceAll)?.isInvalidated).toBe(false);
+  });
+
   it("keeps failed-jobs invalidation scoped to failed-bucket moves", async () => {
     const client = new QueryClient();
     const failed = openPostQueryKeys.publications.activity("workspace-1", "failed", {

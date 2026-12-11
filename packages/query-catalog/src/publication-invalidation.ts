@@ -60,6 +60,7 @@ export function publicationInvalidationCachePlan(
         queryKey: openPostQueryKeys.publications.activityAll(workspaceId, bucket),
       });
     }
+    invalidate.push(...overviewActivityFilters(workspaceId));
     if (buckets.has("failed")) {
       invalidate.push({ queryKey: openPostQueryKeys.jobs.failed(workspaceId) });
     }
@@ -75,9 +76,20 @@ export function publicationInvalidationCachePlan(
       exactActivityBuckets.get(workspaceId)?.has("draft")
     )
       continue;
-    invalidate.push({
-      queryKey: openPostQueryKeys.publications.activityAll(workspaceId, "draft"),
-    });
+    invalidate.push(
+      {
+        queryKey: openPostQueryKeys.publications.activityAll(workspaceId, "draft"),
+      },
+      ...overviewActivityFilters(workspaceId),
+    );
   }
   return { invalidate };
+}
+
+/** The posts overview lists every bucket together and counts them, so any bucket change touches both. */
+function overviewActivityFilters(workspaceId: string): QueryFilters[] {
+  return [
+    { queryKey: openPostQueryKeys.publications.activityAll(workspaceId, "all") },
+    { queryKey: [...openPostQueryKeys.publications.activityRoot(workspaceId), "counts"] },
+  ];
 }

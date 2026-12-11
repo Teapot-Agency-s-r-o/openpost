@@ -1,4 +1,29 @@
 export type ActivityPublicationBucket = "scheduled" | "published" | "failed" | "draft";
+/** Activity list scope: one bucket, or "all" for every bucket together. */
+export type ActivityPublicationScope = ActivityPublicationBucket | "all";
+
+/** Optional server-side narrowing of an activity list; empty values mean no filter. */
+export interface ActivityPublicationFilters {
+  readonly platform?: string;
+  readonly socialAccountIds?: readonly string[];
+  readonly reviewStates?: readonly string[];
+}
+
+/** Stable, comparable form of the filters for query keys; undefined when no filter is set. */
+export function normalizeActivityFilters(
+  filters: ActivityPublicationFilters | undefined,
+): ActivityPublicationFilters | undefined {
+  if (!filters) return undefined;
+  const platform = filters.platform?.trim() ?? "";
+  const socialAccountIds = [...new Set(filters.socialAccountIds ?? [])].sort();
+  const reviewStates = [...new Set(filters.reviewStates ?? [])].sort();
+  if (!platform && socialAccountIds.length === 0 && reviewStates.length === 0) return undefined;
+  return {
+    ...(platform ? { platform } : {}),
+    ...(socialAccountIds.length ? { socialAccountIds } : {}),
+    ...(reviewStates.length ? { reviewStates } : {}),
+  };
+}
 
 export interface QueryPage {
   readonly limit: number;
@@ -16,7 +41,7 @@ export function openPostWorkspaceKey<const Segments extends readonly unknown[]>(
 
 const publicationActivityRootKey = (workspaceId: string) =>
   [...openPostWorkspaceKey(workspaceId), "publications", "list", "activity"] as const;
-const publicationActivityKey = (workspaceId: string, bucket: ActivityPublicationBucket) =>
+const publicationActivityKey = (workspaceId: string, bucket: ActivityPublicationScope) =>
   [...publicationActivityRootKey(workspaceId), bucket] as const;
 
 export const openPostQueryKeys = {
@@ -30,15 +55,33 @@ export const openPostQueryKeys = {
     activityAll: publicationActivityKey,
     activity: (
       workspaceId: string,
-      bucket: ActivityPublicationBucket,
+      bucket: ActivityPublicationScope,
       page: QueryPage,
       search = "",
-    ) =>
-      [
+      filters?: ActivityPublicationFilters,
+    ) => {
+      const normalized = normalizeActivityFilters(filters);
+      return [
         ...publicationActivityKey(workspaceId, bucket),
-        search.trim()
-          ? { cursor: page.cursor ?? "", limit: page.limit, search: search.trim() }
-          : { cursor: page.cursor ?? "", limit: page.limit },
+        {
+          cursor: page.cursor ?? "",
+          limit: page.limit,
+          ...(search.trim() ? { search: search.trim() } : {}),
+          ...(normalized ? { filters: normalized } : {}),
+        },
+      ] as const;
+    },
+    /** Per-status totals for the posts overview chips. Lives under the activity root so it refreshes with it. */
+    activityCounts: (workspaceId: string, search = "", filters?: ActivityPublicationFilters) =>
+      [
+        ...publicationActivityRootKey(workspaceId),
+        "counts",
+        {
+          ...(search.trim() ? { search: search.trim() } : {}),
+          ...(normalizeActivityFilters(filters)
+            ? { filters: normalizeActivityFilters(filters) }
+            : {}),
+        },
       ] as const,
     detail: (workspaceId: string, publicationId: string) =>
       [...openPostWorkspaceKey(workspaceId), "publications", "detail", publicationId] as const,

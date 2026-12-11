@@ -4,6 +4,7 @@
   "All": [
     "common_all",
     "compose_all",
+    "overview_chip_all",
     "compose_all_channels",
     "video_editor_easing_filter_all",
     "video_editor_scope_short_all"
@@ -36,6 +37,7 @@
   "Clear": ["compose_clear", "video_editor_settings_clear"],
   "Clear search": ["posts_clear_search", "video_editor_gallery_clear_filters"],
   "Clear selection": ["picker_tree_clear_selection", "video_editor_media_clear_selection"],
+  "Client": ["overview_client", "settings_mcp_client"],
   "Code": ["accounts_code", "theme_token_type_code"],
   "Color": [
     "image_editor_color",
@@ -96,7 +98,7 @@
   "Engagement": ["analytics_summary_engagement", "engagement_heading"],
   "Event": ["notifications_event", "video_editor_text_preset_event"],
   "Expired": ["settings_invitation_status_expired", "settings_token_status_expired"],
-  "Failed": ["activity_status_failed", "activity_tab_failed", "workflows_run_filter_failed"],
+  "Failed": ["activity_status_failed", "workflows_run_filter_failed"],
   "Featured": ["video_editor_lottiefiles_featured", "video_editor_text_sample_featured"],
   "Feedback": [
     "review_feedback",
@@ -191,7 +193,6 @@
   "Preview": ["compose_preview", "stock_media_preview"],
   "Published": [
     "activity_status_published",
-    "activity_tab_published",
     "analytics_table_published",
     "calendar_status_published"
   ],
@@ -223,7 +224,6 @@
   "Scheduled": [
     "activity_report_scheduled",
     "activity_status_scheduled",
-    "activity_tab_scheduled",
     "calendar_status_scheduled"
   ],
   "Scopes": ["settings_sso_scopes", "video_editor_scopes"],

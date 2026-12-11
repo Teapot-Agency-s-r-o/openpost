@@ -39349,12 +39349,16 @@ export interface operations {
                 workspace_id: string;
                 /** @description Optional status filter */
                 status?: string;
-                /** @description Optional Publication activity bucket filter */
-                activity_bucket?: "scheduled" | "published" | "failed" | "draft";
+                /** @description Optional Publication activity bucket filter; all keeps every bucket together */
+                activity_bucket?: "scheduled" | "published" | "failed" | "draft" | "all";
                 /** @description Optional content profile filter */
                 content_profile?: string;
                 /** @description Optional destination platform filter */
                 platform?: string;
+                /** @description Optional comma-separated social account IDs; keeps posts with a destination on any of them */
+                social_account_ids?: string;
+                /** @description Optional comma-separated review states: none, pending, approved, changes_requested, needs_review */
+                review_state?: string;
                 /** @description Case-insensitive title or source-text search */
                 search?: string;
                 /** @description Opaque cursor for stable newest-first pagination */

@@ -55736,13 +55736,13 @@
 						}
 					},
 					{
-						"description": "Optional Publication activity bucket filter",
+						"description": "Optional Publication activity bucket filter; all keeps every bucket together",
 						"explode": false,
 						"in": "query",
 						"name": "activity_bucket",
 						"schema": {
-							"description": "Optional Publication activity bucket filter",
-							"enum": ["scheduled", "published", "failed", "draft"],
+							"description": "Optional Publication activity bucket filter; all keeps every bucket together",
+							"enum": ["scheduled", "published", "failed", "draft", "all"],
 							"type": "string"
 						}
 					},
@@ -55763,6 +55763,26 @@
 						"name": "platform",
 						"schema": {
 							"description": "Optional destination platform filter",
+							"type": "string"
+						}
+					},
+					{
+						"description": "Optional comma-separated social account IDs; keeps posts with a destination on any of them",
+						"explode": false,
+						"in": "query",
+						"name": "social_account_ids",
+						"schema": {
+							"description": "Optional comma-separated social account IDs; keeps posts with a destination on any of them",
+							"type": "string"
+						}
+					},
+					{
+						"description": "Optional comma-separated review states: none, pending, approved, changes_requested, needs_review",
+						"explode": false,
+						"in": "query",
+						"name": "review_state",
+						"schema": {
+							"description": "Optional comma-separated review states: none, pending, approved, changes_requested, needs_review",
 							"type": "string"
 						}
 					},

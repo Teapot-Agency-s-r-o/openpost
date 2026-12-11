@@ -166,7 +166,7 @@ test.describe("destination order", () => {
         await page.keyboard.press("Enter");
         await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
         await page.goto(`/publications?tab=drafts&workspace_id=${workspace.id}`);
-        await expect(page.getByRole("tab", { name: "Drafts", exact: true })).toBeVisible();
+        await expect(page.locator('[data-chip="draft"]')).toBeVisible();
         await page.goBack();
         await expect(tabs).toHaveCount(accounts.length);
         expect(await readOrder()).toEqual(expectedIDs);

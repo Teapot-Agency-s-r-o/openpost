@@ -1,12 +1,14 @@
 import { MutationObserver, onlineManager, QueryClient, QueryObserver } from "@tanstack/query-core";
 import { describe, expect, it, vi } from "vitest";
 import {
+  activityPublicationCountsQueryOptions,
   activityPublicationsQueryOptions,
   capabilityStaleTime,
   failedJobsQueryOptions,
   isOpenPostActivityQueryKey,
   isOpenPostDraftActivityQueryKey,
   liveQueryStaleTime,
+  normalizeActivityFilters,
   OpenPostQueryError,
   openPostQueryDefaults,
   openPostQueryKeys,
@@ -264,5 +266,84 @@ describe("OpenPost query catalogue", () => {
     expect(result.error).toEqual(
       expect.objectContaining({ message: "refresh failed", status: 400 }),
     );
+  });
+
+  it("keys Activity lists by their filters and forwards them to the request", async () => {
+    const listActivityPublications = vi.fn(async () => ({
+      items: [] as Publication[],
+      total: 0,
+      nextCursor: "",
+    }));
+    const filters = {
+      socialAccountIds: ["b", "a", "a"],
+      platform: " instagram ",
+      reviewStates: [],
+    };
+    const options = activityPublicationsQueryOptions(
+      { listActivityPublications },
+      "workspace-1",
+      "all",
+      { limit: 40, filters },
+    );
+    const plain = activityPublicationsQueryOptions(
+      { listActivityPublications },
+      "workspace-1",
+      "all",
+      { limit: 40 },
+    );
+
+    expect(options.queryKey).not.toEqual(plain.queryKey);
+    expect(options.queryKey.at(-1)).toMatchObject({
+      filters: { platform: "instagram", socialAccountIds: ["a", "b"] },
+    });
+    expect(plain.queryKey.at(-1)).toEqual({ cursor: "", limit: 40 });
+    expect(normalizeActivityFilters({ socialAccountIds: [], platform: " " })).toBeUndefined();
+
+    const client = new QueryClient({ defaultOptions: openPostQueryDefaults });
+    await client.query(options);
+    expect(listActivityPublications).toHaveBeenCalledWith(
+      "workspace-1",
+      "all",
+      { limit: 40, cursor: "", filters: { platform: "instagram", socialAccountIds: ["a", "b"] } },
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("counts each status with a one-row page that carries the shared filters", async () => {
+    const listActivityPublications = vi.fn(
+      async (_workspace: string, bucket: string, page: QueryPage & { filters?: unknown }) => ({
+        items: [] as Publication[],
+        total: bucket === "draft" && page.filters ? 3 : 1,
+        nextCursor: "",
+      }),
+    );
+    const options = activityPublicationCountsQueryOptions(
+      { listActivityPublications },
+      "workspace-1",
+      {
+        draft: { bucket: "draft", reviewStates: ["none"] },
+        published: { bucket: "published" },
+      },
+      { search: " launch ", filters: { platform: "facebook" } },
+    );
+    const client = new QueryClient({ defaultOptions: openPostQueryDefaults });
+
+    await expect(client.query(options)).resolves.toEqual({ draft: 3, published: 1 });
+    expect(listActivityPublications).toHaveBeenCalledWith(
+      "workspace-1",
+      "draft",
+      { limit: 1, search: "launch", filters: { platform: "facebook", reviewStates: ["none"] } },
+      expect.any(AbortSignal),
+    );
+    expect(listActivityPublications).toHaveBeenCalledWith(
+      "workspace-1",
+      "published",
+      { limit: 1, search: "launch", filters: { platform: "facebook" } },
+      expect.any(AbortSignal),
+    );
+    expect(options.queryKey.slice(0, -1)).toEqual([
+      ...openPostQueryKeys.publications.activityRoot("workspace-1"),
+      "counts",
+    ]);
   });
 });

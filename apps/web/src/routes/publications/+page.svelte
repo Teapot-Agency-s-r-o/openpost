@@ -4,8 +4,6 @@
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { publicationMasonry } from '#lib/publication-masonry.ts';
 	import { publicationPreviewMedia } from '#lib/publication-preview.ts';
-	import { getAuthenticatedMediaURL } from '#lib/media-url.ts';
-	import MediaPreviewImage from '#lib/components/media-preview-image.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import BatchScheduleDialog from '#lib/components/batch-schedule-dialog.svelte';
@@ -16,11 +14,19 @@
 	import CopyButton from '#lib/components/copy-button.svelte';
 	import Disclosure from '#lib/components/disclosure.svelte';
 	import ListSearch from '#lib/components/list-search.svelte';
-	import AppSelect from '#lib/components/app-select.svelte';
+	import OverviewFilters from '#lib/components/overview-filters.svelte';
+	import OverviewStatusBadge from '#lib/components/overview-status-badge.svelte';
+	import OverviewThumbnail from '#lib/components/overview-thumbnail.svelte';
+	import {
+		isDraftStatus,
+		overviewStatus,
+		overviewStatuses,
+		overviewStatusScope,
+		overviewStatusScopes,
+		type OverviewStatus
+	} from '#lib/publications/overview-status.ts';
 	import { goto } from '$app/navigation';
-	import { ThemeIcon, ProtectedIcon } from '#lib/themes/icons/index.ts';
-	import type { ThemeIconRole } from '#lib/themes/index.ts';
-	import type { ProtectedIconRole } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '#lib/themes/icons/index.ts';
 	import { page } from '$app/state';
 	import { onDestroy, untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -32,9 +38,12 @@
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { publicationActivityOccurrence } from '#lib/publication-calendar.ts';
 	import { accountCountLabel } from '#lib/calendar/account-count.ts';
-	import { publicationView, isPublicationListTab } from '#lib/stores/publication-view.svelte.ts';
+	import {
+		publicationView,
+		parseListTab,
+		type PublicationListTab
+	} from '#lib/stores/publication-view.svelte.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Tabs, TabsList, TabsTrigger, TabsContent } from '#lib/components/ui/tabs/index.ts';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.ts';
 	import PageContainer from '#lib/components/page-container.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
@@ -57,13 +66,13 @@
 	} from '#lib/publications/post-actions.ts';
 	import { publicationDeleteKind, publicationMenuEntries } from '#lib/publications/post-menu.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { publicationStatusLabel, publicationStatusTextClass } from '#lib/publication-status.ts';
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { dismissToast, showToast } from '#lib/toast.ts';
 	import { formatSocialAccountName, getPlatformName } from '#lib/utils.ts';
 	import { createInfiniteQuery, createQuery, type InfiniteData } from '@tanstack/svelte-query';
 	import {
+		activityPublicationCountsQueryOptions,
 		activityPublicationsInfiniteQueryOptions,
 		failedJobsInfiniteQueryOptions,
 		openPostQueryKeys,
@@ -83,7 +92,9 @@
 
 	type Publication = components['schemas']['PublicationResponse'];
 	type ActivityDestination = NonNullable<Publication['renditions']>[number];
-	type ActivityTab = 'scheduled' | 'published' | 'failed' | 'drafts';
+	type ActivityChip = PublicationListTab;
+	type DestinationFilters = { platform?: string; socialAccountIds?: string[] };
+	type ListFilters = DestinationFilters & { reviewStates?: string[] };
 	type ActivityPageState = { total: number; nextCursor: string };
 	type ActivityItem = {
 		publication: Publication;
@@ -98,6 +109,9 @@
 		isThread: boolean;
 		postCount: number;
 		destinations: ActivityDestination[];
+		overview: OverviewStatus;
+		platforms: string[];
+		clientNames: string[];
 	};
 
 	type JobLog = {
@@ -113,7 +127,7 @@
 	let selecting = $state(false);
 	let selectedIds = $state<string[]>([]);
 	$effect(() => {
-		void [currentWorkspaceID, activeTab];
+		void [currentWorkspaceID, activeChip];
 		untrack(() => {
 			selectedIds = [];
 			selecting = false;
@@ -127,34 +141,30 @@
 	let error = $state('');
 	let queryError = $state('');
 	let searchQuery = $state('');
-	let clientGroupId = $state('all');
+	let clientIds = $state<string[]>([]);
 	let channel = $state('all');
 	let dataWorkspaceID = $state('');
-	let dataActivityBucket = $state<ActivityPublicationBucket | ''>('');
-	let dataSearch = $state('');
+	let dataViewKey = $state('');
 	let dataRequestSequence = 0;
 	let destinationActionSequence = 0;
 	const failureDismissalToastIDs = new Set<string | number>();
 	const missingRowMedia = new SvelteSet<string>();
 	const inventoryView = $derived(page.url.searchParams.get('view') === 'grid' ? 'grid' : 'list');
 	const requestedTab = page.url.searchParams.get('tab');
-	let activeTab = $state<ActivityTab>(
-		isPublicationListTab(requestedTab) ? requestedTab : publicationView.listTab
-	);
+	let activeChip = $state<ActivityChip>(parseListTab(requestedTab) ?? publicationView.listTab);
 	$effect(() => {
 		if (page.route.id !== '/publications') return;
-		const tab = page.url.searchParams.get('tab');
-		const selectedTab = isPublicationListTab(tab) ? tab : untrack(() => publicationView.listTab);
-		activeTab = selectedTab;
-		publicationView.rememberListTab(selectedTab);
+		const selected =
+			parseListTab(page.url.searchParams.get('tab')) ?? untrack(() => publicationView.listTab);
+		activeChip = selected;
+		publicationView.rememberListTab(selected);
 	});
-	function selectActivityTab(value: string) {
-		if (!isPublicationListTab(value)) return;
-		activeTab = value;
+	function selectActivityChip(value: ActivityChip) {
+		activeChip = value;
 		publicationView.rememberListTab(value);
 		if (page.route.id !== '/publications') return;
 		const url = new URL(page.url.href);
-		if (value === 'scheduled') url.searchParams.delete('tab');
+		if (value === 'all') url.searchParams.delete('tab');
 		else url.searchParams.set('tab', value);
 		void goto(url, { replace: true, reset: false });
 	}
@@ -164,20 +174,67 @@
 	type ActivityOperation = PublicationOperation<AuthIdentityToken | undefined>;
 
 	const currentWorkspaceID = $derived(workspaceCtx.currentWorkspace?.id ?? '');
-	const activeActivityBucket = $derived(activityBucketForTab(activeTab));
+	const chipScope = $derived(
+		activeChip === 'all' ? { bucket: 'all' as const } : overviewStatusScope(activeChip)
+	);
+	const activeActivityBucket = $derived(chipScope.bucket);
 	const searchTerm = $derived(searchQuery.trim());
+	const activeViewKey = $derived(
+		[activeChip, searchTerm, [...clientIds].sort().join(','), channel].join('|')
+	);
+	const socialSetsQuery = createQuery(() =>
+		workspaceSocialSetsQueryOptions(queryAPI, currentWorkspaceID)
+	);
+	const clientGroups = $derived(socialSetsQuery.data ?? []);
+	const selectedGroups = $derived(clientGroups.filter((group) => clientIds.includes(group.id)));
+	const groupAccounts = $derived(
+		selectedGroups.length > 0
+			? new Set(
+					selectedGroups.flatMap((group) =>
+						(group.accounts ?? []).map((member) => member.social_account_id)
+					)
+				)
+			: null
+	);
+	const hasDestinationFilters = $derived(groupAccounts !== null || channel !== 'all');
+	// Clients with no connected accounts match nothing; an empty list would mean "no filter".
+	const destinationFilters = $derived.by(() => {
+		const filters: DestinationFilters = {};
+		if (channel !== 'all') filters.platform = channel;
+		if (groupAccounts !== null)
+			filters.socialAccountIds = groupAccounts.size > 0 ? [...groupAccounts] : ['none'];
+		return filters;
+	});
+	const listFilters = $derived.by(() => {
+		const filters: ListFilters = { ...destinationFilters };
+		if (chipScope.reviewStates) filters.reviewStates = chipScope.reviewStates;
+		return filters;
+	});
 	const publicationsInfinite = createInfiniteQuery(() =>
 		activityPublicationsInfiniteQueryOptions(queryAPI, currentWorkspaceID, activeActivityBucket, {
 			limit: publicationPageSize,
-			search: searchTerm
+			search: searchTerm,
+			filters: listFilters
 		})
 	);
 	const failedJobsInfinite = createInfiniteQuery(() => ({
 		...failedJobsInfiniteQueryOptions(queryAPI, currentWorkspaceID, { limit: jobPageSize }),
-		enabled: Boolean(currentWorkspaceID && activeActivityBucket === 'failed')
+		enabled: Boolean(currentWorkspaceID && activeChip === 'failed')
 	}));
-	// Pages stay in the Query cache under the workspace+bucket+search key, so revisits
-	// and tab switches reuse fetched pages instead of refetching page one.
+	const countsQuery = createQuery(() =>
+		activityPublicationCountsQueryOptions(queryAPI, currentWorkspaceID, overviewStatusScopes, {
+			search: searchTerm,
+			filters: destinationFilters
+		})
+	);
+	const statusCounts = $derived(countsQuery.data);
+	const totalCount = $derived(
+		statusCounts
+			? overviewStatuses.reduce((sum, status) => sum + statusCounts[status], 0)
+			: undefined
+	);
+	// Pages stay in the Query cache under the workspace+scope+filters key, so revisits
+	// and chip switches reuse fetched pages instead of refetching page one.
 	const posts = $derived.by(() => {
 		const seen = new Set<string>();
 		const items: ActivityItem[] = [];
@@ -190,69 +247,49 @@
 		}
 		return items;
 	});
-	const socialSetsQuery = createQuery(() =>
-		workspaceSocialSetsQueryOptions(queryAPI, currentWorkspaceID)
-	);
-	const clientGroups = $derived(socialSetsQuery.data ?? []);
-	const selectedGroup = $derived(clientGroups.find((group) => group.id === clientGroupId));
-	const groupAccounts = $derived(
-		selectedGroup
-			? new Set((selectedGroup.accounts ?? []).map((member) => member.social_account_id))
-			: null
-	);
 	const channels = $derived(
 		[
 			...new Set([
 				...accounts.map((account) => account.platform),
 				...posts.flatMap((post) => post.destinations.map((destination) => destination.platform))
 			])
-		].sort((a, b) => getPlatformName(a).localeCompare(getPlatformName(b)))
+		]
+			.sort((a, b) => getPlatformName(a).localeCompare(getPlatformName(b)))
+			.map((platform) => ({ value: platform, label: getPlatformName(platform) }))
 	);
-	const hasDestinationFilters = $derived(groupAccounts !== null || channel !== 'all');
+	$effect(() => {
+		void currentWorkspaceID;
+		clientIds = [];
+		channel = 'all';
+	});
+	$effect(() => {
+		void [clientIds, channel, activeChip];
+		selectedIds = [];
+	});
+	function clearDestinationFilters() {
+		clientIds = [];
+		channel = 'all';
+	}
 	function matchesDestinationFilter(destination: ActivityDestination) {
 		return (
 			(groupAccounts === null || groupAccounts.has(destination.social_account_id)) &&
 			(channel === 'all' || destination.platform === channel)
 		);
 	}
-	const filteredPosts = $derived(
-		hasDestinationFilters
-			? posts.filter((post) => post.destinations.some(matchesDestinationFilter))
-			: posts
-	);
-	$effect(() => {
-		void currentWorkspaceID;
-		clientGroupId = 'all';
-		channel = 'all';
-	});
-	$effect(() => {
-		void [clientGroupId, channel];
-		selectedIds = [];
-	});
-	function clearDestinationFilters() {
-		clientGroupId = 'all';
-		channel = 'all';
-	}
 
-	const scheduledPosts = $derived(
-		filteredPosts
-			.filter((post) => activityBucket(post) === 'scheduled')
-			.toSorted((a, b) => timestamp(a.scheduled_at) - timestamp(b.scheduled_at))
+	// The server returns newest first; scheduled posts read best soonest first.
+	const visiblePosts = $derived(
+		activeChip === 'scheduled'
+			? posts.toSorted((a, b) => timestamp(a.scheduled_at) - timestamp(b.scheduled_at))
+			: activeChip === 'published'
+				? posts.toSorted(
+						(a, b) =>
+							timestamp(b.actual_run_at || b.scheduled_at || b.created_at) -
+							timestamp(a.actual_run_at || a.scheduled_at || a.created_at)
+					)
+				: posts
 	);
-	const publishedPosts = $derived(
-		filteredPosts
-			.filter((post) => activityBucket(post) === 'published')
-			.toSorted(
-				(a, b) =>
-					timestamp(b.actual_run_at || b.scheduled_at || b.created_at) -
-					timestamp(a.actual_run_at || a.scheduled_at || a.created_at)
-			)
-	);
-	const failedPosts = $derived(
-		filteredPosts
-			.filter((post) => activityBucket(post) === 'failed')
-			.toSorted((a, b) => timestamp(b.created_at) - timestamp(a.created_at))
-	);
+	const failedPosts = $derived(activeChip === 'failed' ? visiblePosts : []);
 	const failureGroups = $derived.by(() => {
 		const groups = new SvelteMap<
 			string,
@@ -305,13 +342,9 @@
 				) ?? 2)
 		);
 	});
-	const drafts = $derived(
-		filteredPosts
-			.filter((post) => activityBucket(post) === 'draft')
-			.toSorted((a, b) => timestamp(b.created_at) - timestamp(a.created_at))
-	);
+	const draftChip = $derived(activeChip !== 'all' && isDraftStatus(activeChip));
 	const selectedDrafts = $derived(
-		selectedIds.flatMap((id) => drafts.find((post) => post.id === id) ?? [])
+		selectedIds.flatMap((id) => visiblePosts.find((post) => post.id === id) ?? [])
 	);
 	const reviewPosts = $derived(
 		selectedDrafts
@@ -322,15 +355,7 @@
 				label: reviewPostLabel(post.publication.title, post.content)
 			}))
 	);
-	const activePosts = $derived(
-		activeTab === 'scheduled'
-			? scheduledPosts
-			: activeTab === 'published'
-				? publishedPosts
-				: activeTab === 'failed'
-					? failedPosts
-					: drafts
-	);
+	const activePosts = $derived(visiblePosts);
 	const failedJobs = $derived<JobLog[]>(
 		(failedJobsInfinite.data?.pages ?? []).flatMap((page) => page.items)
 	);
@@ -355,7 +380,7 @@
 	const loading = $derived(
 		(publicationsInfinite.isFetching && !publicationsInfinite.isFetchingNextPage) ||
 			accountsQuery.isFetching ||
-			(activeActivityBucket === 'failed' &&
+			(activeChip === 'failed' &&
 				failedJobsInfinite.isFetching &&
 				!failedJobsInfinite.isFetchingNextPage)
 	);
@@ -364,13 +389,12 @@
 	const initialQueriesSettled = $derived(
 		!publicationsInfinite.isPending &&
 			!accountsQuery.isPending &&
-			(activeActivityBucket !== 'failed' || !failedJobsInfinite.isPending)
+			(activeChip !== 'failed' || !failedJobsInfinite.isPending)
 	);
 	const currentViewLoaded = $derived(
 		hasLoaded &&
 			dataWorkspaceID === currentWorkspaceID &&
-			dataActivityBucket === activeActivityBucket &&
-			dataSearch === searchTerm &&
+			dataViewKey === activeViewKey &&
 			initialQueriesSettled
 	);
 	const initialLoading = $derived(
@@ -387,13 +411,8 @@
 
 	$effect(() => {
 		const workspaceId = currentWorkspaceID;
-		const activityBucket = activeActivityBucket;
-		if (
-			dataWorkspaceID === workspaceId &&
-			dataActivityBucket === activityBucket &&
-			dataSearch === searchTerm
-		)
-			return;
+		const viewKey = activeViewKey;
+		if (dataWorkspaceID === workspaceId && dataViewKey === viewKey) return;
 		untrack(() => {
 			dismissFailureDismissalToasts();
 			operationScope.supersedeView();
@@ -402,8 +421,7 @@
 			dataRequestSequence++;
 			const workspaceChanged = dataWorkspaceID !== workspaceId;
 			dataWorkspaceID = workspaceId;
-			dataActivityBucket = activityBucket;
-			dataSearch = searchTerm;
+			dataViewKey = viewKey;
 			hasLoaded = false;
 			error = '';
 			queryError = '';
@@ -441,7 +459,7 @@
 			queryError = '';
 			return;
 		}
-		if (activeActivityBucket === 'failed' && failedJobsInfinite.isError) {
+		if (activeChip === 'failed' && failedJobsInfinite.isError) {
 			queryError = m.activity_failed_jobs();
 			return;
 		}
@@ -460,7 +478,8 @@
 		await Promise.all([
 			publicationsInfinite.refetch(),
 			accountsQuery.refetch(),
-			...(activeActivityBucket === 'failed' ? [failedJobsInfinite.refetch()] : [])
+			countsQuery.refetch(),
+			...(activeChip === 'failed' ? [failedJobsInfinite.refetch()] : [])
 		]);
 	}
 
@@ -515,6 +534,19 @@
 			: m.calendar_day_posts_summary({ count });
 	}
 
+	/** Clients (social sets) a post goes to, by destination account; falls back to the set it was made for. */
+	function clientNamesFor(publication: Publication, destinations: ActivityDestination[]) {
+		const accountIDs = new Set(destinations.map((destination) => destination.social_account_id));
+		const names = clientGroups
+			.filter((group) =>
+				(group.accounts ?? []).some((member) => accountIDs.has(member.social_account_id))
+			)
+			.map((group) => group.name);
+		if (names.length > 0) return names;
+		const fallback = clientGroups.find((group) => group.id === publication.social_set_id);
+		return fallback ? [fallback.name] : [];
+	}
+
 	function activityItem(publication: Publication): ActivityItem {
 		const segments = publication.segments ?? [];
 		const content =
@@ -523,6 +555,7 @@
 			publication.title.trim() ||
 			m.common_untitled_post();
 		const isThread = publication.intent === 'thread' || segments.length > 1;
+		const destinations = publication.renditions ?? [];
 		return {
 			publication,
 			id: publication.id,
@@ -535,8 +568,26 @@
 			created_at: publication.created_at,
 			isThread,
 			postCount: Math.max(1, segments.length),
-			destinations: publication.renditions ?? []
+			destinations,
+			overview: overviewStatus(publication),
+			platforms: [...new Set(destinations.map((destination) => destination.platform))],
+			clientNames: clientNamesFor(publication, destinations)
 		};
+	}
+
+	function emptyTitleFor(chip: ActivityChip) {
+		switch (chip) {
+			case 'scheduled':
+				return m.activity_empty_scheduled_title();
+			case 'published':
+				return m.activity_empty_published_title();
+			case 'failed':
+				return m.activity_empty_failed_title();
+			case 'draft':
+				return m.activity_empty_drafts_title();
+			default:
+				return m.overview_empty_posts();
+		}
 	}
 
 	function postText(post: ActivityItem) {
@@ -560,43 +611,6 @@
 			return '';
 		} catch {
 			return '';
-		}
-	}
-
-	function activityBucket(post: ActivityItem): ActivityPublicationBucket {
-		switch (post.status) {
-			case 'published':
-				return 'published';
-			case 'failed':
-				return 'failed';
-			case 'scheduled':
-			case 'publishing':
-				return 'scheduled';
-			case 'ready':
-				return post.scheduled_at ? 'scheduled' : 'draft';
-			default:
-				return 'draft';
-		}
-	}
-
-	function activityBucketForTab(tab: ActivityTab): ActivityPublicationBucket {
-		return tab === 'drafts' ? 'draft' : tab;
-	}
-
-	type StatusIcon =
-		| { kind: 'theme'; role: ThemeIconRole }
-		| { kind: 'protected'; role: ProtectedIconRole };
-
-	function statusIcon(post: ActivityItem): StatusIcon {
-		switch (post.status) {
-			case 'scheduled':
-				return { kind: 'theme', role: 'time' };
-			case 'published':
-				return { kind: 'protected', role: 'success' };
-			case 'failed':
-				return { kind: 'protected', role: 'error' };
-			default:
-				return { kind: 'theme', role: 'file' };
 		}
 	}
 
@@ -635,17 +649,6 @@
 		return parts;
 	}
 
-	function statusBadgeLabel(post: ActivityItem): string {
-		const label = publicationStatusLabel(post.status);
-		const tabLabels = {
-			scheduled: m.activity_tab_scheduled(),
-			published: m.activity_tab_published(),
-			failed: m.activity_tab_failed(),
-			drafts: m.common_drafts()
-		} satisfies Record<ActivityTab, string>;
-		return label === tabLabels[activeTab] ? '' : label;
-	}
-
 	function failureNeedsEdit(destination: ActivityDestination) {
 		return (
 			deliveryRecoveryAction(destination.delivery, destination.status) === 'retry' &&
@@ -666,11 +669,8 @@
 		}
 	}
 
-	function captureActivityOperation(
-		workspaceId: string,
-		activityBucket: ActivityPublicationBucket
-	): ActivityOperation {
-		return operationScope.capture(auth.captureIdentity(), workspaceId, activityBucket);
+	function captureActivityOperation(workspaceId: string, viewKey: string): ActivityOperation {
+		return operationScope.capture(auth.captureIdentity(), workspaceId, viewKey);
 	}
 
 	function activityActorIsCurrent(operation: ActivityOperation) {
@@ -678,33 +678,27 @@
 	}
 
 	function activityViewIsCurrent(operation: ActivityOperation) {
-		if (dataSearch !== searchTerm) return false;
 		return operationScope.viewIsCurrent(operation, {
 			workspaceId: currentWorkspaceID,
-			viewKey: dataActivityBucket === activeActivityBucket ? dataActivityBucket : '',
+			viewKey: dataViewKey === activeViewKey ? dataViewKey : '',
 			isIdentityCurrent: (identity) => auth.isIdentityCurrent(identity)
 		});
 	}
 
 	function removePostFromCache(workspaceId: string, publicationId: string) {
-		for (const bucket of ['scheduled', 'published', 'failed', 'draft'] as const) {
-			const queryKey = openPostQueryKeys.publications.activity(workspaceId, bucket, {
-				limit: publicationPageSize,
-				cursor: ''
-			});
-			queryClient.setQueryData(
-				queryKey,
-				(cached: InfiniteData<QueryPageResult<Publication>> | undefined) => {
-					if (!cached) return cached;
-					return {
+		// Every cached activity list of this workspace drops the post, whatever its filters.
+		for (const scope of ['scheduled', 'published', 'failed', 'draft', 'all'] as const) {
+			queryClient.setQueriesData<InfiniteData<QueryPageResult<Publication>>>(
+				{ queryKey: openPostQueryKeys.publications.activityAll(workspaceId, scope) },
+				(cached) =>
+					cached && {
 						...cached,
 						pages: cached.pages.map((page, index) => ({
 							...page,
 							items: page.items.filter((item) => item.id !== publicationId),
 							total: index === 0 ? Math.max(0, page.total - 1) : page.total
 						}))
-					};
-				}
+					}
 			);
 		}
 
@@ -744,9 +738,9 @@
 		const recovery = deliveryRecoveryAction(destination.delivery, destination.status);
 		if (recovery === 'retry' && post.publication_id) {
 			const workspaceId = currentWorkspaceID;
-			const activityBucket = dataActivityBucket;
-			if (!workspaceId || !activityBucket) return;
-			const operation = captureActivityOperation(workspaceId, activityBucket);
+			const viewKey = dataViewKey;
+			if (!workspaceId || !viewKey) return;
+			const operation = captureActivityOperation(workspaceId, viewKey);
 			const actionSequence = ++destinationActionSequence;
 			const key = `${post.id}:${destination.social_account_id}:${destination.target_key}`;
 			retryingDestination = key;
@@ -929,9 +923,9 @@
 	async function dismissFailedPost(post: ActivityItem) {
 		if (!post.publication_id) return;
 		const workspaceId = currentWorkspaceID;
-		const activityBucket = dataActivityBucket;
-		if (!workspaceId || !activityBucket) return;
-		const operation = captureActivityOperation(workspaceId, activityBucket);
+		const viewKey = dataViewKey;
+		if (!workspaceId || !viewKey) return;
+		const operation = captureActivityOperation(workspaceId, viewKey);
 		error = '';
 		const publicationID = post.publication_id;
 		try {
@@ -1101,7 +1095,7 @@
 					: () => ui.startNewPost()}
 			variant="muted"
 		/>
-	{:else if activeTab === 'drafts' && inventoryView === 'grid'}
+	{:else if draftChip && inventoryView === 'grid'}
 		<PublicationDraftGallery
 			publications={items.map((post) => post.publication)}
 			{accounts}
@@ -1117,7 +1111,6 @@
 			data-testid={inventoryView === 'grid' ? 'publication-grid' : 'publication-list'}
 		>
 			{#each items as post (post.id)}
-				{@const statusIconValue = statusIcon(post)}
 				{@const accountDestinations = [
 					...new Map(
 						post.destinations.map((destination) => [destination.social_account_id, destination])
@@ -1138,7 +1131,7 @@
 								{#if inventoryView === 'grid'}
 									{@const gridMedia = publicationPreviewMedia(post.publication)}
 									<div class="flex min-h-8 items-center gap-2 text-xs">
-										{#if activeTab === 'drafts' && selecting}
+										{#if draftChip && selecting}
 											<Label
 												for={`post-select-${post.id}`}
 												class="-ms-2 flex min-h-11 min-w-11 shrink-0 items-center justify-center"
@@ -1156,29 +1149,15 @@
 												/></Label
 											>
 										{/if}
-										{#if statusBadgeLabel(post)}
-											<span
-												class={[
-													'inline-flex shrink-0 items-center gap-1 font-medium',
-													publicationStatusTextClass(post.status)
-												]}
-											>
-												{#if statusIconValue.kind === 'protected'}
-													<ProtectedIcon icon={statusIconValue.role} class="size-3.5" />
-												{:else}
-													<ThemeIcon role={statusIconValue.role} class="size-3.5" />
-												{/if}
-												{statusBadgeLabel(post)}
-											</span>
-											<span aria-hidden="true" class="text-muted-foreground">·</span>
-										{/if}
+										<OverviewStatusBadge status={post.overview} />
+										<span aria-hidden="true" class="text-muted-foreground">·</span>
 										<time
 											datetime={publicationActivityOccurrence(post)}
 											class="min-w-0 truncate text-muted-foreground"
 										>
 											{formatDateTime(publicationActivityOccurrence(post))}
 										</time>
-										{#if activeTab !== 'drafts'}
+										{#if !draftChip}
 											<Button
 												variant="ghost"
 												size="icon-sm"
@@ -1205,28 +1184,14 @@
 										{postText(post)}
 									</a>
 									{#if gridMedia && !missingRowMedia.has(gridMedia.id)}
-										<span
-											class="mt-3 block aspect-video overflow-hidden rounded-lg border bg-muted"
-										>
-											{#if gridMedia.poster_thumbnail_url}
-												<img
-													src={getAuthenticatedMediaURL(gridMedia.poster_thumbnail_url)}
-													alt=""
-													loading="lazy"
-													class="size-full object-cover"
-													onerror={() => missingRowMedia.add(gridMedia.id)}
-												/>
-											{:else}
-												<MediaPreviewImage
-													mediaId={gridMedia.id}
-													alt=""
-													class="size-full object-cover"
-													onMissing={() => missingRowMedia.add(gridMedia.id)}
-												/>
-											{/if}
-										</span>
+										<OverviewThumbnail
+											media={gridMedia}
+											platforms={post.platforms}
+											missing={missingRowMedia}
+											class="mt-3 aspect-video w-full rounded-lg"
+										/>
 									{/if}
-									{#if post.isThread || post.publication.review_state || post.destinations?.length}
+									{#if post.isThread || post.clientNames.length || post.destinations?.length}
 										<div
 											class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground"
 										>
@@ -1263,17 +1228,8 @@
 												</Tip>
 											{/if}
 											{#if post.isThread}<span>{threadPostCount(post.postCount)}</span>{/if}
-											{#if post.publication.review_state === 'pending'}<span
-													>{m.review_pending()}</span
-												>
-											{:else if post.publication.review_state === 'needs_review'}<span
-													>{m.review_needs_review()}</span
-												>
-											{:else if post.publication.review_state === 'changes_requested'}<span
-													class="text-destructive">{m.review_changes_requested()}</span
-												>
-											{:else if post.publication.review_state === 'approved'}<span
-													>{m.review_approved()}</span
+											{#if post.clientNames.length}<span class="font-medium text-foreground/80"
+													>{post.clientNames.join(', ')}</span
 												>{/if}
 										</div>
 									{/if}
@@ -1281,7 +1237,7 @@
 								{:else}
 									{@const rowMedia = publicationPreviewMedia(post.publication)}
 									<div class="flex min-h-11 items-center gap-3">
-										{#if activeTab === 'drafts' && selecting}
+										{#if draftChip && selecting}
 											<Label
 												for={`post-select-${post.id}`}
 												class="flex min-h-11 min-w-11 shrink-0 items-center justify-center"
@@ -1298,28 +1254,13 @@
 													}}
 												/></Label
 											>
-										{:else if rowMedia && !missingRowMedia.has(rowMedia.id)}
-											<span
-												class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-muted"
-											>
-												{#if rowMedia.poster_thumbnail_url}
-													<img
-														src={getAuthenticatedMediaURL(rowMedia.poster_thumbnail_url)}
-														alt=""
-														loading="lazy"
-														class="size-full object-cover"
-														onerror={() => missingRowMedia.add(rowMedia.id)}
-													/>
-												{:else}
-													<MediaPreviewImage
-														mediaId={rowMedia.id}
-														alt=""
-														class="size-full object-cover"
-														onMissing={() => missingRowMedia.add(rowMedia.id)}
-													/>
-												{/if}
-											</span>
 										{/if}
+										<OverviewThumbnail
+											media={rowMedia}
+											platforms={post.platforms}
+											missing={missingRowMedia}
+											class="size-12 sm:size-14"
+										/>
 										<div class="min-w-0 flex-1">
 											<a
 												href={resolveAppPath(post.href)}
@@ -1328,19 +1269,26 @@
 											>
 												{truncate(postText(post), 140)}
 											</a>
-											<!-- Phones have no room for the trailing columns, so time, thread size and accounts sit under the text. -->
+											{#if post.clientNames.length}
+												<span
+													class="mt-0.5 block truncate text-xs font-medium text-muted-foreground"
+													data-testid="publication-row-client">{post.clientNames.join(', ')}</span
+												>
+											{/if}
+											<!-- The status sits under the text at every width; phones have no room for the trailing columns, so time, thread size and accounts join it there. -->
 											<div
-												class="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground sm:hidden"
+												class="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
 												data-testid="publication-row-meta"
 											>
+												<OverviewStatusBadge status={post.overview} />
 												<time
 													datetime={publicationActivityOccurrence(post)}
-													class="min-w-0 truncate"
+													class="min-w-0 truncate sm:hidden"
 												>
 													{formatDateTime(publicationActivityOccurrence(post))}
 												</time>
 												{#if post.isThread}
-													<span class="shrink-0">{threadPostCount(post.postCount)}</span>
+													<span class="shrink-0 sm:hidden">{threadPostCount(post.postCount)}</span>
 												{/if}
 												{@render destinationMarks(post, accountDestinations, 'meta')}
 											</div>
@@ -1350,38 +1298,14 @@
 												{threadPostCount(post.postCount)}
 											</span>
 										{/if}
-										{#if post.publication.review_state === 'pending'}
-											<span class="hidden shrink-0 text-xs text-muted-foreground sm:inline"
-												>{m.review_pending()}</span
-											>
-										{:else if post.publication.review_state === 'needs_review'}
-											<span class="hidden shrink-0 text-xs text-muted-foreground sm:inline"
-												>{m.review_needs_review()}</span
-											>
-										{:else if post.publication.review_state === 'changes_requested'}
-											<span class="shrink-0 text-xs text-destructive"
-												>{m.review_changes_requested()}</span
-											>
-										{:else if post.publication.review_state === 'approved'}
-											<span class="hidden shrink-0 text-xs text-muted-foreground sm:inline"
-												>{m.review_approved()}</span
-											>
-										{/if}
 										{@render destinationMarks(post, accountDestinations)}
-										{#if statusBadgeLabel(post)}
-											<span
-												class={`shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium ${publicationStatusTextClass(post.status)}`}
-											>
-												{statusBadgeLabel(post)}
-											</span>
-										{/if}
 										<time
 											datetime={publicationActivityOccurrence(post)}
 											class="hidden shrink-0 text-end text-xs text-muted-foreground tabular-nums sm:inline-block sm:w-32"
 										>
 											{formatDateTime(publicationActivityOccurrence(post))}
 										</time>
-										{#if activeTab !== 'drafts'}
+										{#if !draftChip}
 											<Button
 												variant="ghost"
 												size="icon-sm"
@@ -1424,7 +1348,7 @@
 	<title>{m.common_posts()} — {appBranding.profile.display_name}</title>
 </svelte:head>
 
-<Tabs value={activeTab} onValueChange={selectActivityTab} class="min-w-0 flex-1">
+<div class="flex min-w-0 flex-1 flex-col">
 	<PageContainer
 		title={m.common_posts()}
 		headerActionLayout={selecting ? 'responsive' : 'inline'}
@@ -1435,49 +1359,54 @@
 	>
 		{#snippet navigation()}
 			<div class="flex flex-col gap-3">
-				<div class="flex w-full flex-wrap items-center gap-2">
+				<div class="flex w-full flex-wrap items-end gap-2 sm:gap-3">
 					<PublicationViewSwitch view={inventoryView} />
 					<ListSearch
 						bind:value={searchQuery}
 						label={m.common_search_posts()}
-						class="min-w-0 flex-1 sm:w-56"
+						class="min-w-0 flex-1 sm:max-w-72"
 					/>
-					{#if clientGroups.length > 0}
-						<AppSelect
-							class="max-w-full min-w-0 sm:max-w-56"
-							ariaLabel={m.posts_client_group()}
-							bind:value={clientGroupId}
-							options={[
-								{ value: 'all', label: m.posts_all_client_groups() },
-								...clientGroups.map((group) => ({ value: group.id, label: group.name }))
-							]}
-						/>
-					{/if}
-					{#if channels.length > 0}
-						<AppSelect
-							class="max-w-full min-w-0 sm:max-w-56"
-							ariaLabel={m.posts_channel()}
-							bind:value={channel}
-							options={[
-								{ value: 'all', label: m.posts_all_channels() },
-								...channels.map((platform) => ({
-									value: platform,
-									label: getPlatformName(platform)
-								}))
-							]}
-						/>
-					{/if}
+					<OverviewFilters
+						clients={clientGroups.map((group) => ({ value: group.id, label: group.name }))}
+						bind:clientIds
+						{channels}
+						bind:channel
+						onclear={clearDestinationFilters}
+					/>
 				</div>
-				<TabsList class="no-scrollbar">
-					<TabsTrigger value="scheduled">{m.activity_tab_scheduled()}</TabsTrigger>
-					<TabsTrigger value="published">{m.activity_tab_published()}</TabsTrigger>
-					<TabsTrigger value="failed">{m.activity_tab_failed()}</TabsTrigger>
-					<TabsTrigger value="drafts">{m.common_drafts()}</TabsTrigger>
-				</TabsList>
+				<div
+					class="-mx-1 no-scrollbar flex gap-2 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:overflow-visible"
+					role="group"
+					aria-label={m.settings_team_filter_status()}
+					data-testid="overview-status-chips"
+				>
+					{#each ['all', ...overviewStatuses] as const as chip (chip)}
+						{@const count = chip === 'all' ? totalCount : statusCounts?.[chip]}
+						<button
+							type="button"
+							aria-pressed={activeChip === chip}
+							data-chip={chip}
+							class={[
+								'inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[10px] border-2 bg-card px-3 text-[13px] font-bold transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-9',
+								activeChip === chip ? 'border-primary bg-primary/10' : 'border-border'
+							]}
+							onclick={() => selectActivityChip(chip)}
+						>
+							{#if chip === 'all'}
+								<span>{m.overview_chip_all()}</span>
+							{:else}
+								<OverviewStatusBadge status={chip} class="pointer-events-none" />
+							{/if}
+							<span class="text-muted-foreground tabular-nums" data-testid="overview-chip-count"
+								>{count ?? '–'}</span
+							>
+						</button>
+					{/each}
+				</div>
 			</div>
 		{/snippet}
 		{#snippet actions()}
-			{#if activeTab === 'scheduled' && workspaceCtx.currentWorkspace?.role === 'admin'}<Button
+			{#if activeChip === 'scheduled' && workspaceCtx.currentWorkspace?.role === 'admin'}<Button
 					variant="ghost"
 					size="sm"
 					class="gap-1.5"
@@ -1489,7 +1418,7 @@
 				</Button>
 			{/if}
 			{#if workspaceCtx.currentWorkspace?.can_edit}
-				{#if activeTab === 'drafts'}
+				{#if draftChip}
 					<Button
 						variant="ghost"
 						size="sm"
@@ -1540,13 +1469,10 @@
 				dismissLabel={m.common_dismiss()}
 			/>
 		{/if}
-		{@const visibleResultsCount =
-			activeTab === 'failed'
-				? failedPosts.length
-				: publicationsInfinite.hasNextPage
-					? publicationPage.total
-					: activePosts.length}
-		{#if currentViewLoaded && activePosts.length > 0 && !hasDestinationFilters && (searchTerm || publicationsInfinite.hasNextPage)}
+		{@const visibleResultsCount = publicationsInfinite.hasNextPage
+			? publicationPage.total
+			: activePosts.length}
+		{#if currentViewLoaded && activePosts.length > 0 && (searchTerm || publicationsInfinite.hasNextPage)}
 			<div class="mb-3 flex items-center justify-between gap-3">
 				<div class="min-w-0">
 					<p class="mt-0.5 text-xs text-muted-foreground">
@@ -1563,13 +1489,7 @@
 			</div>
 		{/if}
 		{#if currentViewLoaded}
-			<TabsContent value="scheduled">
-				{@render postList(scheduledPosts, m.activity_empty_scheduled_title())}
-			</TabsContent>
-			<TabsContent value="published">
-				{@render postList(publishedPosts, m.activity_empty_published_title())}
-			</TabsContent>
-			<TabsContent value="failed">
+			{#if activeChip === 'failed'}
 				{#if failureGroups.length > 0}
 					<div class="mb-6 space-y-3" role="group" aria-label={m.activity_recovery_queue()}>
 						{#each failureGroups as group (group.key)}
@@ -1654,10 +1574,9 @@
 						</div>
 					</Disclosure>
 				{/if}
-			</TabsContent>
-			<TabsContent value="drafts">
-				{@render postList(drafts, m.activity_empty_drafts_title())}
-			</TabsContent>
+			{:else}
+				{@render postList(activePosts, emptyTitleFor(activeChip))}
+			{/if}
 			{#if publicationsInfinite.hasNextPage}
 				<div class="mt-6 flex min-h-10 items-center justify-between gap-3 border-t pt-4">
 					<span class="text-xs text-muted-foreground tabular-nums" aria-live="polite">
@@ -1681,7 +1600,7 @@
 			{/if}
 		{/if}
 	</PageContainer>
-</Tabs>
+</div>
 
 <DestructiveConfirmDialog
 	bind:open={deleteDialogOpen}

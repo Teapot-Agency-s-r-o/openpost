@@ -14,7 +14,13 @@ import {
   reconcilePublicationDetailResponse,
   seedPublicationDetail,
 } from "./cache";
-import { openPostQueryKeys, type ActivityPublicationBucket, type QueryPage } from "./keys";
+import {
+  normalizeActivityFilters,
+  openPostQueryKeys,
+  type ActivityPublicationFilters,
+  type ActivityPublicationScope,
+  type QueryPage,
+} from "./keys";
 import {
   capabilityStaleTime,
   liveQueryStaleTime,
@@ -61,19 +67,24 @@ export function publicationDetailQueryOptions(
 export function activityPublicationsQueryOptions(
   api: Pick<OpenPostQueryAPI, "listActivityPublications">,
   workspaceId: string,
-  bucket: ActivityPublicationBucket,
-  page: QueryPage & { readonly search?: string },
+  bucket: ActivityPublicationScope,
+  page: QueryPage & {
+    readonly search?: string;
+    readonly filters?: ActivityPublicationFilters;
+  },
 ) {
   const normalizedPage = {
     limit: page.limit,
     cursor: page.cursor ?? "",
     search: page.search?.trim() ?? "",
+    filters: normalizeActivityFilters(page.filters),
   };
   const queryKey = openPostQueryKeys.publications.activity(
     workspaceId,
     bucket,
     normalizedPage,
     normalizedPage.search,
+    normalizedPage.filters,
   );
   return {
     ...openPostQueryPolicy(
@@ -87,9 +98,11 @@ export function activityPublicationsQueryOptions(
       const result = await api.listActivityPublications(
         workspaceId,
         bucket,
-        normalizedPage.search
-          ? normalizedPage
-          : { limit: normalizedPage.limit, cursor: normalizedPage.cursor },
+        activityRequestPage(
+          { limit: normalizedPage.limit, cursor: normalizedPage.cursor },
+          normalizedPage.search,
+          normalizedPage.filters,
+        ),
         signal,
       );
       throwIfAborted(signal);
@@ -101,13 +114,78 @@ export function activityPublicationsQueryOptions(
   };
 }
 
+function activityRequestPage(
+  page: QueryPage,
+  search: string,
+  filters: ActivityPublicationFilters | undefined,
+) {
+  return {
+    ...page,
+    ...(search ? { search } : {}),
+    ...(filters ? { filters } : {}),
+  };
+}
+
+/**
+ * Totals for the posts overview status chips. Each entry is a one-row page
+ * whose total is the count, so the existing list endpoint serves it.
+ */
+export function activityPublicationCountsQueryOptions<const Keys extends string>(
+  api: Pick<OpenPostQueryAPI, "listActivityPublications">,
+  workspaceId: string,
+  scopes: Readonly<
+    Record<
+      Keys,
+      { readonly bucket: ActivityPublicationScope; readonly reviewStates?: readonly string[] }
+    >
+  >,
+  options: { readonly search?: string; readonly filters?: ActivityPublicationFilters } = {},
+) {
+  const search = options.search?.trim() ?? "";
+  const filters = normalizeActivityFilters(options.filters);
+  const queryKey = openPostQueryKeys.publications.activityCounts(workspaceId, search, filters);
+  return {
+    ...openPostQueryPolicy(liveQueryStaleTime),
+    refetchOnWindowFocus: true,
+    queryKey,
+    enabled: Boolean(workspaceId),
+    queryFn: async ({ signal }: QueryFunctionContext<typeof queryKey>) => {
+      const entries = await Promise.all(
+        (Object.keys(scopes) as Keys[]).map(async (key) => {
+          const scope = scopes[key];
+          const result = await api.listActivityPublications(
+            workspaceId,
+            scope.bucket,
+            activityRequestPage(
+              { limit: 1 },
+              search,
+              normalizeActivityFilters({
+                ...filters,
+                ...(scope.reviewStates ? { reviewStates: scope.reviewStates } : {}),
+              }),
+            ),
+            signal,
+          );
+          throwIfAborted(signal);
+          return [key, result.total] as const;
+        }),
+      );
+      return Object.fromEntries(entries) as Record<Keys, number>;
+    },
+  };
+}
+
 export function activityPublicationsInfiniteQueryOptions(
   api: Pick<OpenPostQueryAPI, "listActivityPublications">,
   workspaceId: string,
-  bucket: ActivityPublicationBucket,
-  page: Pick<QueryPage, "limit"> & { readonly search?: string },
+  bucket: ActivityPublicationScope,
+  page: Pick<QueryPage, "limit"> & {
+    readonly search?: string;
+    readonly filters?: ActivityPublicationFilters;
+  },
 ) {
   const search = page.search?.trim() ?? "";
+  const filters = normalizeActivityFilters(page.filters);
   const queryKey = openPostQueryKeys.publications.activity(
     workspaceId,
     bucket,
@@ -116,6 +194,7 @@ export function activityPublicationsInfiniteQueryOptions(
       cursor: "",
     },
     search,
+    filters,
   );
   return {
     ...openPostQueryPolicy(
@@ -134,9 +213,7 @@ export function activityPublicationsInfiniteQueryOptions(
       const result = await api.listActivityPublications(
         workspaceId,
         bucket,
-        search
-          ? { limit: page.limit, cursor: pageParam, search }
-          : { limit: page.limit, cursor: pageParam },
+        activityRequestPage({ limit: page.limit, cursor: pageParam }, search, filters),
         signal,
       );
       throwIfAborted(signal);
