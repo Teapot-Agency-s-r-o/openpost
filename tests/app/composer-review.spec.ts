@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import sharp from "sharp";
+import { execute } from "./database";
 import { addWorkspaceMember, authenticatePage, createWorkspace, registerUser } from "./helpers";
 
 test("saves and sends the latest composer draft to a client before scheduling", async ({
@@ -26,6 +27,11 @@ test("saves and sends the latest composer draft to a client before scheduling", 
     workspace.id,
     editorEmail,
     "editor",
+  );
+  const accountId = randomUUID();
+  // The 9.8.0 approver preview is drawn per destination, so the draft needs one.
+  execute(
+    `INSERT INTO social_accounts (id,workspace_id,slug,platform,account_id,account_username,access_token_encrypted,is_active) VALUES ('${accountId}','${workspace.id}','composer-review','bluesky','${accountId}','brand.bsky.social','\\x00',true);`,
   );
   const headers = { Authorization: `Bearer ${owner.token}` };
   const writes: string[] = [];
