@@ -943,7 +943,10 @@ test.describe("joined reload", () => {
 });
 
 test.describe("unsaved navigation", () => {
-  test("saves draft edits before leaving and reopens them from Posts", async ({ page, request }) => {
+  test("saves draft edits before leaving and reopens them from Posts", async ({
+    page,
+    request,
+  }) => {
     const auth = await registerUser(request, `draft-navigation-${randomUUID()}@example.com`);
     const workspace = await createWorkspace(request, auth.token, "Draft navigation");
     const publication = await createPublication(

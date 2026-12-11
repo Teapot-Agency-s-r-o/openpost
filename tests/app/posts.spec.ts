@@ -744,7 +744,9 @@ test("matches client group and channel on the same destination in Posts and Cale
     expect(created.ok(), await created.text()).toBe(true);
     const { id } = await created.json();
     // Read fixtures are scheduled without a delivery job.
-    execute(`UPDATE publications SET status='scheduled', scheduled_at='2026-10-0${2 + index} 15:00:00+00' WHERE id='${id}';`);
+    execute(
+      `UPDATE publications SET status='scheduled', scheduled_at='2026-10-0${2 + index} 15:00:00+00' WHERE id='${id}';`,
+    );
   }
   await authenticatePage(page, owner.token);
   await page.goto("/publications");
@@ -764,7 +766,11 @@ test("matches client group and channel on the same destination in Posts and Cale
   await expect(matchingCard.getByText("Scheduled", { exact: true })).toBeVisible();
   await expect(matchingCard.locator(`img[src*="${mediaId}"]`)).toBeVisible();
   await expect
-    .poll(() => matchingCard.locator(`img[src*="${mediaId}"]`).evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .poll(() =>
+      matchingCard
+        .locator(`img[src*="${mediaId}"]`)
+        .evaluate((img: HTMLImageElement) => img.naturalWidth),
+    )
     .toBeGreaterThan(0);
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page.getByRole("button", { name: "Client group", exact: true }).click();

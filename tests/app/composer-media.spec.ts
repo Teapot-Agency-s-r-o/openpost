@@ -819,8 +819,12 @@ test("keeps a locked Facebook photo format and the original attachments when ret
       title: "Photo format draft",
       content_profile: "image_post",
       source_text: "Two photos ready for Facebook",
-      segments: [{ body: "Two photos ready for Facebook", media: photos.map((media_id) => ({ media_id })) }],
-      renditions: [{ social_account_id: accountId, output_profile: "facebook.photo", format_locked: true }],
+      segments: [
+        { body: "Two photos ready for Facebook", media: photos.map((media_id) => ({ media_id })) },
+      ],
+      renditions: [
+        { social_account_id: accountId, output_profile: "facebook.photo", format_locked: true },
+      ],
     },
   });
   expect(created.ok(), await created.text()).toBe(true);
@@ -828,7 +832,10 @@ test("keeps a locked Facebook photo format and the original attachments when ret
   const preparations: string[] = [];
   await page.route("**/api/v1/media/*/prepare-image", (route) => {
     preparations.push(new URL(route.request().url()).pathname);
-    return route.fulfill({ status: 422, json: { detail: "This destination format does not accept images." } });
+    return route.fulfill({
+      status: 422,
+      json: { detail: "This destination format does not accept images." },
+    });
   });
   await authenticatePage(page, auth.token);
   await page.goto(`/publications/${publication.id}?workspace_id=${workspace.id}`);
@@ -853,5 +860,7 @@ test("keeps a locked Facebook photo format and the original attachments when ret
   await expect(page.getByText(/Choose a format that supports these attachments/)).toHaveCount(0);
   expect(preparations).toEqual([]);
   const saved = await request.get(`/api/v1/publications/${publication.id}`, { headers });
-  expect((await saved.json()).segments[0].media.map((item: { id: string }) => item.id)).toEqual(photos);
+  expect((await saved.json()).segments[0].media.map((item: { id: string }) => item.id)).toEqual(
+    photos,
+  );
 });

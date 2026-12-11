@@ -31,7 +31,7 @@
     "video_editor_align_center",
     "video_editor_canvas_snap_center"
   ],
-  "Channel": ["accounts_fediverse_channel", "video_editor_curves_channel"],
+  "Channel": ["accounts_fediverse_channel", "posts_channel", "video_editor_curves_channel"],
   "Checks": ["video_editor_export_preflight_label", "video_editor_paper_checks"],
   "Clear": ["compose_clear", "video_editor_settings_clear"],
   "Clear search": ["posts_clear_search", "video_editor_gallery_clear_filters"],
@@ -109,7 +109,7 @@
   "Flow": ["video_editor_gpu_param_flow", "workflows_flow_group"],
   "Following {handle}": ["grow_following_label", "grow_following_progress_label"],
   "Follows you": ["grow_reason_follows_you", "grow_view_follows_you"],
-  "Format": ["video_editor_export_container", "video_editor_format"],
+  "Format": ["compose_variant_format", "video_editor_export_container", "video_editor_format"],
   "Frame": ["image_editor_crop_frame_mode", "video_editor_frame", "video_editor_marker_frame"],
   "Gap": ["video_editor_bento_gap", "video_editor_edit_preview_gap_label"],
   "Grid": ["publication_view_grid", "video_editor_background_preset_pattern_grid"],
