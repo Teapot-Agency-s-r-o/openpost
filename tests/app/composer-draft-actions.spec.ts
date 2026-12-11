@@ -16,7 +16,7 @@ async function setup(request: Parameters<typeof registerUser>[0]) {
   execute(`INSERT INTO workspace_members(workspace_id,user_id,role,status)
     SELECT '${workspace.id}',id,'editor','active' FROM users WHERE email = '${editorEmail}';
     INSERT INTO workspace_members(workspace_id,user_id,role,status)
-    SELECT '${workspace.id}',id,'client','active' FROM users WHERE email = '${clientEmail}';`);
+    SELECT '${workspace.id}',id,'approver','active' FROM users WHERE email = '${clientEmail}';`);
   const ids = { facebook: randomUUID(), instagram: randomUUID() };
   for (const [platform, id] of Object.entries(ids))
     execute(
