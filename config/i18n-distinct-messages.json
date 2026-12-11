@@ -35,6 +35,7 @@
   "Checks": ["video_editor_export_preflight_label", "video_editor_paper_checks"],
   "Clear": ["compose_clear", "video_editor_settings_clear"],
   "Clear search": ["posts_clear_search", "video_editor_gallery_clear_filters"],
+  "Clear selection": ["picker_tree_clear_selection", "video_editor_media_clear_selection"],
   "Code": ["accounts_code", "theme_token_type_code"],
   "Color": [
     "image_editor_color",
@@ -306,5 +307,11 @@
   "Week": ["analytics_export_group_week", "calendar_week_view"],
   "Width": ["image_editor_width", "video_editor_audio_eq_band_width"],
   "Workspace": ["settings_audit_workspace", "settings_workspace", "theme_token_workspace"],
-  "You": ["settings_group_you", "templates_you"]
+  "You": ["settings_group_you", "templates_you"],
+  "{count} channels": [
+    "picker_tree_channels_few",
+    "picker_tree_channels_other",
+    "theme_preview_channels"
+  ],
+  "{count} clients": ["picker_tree_clients_few", "picker_tree_clients_other"]
 }

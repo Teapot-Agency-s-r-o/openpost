@@ -41,6 +41,7 @@
 		checked={allSelected}
 		indeterminate={partiallySelected}
 		disabled={selectionDisabled}
+		class="data-[state=indeterminate]:border-navigation-active data-[state=indeterminate]:bg-navigation-active data-[state=indeterminate]:text-navigation-active-foreground"
 		aria-label={checkboxLabel}
 		onCheckedChange={toggle}
 	/>

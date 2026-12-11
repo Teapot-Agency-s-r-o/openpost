@@ -1945,7 +1945,6 @@
 	"compose_apply_media_description": "Sostituisci i media e i dettagli multimediali nelle destinazioni selezionate con la versione di questa destinazione.",
 	"compose_copy_rendition": "Copia la variante in…",
 	"compose_copy_rendition_description": "Copia il testo, i contenuti multimediali e l'ereditarietà della pianificazione di questa destinazione nelle destinazioni selezionate. Il loro formato e le impostazioni della piattaforma rimangono invariati.",
-	"social_set_custom_selection": "Selezione personalizzata",
 	"social_set_default": "Predefinito",
 	"social_set_delete_description": "Le bozze esistenti mantengono le destinazioni salvate. Questo rimuove solo il set riutilizzabile.",
 	"social_set_delete_failed": "Impossibile eliminare il Social Set.",

@@ -1914,7 +1914,6 @@
 	"compose_apply_media_description": "用此目标的版本替换所选目标的媒体及媒体详情。",
 	"compose_copy_rendition": "复制版本到…",
 	"compose_copy_rendition_description": "将此目标的文字、媒体和排期继承复制到所选目标，其格式和平台设置保持不变。",
-	"social_set_custom_selection": "自定义选择",
 	"social_set_default": "默认",
 	"social_set_delete_description": "现有草稿保留已保存的目标，只删除可复用的组合。",
 	"social_set_delete_failed": "社交组合无法删除。",

@@ -1951,7 +1951,6 @@
 	"compose_apply_media_description": "استبدل الوسائط وتفاصيلها في الوجهات المحددة بنسخة هذه الوجهة.",
 	"compose_copy_rendition": "نسخ النسخة إلى…",
 	"compose_copy_rendition_description": "انسخ نص هذه الوجهة ووسائطها ووراثة الجدولة إلى الوجهات المحددة. يبقى تنسيقها وإعدادات منصتها دون تغيير.",
-	"social_set_custom_selection": "اختيار مخصص",
 	"social_set_default": "افتراضية",
 	"social_set_delete_description": "تحتفظ المسودات الحالية بوجهاتها المحفوظة. هذا يزيل المجموعة القابلة لإعادة الاستخدام فقط.",
 	"social_set_delete_failed": "تعذر حذف المجموعة الاجتماعية.",

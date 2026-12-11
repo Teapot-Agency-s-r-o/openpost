@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { z } from 'zod';
 	import { client, type SocialAccount as ConnectedAccount } from '#lib/api/client.ts';
 	import { loadWorkspaceSocialSets } from '#lib/api/performance-cache.ts';
@@ -33,11 +34,18 @@
 	import AccountPickerList from './account-picker/list.svelte';
 	import { matchesAccountSearch } from './account-picker/search';
 	import AccountPickerSelectAll from './account-picker/select-all.svelte';
+	import ClientTree from './account-picker/client-tree.svelte';
+	import {
+		selectionSummary,
+		type TreeAccount,
+		type TreeClient
+	} from './account-picker/client-tree';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Tabs from '#lib/components/ui/tabs/index.ts';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import * as Popover from '#lib/components/ui/popover/index.ts';
+	import * as Sheet from '#lib/components/ui/sheet/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { ThemeIcon } from '#lib/themes/icons/index.ts';
@@ -184,6 +192,32 @@
 			? expandedSetIds.filter((candidate) => candidate !== id)
 			: [...expandedSetIds, id];
 	}
+	// Phones get the picker as a bottom sheet; the account filter keeps its popover.
+	const wideScreen = new MediaQuery('min-width: 768px', true);
+	const treePicker = $derived(mode === 'destinations');
+	const useSheet = $derived(treePicker && !wideScreen.current);
+	function treeAccount(account: SocialAccount): TreeAccount {
+		return {
+			id: account.id,
+			platform: account.platform,
+			label: accountLabel(account),
+			avatarUrl: account.account_avatar_url
+		};
+	}
+	const treeClients = $derived<TreeClient[]>(
+		sets.map((set) => ({
+			id: set.id,
+			name: set.name,
+			isDefault: set.is_default,
+			members: groupAccounts(set).map(treeAccount)
+		}))
+	);
+	const treeUngrouped = $derived(ungroupedAccounts.map(treeAccount));
+	const clientCount = $derived(
+		treeClients.filter((client) =>
+			client.members.some((member) => selectedAccountIds.includes(member.id))
+		).length
+	);
 	let pendingCustomAccount = $state<SocialAccount | null>(null);
 	let customAccountConfirmOpen = $state(false);
 	let loadSequence = 0;
@@ -232,7 +266,8 @@
 				return accountLabel(selectedAccounts[0]);
 			return accountCountLabel(selectedAccountIds.length);
 		}
-		return selectedAccountIds.length > 0 ? m.social_set_custom_selection() : m.social_set_select();
+		if (selectedAccounts.length === 0) return m.social_set_select();
+		return selectionSummary(selectedAccounts.length, clientCount);
 	});
 	const destinationAccessibleValue = $derived.by(() => {
 		if (selectedSet) return selectedSet.name;
@@ -762,6 +797,43 @@
 		onToggle?.(account);
 	}
 
+	function toggleTreeAccount(treeItem: TreeAccount) {
+		const account = accounts.find((candidate) => candidate.id === treeItem.id);
+		if (account) requestAccountToggle(account);
+	}
+
+	/** One click on a client row checks all of its channels, or clears them when all are checked. */
+	function toggleClient(client: TreeClient, state: 'none' | 'some' | 'all') {
+		explicitDestinationChoice = true;
+		const members = client.members.flatMap((member) => {
+			const account = accounts.find((candidate) => candidate.id === member.id);
+			return account ? [account] : [];
+		});
+		if (state === 'all') {
+			const custom = members.filter(
+				(account) =>
+					selectedAccountIds.includes(account.id) && customAccountIds.includes(account.id)
+			);
+			for (const account of members) {
+				if (selectedAccountIds.includes(account.id) && !custom.includes(account))
+					onToggle?.(account);
+			}
+			// A channel with its own text or media needs the usual confirmation first.
+			if (custom[0]) requestAccountToggle(custom[0]);
+			return;
+		}
+		const set = sets.find((candidate) => candidate.id === client.id);
+		if (set && selectedAccountIds.length === 0 && onApply) {
+			// Starting from nothing keeps the client's saved default formats.
+			selectedSetId = set.id;
+			onApply(set);
+			return;
+		}
+		for (const account of members) {
+			if (!selectedAccountIds.includes(account.id)) onToggle?.(account);
+		}
+	}
+
 	function confirmCustomAccountRemoval(): DestructiveActionOutcome {
 		if (!pendingCustomAccount) return { ok: false };
 		onToggle?.(pendingCustomAccount);
@@ -794,222 +866,327 @@
 	/>
 {/snippet}
 
-<div class="min-w-0" data-testid="social-set-control">
-	<Popover.Root bind:open={pickerOpen}>
-		<Popover.Trigger>
-			{#snippet child({ props })}
-				<Button
-					{...props}
-					type="button"
-					variant="outline"
-					size="sm"
-					class="h-11 max-w-full gap-2 px-2.5 md:h-9 md:max-w-[22rem]"
-					aria-label={`${mode === 'filter' ? m.analytics_account_filter() : m.common_accounts()}: ${mode === 'filter' ? destinationLabel : destinationAccessibleValue}`}
-					disabled={disabled || (loading && accounts.length === 0 && sets.length === 0)}
-					data-testid="composer-account-control"
-				>
-					<span class="isolate flex shrink-0 items-center -space-x-1" aria-hidden="true">
-						{#each selectedAccounts.slice(0, 3) as account (account.id)}
-							<SocialAccountAvatar
-								name={accountLabel(account)}
-								platform={account.platform}
-								avatarUrl={account.account_avatar_url}
-								size="sm"
-								class="ring-1 ring-background"
-								data-testid="composer-account-icon"
-							/>
-						{/each}
-						{#if selectedAccounts.length > 3}
-							<span class="z-10 ms-2 text-xs font-medium text-muted-foreground"
-								>+{selectedAccounts.length - 3}</span
-							>
-						{/if}
-					</span>
-					<span class="min-w-0 truncate">{destinationLabel}</span>
-					{#if selectedSet?.is_default}
-						<span
-							class="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
-							>{m.social_set_default()}</span
-						>
-					{/if}
-					<ThemeIcon role="chevron-down" class="size-3.5 shrink-0 text-muted-foreground" />
-				</Button>
-			{/snippet}
-		</Popover.Trigger>
-		<Popover.Content
-			class="social-set-picker flex max-h-[min(40rem,var(--bits-popover-content-available-height,85dvh))] w-[36rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-1.5"
-			align="start"
-		>
-			<div class="shrink-0 space-y-2 px-2 py-1">
-				<div>
-					<div class="flex items-center justify-between gap-3">
-						<p class="text-sm font-medium">
-							{mode === 'filter' ? m.analytics_account_filter() : m.common_accounts()}
-						</p>
-						<p class="text-xs text-muted-foreground" role="status">
-							{m.media_picker_selected_count({
-								selected: mode === 'filter' ? selectedAccountIds.length : selectedAccounts.length,
-								maximum: accounts.length
-							})}
-						</p>
-					</div>
-				</div>
-				{#if loading}<p class="text-xs text-muted-foreground" role="status">
-						{m.common_loading()}
-					</p>{/if}
-				{#if accounts.length + sets.length >= 8 || pickerSearch}
-					<Input
-						type="search"
-						bind:value={pickerSearch}
-						aria-label={m.account_picker_search_sets()}
-						placeholder={m.account_picker_search_sets()}
-					/>
-				{/if}
-				{#if mode === 'filter'}
-					<label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-						<Checkbox
-							checked={selectedAccountIds.length === 0}
-							aria-label={m.common_all_accounts()}
-							onCheckedChange={() => {
-								selectedSetId = '';
-								onClearAll?.();
-							}}
-							{disabled}
-						/>
-						{m.common_all_accounts()}
-					</label>
-				{:else if onSelectAll && onClearAll}
-					<!-- Composer destination list: all, subset, and none are distinct authored states. -->
-					<AccountPickerSelectAll
-						selectedCount={selectedAccounts.length}
-						totalCount={accounts.length}
-						onSelectAll={() => {
-							explicitDestinationChoice = true;
-							onSelectAll?.();
-						}}
-						onClearAll={() => {
-							explicitDestinationChoice = true;
-							onClearAll?.();
-						}}
-						{disabled}
-					/>
-				{/if}
-			</div>
-
-			<div
-				class="social-set-picker-body min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+{#snippet triggerBody()}
+	<span class="isolate flex shrink-0 items-center -space-x-1" aria-hidden="true">
+		{#each selectedAccounts.slice(0, 3) as account (account.id)}
+			<SocialAccountAvatar
+				name={accountLabel(account)}
+				platform={account.platform}
+				avatarUrl={account.account_avatar_url}
+				size="sm"
+				class="ring-1 ring-background"
+				data-testid="composer-account-icon"
+			/>
+		{/each}
+		{#if selectedAccounts.length > 3}
+			<span class="z-10 ms-2 text-xs font-medium text-muted-foreground"
+				>+{selectedAccounts.length - 3}</span
 			>
-				{#if loadError}
-					<InlineNotice tone="error" size="compact" message={loadError} class="mx-2 my-1">
-						{#snippet actions()}<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								disabled={loading}
-								onclick={() => void loadSets(true)}>{m.common_retry()}</Button
-							>{/snippet}
-					</InlineNotice>
-				{/if}
+		{/if}
+	</span>
+	<span class="min-w-0 truncate">{destinationLabel}</span>
+	{#if selectedSet?.is_default}
+		<span
+			class="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
+			>{m.social_set_default()}</span
+		>
+	{/if}
+	<ThemeIcon role="chevron-down" class="size-3.5 shrink-0 text-muted-foreground" />
+{/snippet}
 
-				{#if visibleSets.length > 0}
-					<div class="border-t py-1" role="group" aria-label={m.social_set_select()}>
-						{#each visibleSets as set (set.id)}
-							{@const members = groupAccounts(set)}
-							{@const selectedMembers = members.filter((account) =>
-								selectedAccountIds.includes(account.id)
-							).length}
-							{@const expanded = expandedSetIds.includes(set.id) || Boolean(pickerSearch.trim())}
-							<div class="flex items-center gap-1">
-								<button
-									type="button"
-									class="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-accent disabled:opacity-50"
-									onclick={() => selectSet(set.id)}
-									aria-label={set.name}
-									aria-pressed={mode === 'filter'
-										? selectedSetId === set.id
-										: selectedMembers > 0 && selectedMembers < members.length
-											? 'mixed'
-											: selectedMembers > 0}
-									disabled={disabled || (mode === 'destinations' && members.length === 0)}
-								>
-									<span class="min-w-0 flex-1 truncate">{set.name}</span>
-									{#if set.is_default}
-										<span
-											class="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
-										>
-											{m.social_set_default()}
-										</span>
-									{/if}
-									{#if mode === 'destinations'}
-										<span class="shrink-0 text-xs text-muted-foreground tabular-nums">
-											{m.media_picker_selected_count({
-												selected: selectedMembers,
-												maximum: members.length
-											})}
-										</span>
-									{:else if selectedSetId === set.id}
-										<ThemeIcon role="check" class="size-4" />
-									{/if}
-								</button>
-								{#if mode === 'destinations' && members.length > 0}
-									<Button
+{#snippet clientTree()}
+	<ClientTree
+		clients={treeClients}
+		ungrouped={treeUngrouped}
+		selectedIds={selectedAccountIds}
+		{disabled}
+		{loading}
+		bind:search={pickerSearch}
+		expandedIds={expandedSetIds}
+		{accountIssues}
+		{accountConstraints}
+		onToggleAccount={toggleTreeAccount}
+		onToggleClient={toggleClient}
+		onToggleExpand={toggleGroup}
+		onClearSelection={() => {
+			explicitDestinationChoice = true;
+			onClearAll?.();
+		}}
+		onSelectAll={onSelectAll
+			? () => {
+					explicitDestinationChoice = true;
+					onSelectAll?.();
+				}
+			: undefined}
+		onDone={() => (pickerOpen = false)}
+	>
+		{#snippet notices()}
+			{#if loadError}
+				<InlineNotice tone="error" size="compact" message={loadError} class="mx-2 my-1">
+					{#snippet actions()}<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							disabled={loading}
+							onclick={() => void loadSets(true)}>{m.common_retry()}</Button
+						>{/snippet}
+				</InlineNotice>
+			{/if}
+		{/snippet}
+		{#snippet extra()}
+			<button
+				type="button"
+				{disabled}
+				class="flex min-h-11 w-full shrink-0 items-center border-t px-3 text-start text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+				onclick={() => {
+					pickerOpen = false;
+					handleManageOpenChange(true);
+				}}
+			>
+				{m.social_set_manage()}
+			</button>
+		{/snippet}
+	</ClientTree>
+{/snippet}
+
+<div class="min-w-0" data-testid="social-set-control">
+	{#if useSheet}
+		<Button
+			type="button"
+			variant="outline"
+			size="sm"
+			class="h-11 max-w-full gap-2 px-2.5 md:h-9 md:max-w-[22rem]"
+			aria-label={`${m.common_accounts()}: ${destinationAccessibleValue}`}
+			aria-haspopup="dialog"
+			aria-expanded={pickerOpen}
+			disabled={disabled || (loading && accounts.length === 0 && sets.length === 0)}
+			data-testid="composer-account-control"
+			onclick={() => (pickerOpen = true)}
+		>
+			{@render triggerBody()}
+		</Button>
+		<Sheet.Root bind:open={pickerOpen}>
+			<Sheet.Content
+				side="bottom"
+				showCloseButton={false}
+				class="max-h-[88dvh] gap-0 rounded-t-xl p-0 pb-[env(safe-area-inset-bottom)]"
+				data-testid="social-set-picker-sheet"
+			>
+				<div
+					class="mx-auto mt-2 mb-1 h-1 w-10 shrink-0 rounded-full bg-border"
+					aria-hidden="true"
+				></div>
+				<Sheet.Header class="px-4 pt-1 pb-2 text-start">
+					<Sheet.Title class="text-sm font-semibold">{m.common_accounts()}</Sheet.Title>
+				</Sheet.Header>
+				{@render clientTree()}
+			</Sheet.Content>
+		</Sheet.Root>
+	{:else}
+		<Popover.Root bind:open={pickerOpen}>
+			<Popover.Trigger>
+				{#snippet child({ props })}
+					<Button
+						{...props}
+						type="button"
+						variant="outline"
+						size="sm"
+						class="h-11 max-w-full gap-2 px-2.5 md:h-9 md:max-w-[22rem]"
+						aria-label={`${mode === 'filter' ? m.analytics_account_filter() : m.common_accounts()}: ${mode === 'filter' ? destinationLabel : destinationAccessibleValue}`}
+						disabled={disabled || (loading && accounts.length === 0 && sets.length === 0)}
+						data-testid="composer-account-control"
+					>
+						{@render triggerBody()}
+					</Button>
+				{/snippet}
+			</Popover.Trigger>
+			{#if treePicker}
+				<Popover.Content
+					class="social-set-picker flex max-h-[min(40rem,var(--bits-popover-content-available-height,85dvh))] w-[26rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden px-0 pt-3 pb-0"
+					align="start"
+					data-testid="social-set-picker-popover"
+				>
+					{@render clientTree()}
+				</Popover.Content>
+			{:else}
+				<Popover.Content
+					class="social-set-picker flex max-h-[min(40rem,var(--bits-popover-content-available-height,85dvh))] w-[36rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-1.5"
+					align="start"
+				>
+					<div class="shrink-0 space-y-2 px-2 py-1">
+						<div>
+							<div class="flex items-center justify-between gap-3">
+								<p class="text-sm font-medium">
+									{mode === 'filter' ? m.analytics_account_filter() : m.common_accounts()}
+								</p>
+								<p class="text-xs text-muted-foreground" role="status">
+									{m.media_picker_selected_count({
+										selected:
+											mode === 'filter' ? selectedAccountIds.length : selectedAccounts.length,
+										maximum: accounts.length
+									})}
+								</p>
+							</div>
+						</div>
+						{#if loading}<p class="text-xs text-muted-foreground" role="status">
+								{m.common_loading()}
+							</p>{/if}
+						{#if accounts.length + sets.length >= 8 || pickerSearch}
+							<Input
+								type="search"
+								bind:value={pickerSearch}
+								aria-label={m.account_picker_search_sets()}
+								placeholder={m.account_picker_search_sets()}
+							/>
+						{/if}
+						{#if mode === 'filter'}
+							<label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+								<Checkbox
+									checked={selectedAccountIds.length === 0}
+									aria-label={m.common_all_accounts()}
+									onCheckedChange={() => {
+										selectedSetId = '';
+										onClearAll?.();
+									}}
+									{disabled}
+								/>
+								{m.common_all_accounts()}
+							</label>
+						{:else if onSelectAll && onClearAll}
+							<!-- Composer destination list: all, subset, and none are distinct authored states. -->
+							<AccountPickerSelectAll
+								selectedCount={selectedAccounts.length}
+								totalCount={accounts.length}
+								onSelectAll={() => {
+									explicitDestinationChoice = true;
+									onSelectAll?.();
+								}}
+								onClearAll={() => {
+									explicitDestinationChoice = true;
+									onClearAll?.();
+								}}
+								{disabled}
+							/>
+						{/if}
+					</div>
+
+					<div
+						class="social-set-picker-body min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+					>
+						{#if loadError}
+							<InlineNotice tone="error" size="compact" message={loadError} class="mx-2 my-1">
+								{#snippet actions()}<Button
 										type="button"
 										variant="ghost"
-										size="icon"
-										class="size-11 shrink-0"
-										aria-expanded={expanded}
-										aria-label={m.compose_group_channels({ group: set.name })}
-										onclick={() => toggleGroup(set.id)}
-									>
-										<ThemeIcon role={expanded ? 'chevron-up' : 'chevron-down'} class="size-4" />
-									</Button>
-								{/if}
+										size="sm"
+										disabled={loading}
+										onclick={() => void loadSets(true)}>{m.common_retry()}</Button
+									>{/snippet}
+							</InlineNotice>
+						{/if}
+
+						{#if visibleSets.length > 0}
+							<div class="border-t py-1" role="group" aria-label={m.social_set_select()}>
+								{#each visibleSets as set (set.id)}
+									{@const members = groupAccounts(set)}
+									{@const selectedMembers = members.filter((account) =>
+										selectedAccountIds.includes(account.id)
+									).length}
+									{@const expanded =
+										expandedSetIds.includes(set.id) || Boolean(pickerSearch.trim())}
+									<div class="flex items-center gap-1">
+										<button
+											type="button"
+											class="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-accent disabled:opacity-50"
+											onclick={() => selectSet(set.id)}
+											aria-label={set.name}
+											aria-pressed={mode === 'filter'
+												? selectedSetId === set.id
+												: selectedMembers > 0 && selectedMembers < members.length
+													? 'mixed'
+													: selectedMembers > 0}
+											disabled={disabled || (mode === 'destinations' && members.length === 0)}
+										>
+											<span class="min-w-0 flex-1 truncate">{set.name}</span>
+											{#if set.is_default}
+												<span
+													class="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
+												>
+													{m.social_set_default()}
+												</span>
+											{/if}
+											{#if mode === 'destinations'}
+												<span class="shrink-0 text-xs text-muted-foreground tabular-nums">
+													{m.media_picker_selected_count({
+														selected: selectedMembers,
+														maximum: members.length
+													})}
+												</span>
+											{:else if selectedSetId === set.id}
+												<ThemeIcon role="check" class="size-4" />
+											{/if}
+										</button>
+										{#if mode === 'destinations' && members.length > 0}
+											<Button
+												type="button"
+												variant="ghost"
+												size="icon"
+												class="size-11 shrink-0"
+												aria-expanded={expanded}
+												aria-label={m.compose_group_channels({ group: set.name })}
+												onclick={() => toggleGroup(set.id)}
+											>
+												<ThemeIcon role={expanded ? 'chevron-up' : 'chevron-down'} class="size-4" />
+											</Button>
+										{/if}
+									</div>
+									{#if mode === 'destinations' && expanded && members.length > 0}
+										<div class="ms-2 border-s ps-1">
+											<AccountPickerList
+												accounts={members}
+												query={matchesAccountSearch(set.name, pickerSearch) ? '' : pickerSearch}
+												showSearch={false}
+												bounded={false}
+												searchText={accountSearchText}
+												children={accountRow}
+											/>
+										</div>
+									{/if}
+								{/each}
 							</div>
-							{#if mode === 'destinations' && expanded && members.length > 0}
-								<div class="ms-2 border-s ps-1">
-									<AccountPickerList
-										accounts={members}
-										query={matchesAccountSearch(set.name, pickerSearch) ? '' : pickerSearch}
-										showSearch={false}
-										bounded={false}
-										searchText={accountSearchText}
-										children={accountRow}
-									/>
-								</div>
-							{/if}
-						{/each}
-					</div>
-				{/if}
+						{/if}
 
-				{#if ungroupedAccounts.length > 0 || !sets.length}
-					<div class="border-t py-1" role="group" aria-label={m.common_accounts()}>
-						<AccountPickerList
-							accounts={ungroupedAccounts}
-							query={pickerSearch}
-							showSearch={false}
-							bounded={false}
-							searchText={accountSearchText}
-							children={accountRow}
-						/>
+						{#if ungroupedAccounts.length > 0 || !sets.length}
+							<div class="border-t py-1" role="group" aria-label={m.common_accounts()}>
+								<AccountPickerList
+									accounts={ungroupedAccounts}
+									query={pickerSearch}
+									showSearch={false}
+									bounded={false}
+									searchText={accountSearchText}
+									children={accountRow}
+								/>
+							</div>
+						{/if}
 					</div>
-				{/if}
-			</div>
 
-			{#if mode !== 'filter'}
-				<button
-					type="button"
-					{disabled}
-					class="flex min-h-11 w-full shrink-0 items-center rounded-md border-t px-2 text-start text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-					onclick={() => {
-						pickerOpen = false;
-						handleManageOpenChange(true);
-					}}
-				>
-					{m.social_set_manage()}
-				</button>
+					{#if mode !== 'filter'}
+						<button
+							type="button"
+							{disabled}
+							class="flex min-h-11 w-full shrink-0 items-center rounded-md border-t px-2 text-start text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+							onclick={() => {
+								pickerOpen = false;
+								handleManageOpenChange(true);
+							}}
+						>
+							{m.social_set_manage()}
+						</button>
+					{/if}
+				</Popover.Content>
 			{/if}
-		</Popover.Content>
-	</Popover.Root>
+		</Popover.Root>
+	{/if}
 
 	<Dialog.Root bind:open={manageOpen} onOpenChange={handleManageOpenChange}>
 		<Dialog.Content class="flex max-h-[min(44rem,90dvh)] flex-col overflow-hidden sm:max-w-2xl">

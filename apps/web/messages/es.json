@@ -1914,7 +1914,6 @@
 	"compose_apply_media_description": "Sustituye los archivos multimedia y sus detalles en los destinos seleccionados por la versión de este destino.",
 	"compose_copy_rendition": "Copiar versión a…",
 	"compose_copy_rendition_description": "Copia el texto, los archivos multimedia y la herencia de programación de este destino a los destinos seleccionados. Su formato y ajustes de plataforma no cambian.",
-	"social_set_custom_selection": "Selección personalizada",
 	"social_set_default": "Predeterminado",
 	"social_set_delete_description": "Los borradores existentes conservan sus destinos guardados. Esto solo elimina el conjunto reutilizable.",
 	"social_set_delete_failed": "No se ha podido eliminar el conjunto social.",
