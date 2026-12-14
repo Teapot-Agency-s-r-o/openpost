@@ -12,6 +12,8 @@ export type NextPostingSlot = components["schemas"]["NextAvailableSlotOutputBody
 export type RepostAutomationSettings = components["schemas"]["SettingsResponse"];
 export type PublishingOptions = components["schemas"]["PublishingOptionsOutputBody"];
 
+export type PublicationActivityBucket = "scheduled" | "published" | "failed" | "draft" | "all";
+
 export interface PublicationFilters {
   readonly status?: string;
   readonly contentProfile?: string;
@@ -21,6 +23,10 @@ export interface PublicationFilters {
   readonly createdBefore?: string;
   readonly calendarFrom?: string;
   readonly calendarBefore?: string;
+  /** "all" widens a calendar range from queued and published posts to every dated status. */
+  readonly activityBucket?: PublicationActivityBucket | "";
+  /** Only posts that have no date yet. */
+  readonly unscheduled?: boolean;
   readonly limit?: number;
   readonly allPages?: boolean;
 }
@@ -236,6 +242,8 @@ export function normalizePublicationFilters(filters: PublicationFilters) {
     createdBefore: filters.createdBefore?.trim() ?? "",
     calendarFrom: filters.calendarFrom?.trim() ?? "",
     calendarBefore: filters.calendarBefore?.trim() ?? "",
+    activityBucket: filters.activityBucket ?? "",
+    unscheduled: filters.unscheduled ?? false,
     limit: filters.limit ?? 200,
     allPages: filters.allPages ?? false,
   } as const;

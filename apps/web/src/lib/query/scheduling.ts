@@ -126,6 +126,8 @@ function publicationQuery(
 		created_before: filters.createdBefore || undefined,
 		calendar_from: filters.calendarFrom || undefined,
 		calendar_before: filters.calendarBefore || undefined,
+		activity_bucket: filters.activityBucket || undefined,
+		unscheduled: filters.unscheduled || undefined,
 		limit: filters.limit,
 		offset
 	};

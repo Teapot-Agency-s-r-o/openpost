@@ -4,6 +4,7 @@
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import PublicationViewSwitch from '#lib/components/publication-view-switch.svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { ThemeIcon, ProtectedIcon } from '#lib/themes/icons/index.ts';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -26,7 +27,11 @@
 	import { schedulingQueryAPI } from '#lib/query/scheduling.ts';
 	import { loadWorkspaceAccounts, loadWorkspaceSocialSets } from '#lib/api/performance-cache.ts';
 	import type { components } from '#lib/api/types.js';
-	import { publicationCalendarOccurrence } from '#lib/publication-calendar.ts';
+	import { publicationPlannedOccurrence } from '#lib/publication-calendar.ts';
+	import { readLocalStorage, writeLocalStorage } from '#lib/safe-storage.ts';
+	import ClientMemoryBanner from '#lib/components/client-memory-banner.svelte';
+	import { clientMemory } from '#lib/stores/client-memory-store.svelte.ts';
+	import { calendarCardClass, calendarRowClass } from '#lib/calendar/status-style.ts';
 	import { calendarReviewMarker, type CalendarReviewMarker } from '#lib/calendar/review-marker.ts';
 	import CalendarDragOverlay from '#lib/calendar/calendar-drag-overlay.svelte';
 	import { createCalendarTimeIndex } from '#lib/calendar/calendar-time-index.ts';
@@ -115,6 +120,8 @@
 		review: CalendarReviewMarker | null;
 		overview: OverviewStatus;
 		clients: string[];
+		/** A draft with no date: listed in the side panel, not on a day. */
+		undated?: boolean;
 		publication?: Publication;
 	};
 
@@ -130,6 +137,10 @@
 		height: number;
 	};
 
+	const previewsStorageKey = 'openpost-calendar-previews';
+	const undatedStorageKey = 'openpost-calendar-undated';
+	// A day dropped onto a draft without a time gets this hour, or the next full hour today.
+	const DEFAULT_DRAFT_HOUR = 9;
 	const WEEK_DRAG_OVERLAY_MIN_WIDTH = 180;
 	const WEEK_DRAG_OVERLAY_MAX_WIDTH = 220;
 	const WEEK_DRAG_OVERLAY_HEIGHT = 58;
@@ -144,6 +155,16 @@
 	let socialSets = $state.raw<components['schemas']['SocialSetResponse'][]>([]);
 	let selectedAccountIds = $state<string[] | null>(null);
 	let publications = $state<Publication[]>([]);
+	let undatedPublications = $state<Publication[]>([]);
+	let socialSetsLoaded = $state(false);
+	let clientsRestored = $state(false);
+	let previewsOn = $state(readLocalStorage(previewsStorageKey) !== 'off');
+	let undatedOpen = $state(readLocalStorage(undatedStorageKey) !== 'closed');
+	let undatedSheetOpen = $state(false);
+	let pickedUndatedKey = $state('');
+	// The composer's toast links here with ?date=YYYY-MM-DD&highlight=<post id>.
+	let highlightId = $state('');
+	let handledLink = '';
 	let accountsByWorkspace = $state<Record<string, SocialAccount[]>>({});
 	let loading = $state(true);
 	let loadError = $state('');
@@ -165,7 +186,10 @@
 	let monthGridHeight = $state(0);
 	const monthRowHeight = $derived(monthGridHeight / 6);
 	// One-line chips are 22px tall with a 4px gap; a cell spends about 37px on its date row and padding.
-	const monthChipLimit = $derived(Math.max(1, Math.floor((monthRowHeight - 37) / 26)));
+	// A preview card is taller (about 115px with its image strip and status badge) than a compact row.
+	const monthChipLimit = $derived(
+		Math.max(1, Math.floor((monthRowHeight - 37) / (previewsOn ? 112 : 26)))
+	);
 	let calendarContent: HTMLElement | undefined = $state();
 	let filtersTriggerElement = $state<HTMLElement | null>(null);
 	let workspaceFilterTriggerElement = $state<HTMLElement | null>(null);
@@ -226,6 +250,7 @@
 				socialSets = results.flatMap((result) =>
 					result.status === 'fulfilled' ? result.value : []
 				);
+				socialSetsLoaded = true;
 				clientGroupIds = clientGroupIds.filter((id) => socialSets.some((group) => group.id === id));
 			}
 		);
@@ -233,6 +258,23 @@
 			cancelled = true;
 		};
 	});
+
+	// Reopen on the client the person worked with last, remembered on the server.
+	let clientRestoreDone = false;
+	$effect(() => {
+		if (clientRestoreDone || !clientMemory.ready || !socialSetsLoaded) return;
+		clientRestoreDone = true;
+		const ids = clientMemory.savedIds.filter((id) => socialSets.some((group) => group.id === id));
+		untrack(() => {
+			if (clientGroupIds.length > 0) return;
+			clientGroupIds = ids;
+			clientsRestored = ids.length > 0;
+		});
+	});
+	function rememberClients(ids: string[]) {
+		clientsRestored = false;
+		clientMemory.remember(ids);
+	}
 
 	const days = $derived.by(() =>
 		buildCalendarDays(currentMonth, workspaceCtx.weekStartsOn, workspaceTodayDate(viewerTimeZone))
@@ -299,21 +341,74 @@
 				})
 			: []
 	);
+	$effect(() => {
+		const date = page.url.searchParams.get('date') ?? '';
+		const highlight = page.url.searchParams.get('highlight') ?? '';
+		const link = `${date}|${highlight}`;
+		if (page.route.id !== '/calendar' || link === '|' || link === handledLink) return;
+		const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+		if (!match) return;
+		handledLink = link;
+		const target = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12);
+		untrack(() => {
+			highlightId = highlight;
+			viewMode = 'week';
+			currentMonth = target;
+			selectedCompactDateKey = date;
+			focusedCompactDateKey = date;
+			todayReveal = null;
+		});
+	});
+	// A highlighted post that a filter hides is shown by clearing the filters.
+	$effect(() => {
+		if (!highlightId || initialLoading) return;
+		const id = highlightId;
+		untrack(() => {
+			const known = publications.some((publication) => publication.id === id);
+			if (known && !visibleItems.some((item) => item.id === id)) clearFilters();
+		});
+	});
+	$effect(() => {
+		if (!highlightId || initialLoading || !visibleItems.some((item) => item.id === highlightId))
+			return;
+		const id = highlightId;
+		void tick().then(() => {
+			const targets = calendarContent?.querySelectorAll<HTMLElement>(`[data-highlighted="${id}"]`);
+			const target = Array.from(targets ?? []).find(
+				(element) => element.getClientRects().length > 0
+			);
+			target?.scrollIntoView({ block: 'center', behavior: 'instant' });
+		});
+	});
+
+	function matchesFilters(item: CalendarItem) {
+		const statusMatches = selectedStatus === 'all' || item.overview === selectedStatus;
+		const destinationMatches =
+			(groupAccounts === null && selectedPlatform === 'all' && selectedAccountIds === null) ||
+			item.accounts.some(
+				(account) =>
+					(groupAccounts === null || groupAccounts.has(account.id)) &&
+					(selectedPlatform === 'all' || account.platform === selectedPlatform) &&
+					(selectedAccountIds === null || selectedAccountIds.includes(account.id))
+			);
+		return statusMatches && destinationMatches;
+	}
 	const visibleItems = $derived.by(() =>
 		allItems.filter((item) => {
 			const scheduledDay = workspaceDateKeyFromISO(item.occursAt, viewerTimeZone);
 			const inVisibleMonth = scheduledDay ? visibleDayKeys.has(scheduledDay) : false;
-			const statusMatches = selectedStatus === 'all' || item.overview === selectedStatus;
-			const destinationMatches =
-				(groupAccounts === null && selectedPlatform === 'all' && selectedAccountIds === null) ||
-				item.accounts.some(
-					(account) =>
-						(groupAccounts === null || groupAccounts.has(account.id)) &&
-						(selectedPlatform === 'all' || account.platform === selectedPlatform) &&
-						(selectedAccountIds === null || selectedAccountIds.includes(account.id))
-				);
-			return inVisibleMonth && statusMatches && destinationMatches;
+			return inVisibleMonth && matchesFilters(item);
 		})
+	);
+	// Drafts without a date wait in the side panel, narrowed by the same filters.
+	const undatedItems = $derived(
+		undatedPublications
+			.map(publicationToUndatedItem)
+			.filter((item) => matchesFilters(item))
+			.sort((a, b) => a.title.localeCompare(b.title))
+	);
+	const pickedUndated = $derived(
+		undatedItems.find((item) => item.key === pickedUndatedKey) ?? null
 	);
 
 	const hasSelectedFilters = $derived(
@@ -329,6 +424,7 @@
 	);
 
 	function clearFilters() {
+		if (clientGroupIds.length > 0) rememberClients([]);
 		clientGroupIds = [];
 		selectedStatus = 'all';
 		selectedPlatform = 'all';
@@ -382,6 +478,7 @@
 		availablePlatforms.map((platform) => ({ value: platform, label: platformLabel(platform) }))
 	);
 	function clearOverviewFilters() {
+		if (clientGroupIds.length > 0) rememberClients([]);
 		clientGroupIds = [];
 		selectedPlatform = 'all';
 		selectedStatus = 'all';
@@ -458,7 +555,9 @@
 		const workspaceKey = workspaceCtx.settingsReady ? `${viewerWorkspaceId}|${viewerTimeZone}` : '';
 		if (workspaceKey && workspaceKey !== initializedCalendarWorkspace) {
 			initializedCalendarWorkspace = workspaceKey;
-			currentMonth = startOfMonth(workspaceTodayDate(viewerTimeZone));
+			// A link from the composer keeps the week it asked for.
+			if (!untrack(() => highlightId))
+				currentMonth = startOfMonth(workspaceTodayDate(viewerTimeZone));
 		}
 	});
 
@@ -522,6 +621,7 @@
 			if (workspaceIds.length === 0) {
 				if (request !== activeRequest) return;
 				publications = [];
+				undatedPublications = [];
 				accountsByWorkspace = {};
 				dataRevision += 1;
 				completedLoadKey = _key;
@@ -552,15 +652,17 @@
 				dataRevision += 1;
 				completedLoadKey = _key;
 			}
-			const [publicationGroups, accountEntries] = await Promise.all([
+			const [publicationGroups, undatedGroups, accountEntries] = await Promise.all([
 				Promise.all(
 					workspaceIds.map((workspaceId) => fetchPublications(workspaceId, requestRange, force))
 				),
+				Promise.all(workspaceIds.map((workspaceId) => fetchUndated(workspaceId, force))),
 				Promise.all(workspaceIds.map((workspaceId) => fetchAccounts(workspaceId, force)))
 			]);
 
 			if (request !== activeRequest) return;
 			publications = publicationGroups.flat();
+			undatedPublications = undatedGroups.flat();
 			accountsByWorkspace = Object.fromEntries(accountEntries);
 			dataRevision += 1;
 			completedLoadKey = _key;
@@ -599,9 +701,32 @@
 		return schedulingPublicationsQueryOptions(schedulingQueryAPI, workspaceId, {
 			calendarFrom: range.from,
 			calendarBefore: range.before,
+			// Every status that has a date, not only queued and published posts.
+			activityBucket: 'all',
 			limit: 200,
 			allPages: true
 		});
+	}
+
+	function undatedQueryOptions(workspaceId: string) {
+		return schedulingPublicationsQueryOptions(schedulingQueryAPI, workspaceId, {
+			activityBucket: 'draft',
+			unscheduled: true,
+			limit: 200,
+			allPages: true
+		});
+	}
+
+	async function fetchUndated(workspaceId: string, force = false) {
+		const options = undatedQueryOptions(workspaceId);
+		if (force) {
+			await queryClient.invalidateQueries({
+				queryKey: options.queryKey,
+				exact: true,
+				refetchType: 'none'
+			});
+		}
+		return queryClient.query(options);
 	}
 
 	async function fetchAccounts(
@@ -612,8 +737,16 @@
 	}
 
 	function publicationToCalendarItem(publication: Publication): CalendarItem | null {
-		const occursAt = publicationCalendarOccurrence(publication);
+		const occursAt = publicationPlannedOccurrence(publication);
 		if (!occursAt) return null;
+		return calendarItemFor(publication, occursAt);
+	}
+
+	function publicationToUndatedItem(publication: Publication): CalendarItem {
+		return { ...calendarItemFor(publication, ''), undated: true, movable: true };
+	}
+
+	function calendarItemFor(publication: Publication, occursAt: string): CalendarItem {
 		const renditions = publication.renditions ?? [];
 		const accounts = accountsForRenditions(publication.workspace_id, renditions);
 		const title =
@@ -848,14 +981,20 @@
 		if (dropTargetKey === day.key) dropTargetKey = '';
 	}
 
-	async function onDrop(event: DragEvent, day: CalendarDay) {
+	async function onDrop(event: DragEvent, day: CalendarDay, hour?: number) {
 		event.preventDefault();
 		const key = event.dataTransfer?.getData('text/plain') || draggingKey;
-		const item = allItems.find((candidate) => candidate.key === key);
+		const item =
+			allItems.find((candidate) => candidate.key === key) ??
+			undatedItems.find((candidate) => candidate.key === key);
 		draggingKey = '';
 		dropTargetKey = '';
 		if (isPastDay(day)) {
 			errorMessage = m.calendar_past_date();
+			return;
+		}
+		if (item?.undated) {
+			await assignDateToDraft(item, day.date, hour);
 			return;
 		}
 		if (!item?.movable || workspaceDateKeyFromISO(item.occursAt, viewerTimeZone) === day.key)
@@ -1085,6 +1224,78 @@
 		}
 	}
 
+	/** The first hour of a day a draft can take: the default hour, or the next full hour today. */
+	function draftTimeFor(date: Date, hour?: number) {
+		const wanted = hour ?? DEFAULT_DRAFT_HOUR;
+		let candidate = `${String(wanted).padStart(2, '0')}:00`;
+		const at = workspaceScheduleToISO(calendarDate(date), candidate, viewerTimeZone);
+		if (at && isFutureSchedule(at)) return candidate;
+		const next = Math.floor(workspaceClock(viewerTimeZone).minutes / 60) + 1;
+		if (next > 23) return '';
+		candidate = `${String(Math.max(next, wanted)).padStart(2, '0')}:00`;
+		return candidate;
+	}
+
+	/**
+	 * Gives a draft without a date a day. Only the date is saved: the post keeps
+	 * its status, its review and is not scheduled, so no publish job is created.
+	 */
+	async function assignDateToDraft(item: CalendarItem, targetDate: Date, hour?: number) {
+		const publication = item.publication;
+		if (!publication || reschedulingKey) return;
+		const time = draftTimeFor(targetDate, hour);
+		const nextScheduledAt = time
+			? workspaceScheduleToISO(calendarDate(targetDate), time, viewerTimeZone)
+			: null;
+		if (!nextScheduledAt || !isFutureSchedule(nextScheduledAt)) {
+			errorMessage = m.calendar_past_date();
+			return;
+		}
+		const session = captureQueryMutationSession();
+		reschedulingKey = item.key;
+		errorMessage = '';
+		successMessage = '';
+		try {
+			const { data, error, response } = await client.PUT('/publications/{id}', {
+				params: { path: { id: item.id } },
+				body: {
+					expected_revision: publication.revision,
+					title: publication.title,
+					content_profile: publication.content_profile,
+					source_text: publication.source_text,
+					source_url: publication.source_url ?? '',
+					goal: publication.goal ?? '',
+					audience: publication.audience ?? '',
+					metadata: publication.metadata ?? {},
+					scheduled_at: nextScheduledAt
+				}
+			});
+			if (!settleQueryMutationSession(session, response)) return;
+			if (error) throw new Error(error.detail || m.calendar_date_set_failed());
+			if (data) {
+				seedPublicationDetail(queryClient, data, item.workspaceId);
+				undatedPublications = undatedPublications.filter((current) => current.id !== item.id);
+				publications = [...publications.filter((current) => current.id !== data.id), data];
+				dataRevision += 1;
+			}
+			pickedUndatedKey = '';
+			undatedSheetOpen = false;
+			successMessage = m.calendar_date_set({
+				title: item.title,
+				date: formatLongDateTime(nextScheduledAt)
+			});
+			ui.triggerRefresh({
+				workspaceId: item.workspaceId,
+				scopes: ['calendar'],
+				dateKeys: [workspaceDateKeyFromISO(nextScheduledAt, viewerTimeZone) ?? ''].filter(Boolean)
+			});
+		} catch (error) {
+			errorMessage = error instanceof Error ? error.message : m.calendar_date_set_failed();
+		} finally {
+			reschedulingKey = '';
+		}
+	}
+
 	interface CalendarMutationView {
 		readonly session: QueryMutationSession;
 		readonly sequence: number;
@@ -1298,13 +1509,92 @@
 			: m.calendar_day_posts_summary({ count });
 	}
 
+	/** Compact rows carry the status colour; the preview cards keep a neutral body. */
 	function itemTone(item: CalendarItem) {
-		if (item.status === 'published') {
-			return 'border-success/25 bg-success/10 text-success-foreground hover:bg-success/20';
+		return calendarRowClass(item.overview);
+	}
+
+	function setPreviews(on: boolean) {
+		previewsOn = on;
+		writeLocalStorage(previewsStorageKey, on ? 'on' : 'off');
+	}
+
+	function setUndatedOpen(open: boolean) {
+		undatedOpen = open;
+		writeLocalStorage(undatedStorageKey, open ? 'open' : 'closed');
+	}
+
+	function statusDotClass(status: OverviewStatus) {
+		switch (status) {
+			case 'pending':
+				return 'bg-warning-foreground';
+			case 'approved':
+				return 'bg-success-foreground';
+			case 'changes':
+			case 'failed':
+				return 'bg-action-destructive';
+			case 'scheduled':
+				return 'bg-info-foreground';
+			case 'published':
+				return 'bg-foreground';
+			default:
+				return 'bg-muted-foreground';
 		}
-		return 'border-primary/25 bg-primary/[0.07] text-foreground hover:bg-primary/[0.14]';
+	}
+
+	function onUndatedDragStart(event: DragEvent, item: CalendarItem) {
+		onDragStart(event, item);
+	}
+
+	function pickUndated(item: CalendarItem) {
+		pickedUndatedKey = pickedUndatedKey === item.key ? '' : item.key;
+	}
+
+	async function onPickDayChange(event: Event) {
+		const input = event.currentTarget;
+		if (!(input instanceof HTMLInputElement) || !pickedUndated || !input.value) return;
+		const [year, month, day] = input.value.split('-').map(Number);
+		if (!year || !month || !day) return;
+		const date = new Date(year, month - 1, day, 12);
+		if (isPastDate(date)) {
+			errorMessage = m.calendar_past_date();
+			undatedSheetOpen = false;
+			return;
+		}
+		await assignDateToDraft(pickedUndated, date);
 	}
 </script>
+
+{#snippet undatedCard(item: CalendarItem, selectable: boolean)}
+	<span class="flex w-full min-w-0 items-start gap-2">
+		<OverviewThumbnail
+			media={item.publication ? publicationPreviewMedia(item.publication) : undefined}
+			platforms={[]}
+			class="size-10 rounded-sm"
+		/>
+		<span class="flex min-w-0 flex-1 flex-col gap-0.5">
+			{#if item.clients.length}
+				<span class="truncate text-xs font-medium text-muted-foreground"
+					>{item.clients.join(', ')}</span
+				>
+			{/if}
+			<span class="line-clamp-2 text-sm leading-snug font-medium">{item.title}</span>
+			<span class="flex items-center gap-1.5 text-xs text-muted-foreground">
+				{#each item.platforms.slice(0, 2) as platform (platform)}
+					<span class="rounded-[4px] bg-muted px-1 py-px text-[9.5px] font-bold text-foreground"
+						>{channelCode(platform)}</span
+					>
+				{/each}
+				<span
+					>{overviewStatusLabel(item.overview)} · {m.calendar_undated_title().toLowerCase()}</span
+				>
+			</span>
+		</span>
+		{#if selectable && pickedUndatedKey === item.key}
+			<span class="sr-only">✓</span>
+		{/if}
+	</span>
+{/snippet}
 
 <svelte:head>
 	<title>{m.common_posts()} · {m.common_calendar()} · {appBranding.profile.display_name}</title>
@@ -1370,6 +1660,40 @@
 			</fieldset>
 		{/if}
 	{/snippet}
+	{#snippet previewCard(item: CalendarItem)}
+		<OverviewThumbnail
+			media={item.publication ? publicationPreviewMedia(item.publication) : undefined}
+			platforms={[]}
+			class="h-9 w-full rounded-sm"
+		/>
+		<span class="flex min-w-0 items-center gap-1 text-[11px] leading-3 text-muted-foreground">
+			{#each item.platforms.slice(0, 2) as platform (platform)}
+				<span
+					data-testid="calendar-channel"
+					class="shrink-0 rounded-[4px] bg-muted px-1 py-px text-[9.5px] leading-3 font-bold text-foreground"
+					>{channelCode(platform)}</span
+				>
+			{/each}
+			<time class="shrink-0 font-medium text-foreground tabular-nums"
+				>{formatTime(item.occursAt)}</time
+			>
+			{#if item.clients.length}
+				<span class="truncate" data-testid="calendar-client">· {item.clients.join(', ')}</span>
+			{/if}
+		</span>
+		<span class="line-clamp-2 leading-4 font-medium" data-testid="calendar-title">{item.title}</span
+		>
+		<span class="flex items-center gap-1">
+			<OverviewStatusBadge
+				status={item.overview}
+				class="px-1.5 py-0 text-[10px] whitespace-normal"
+			/>
+			{#if item.review?.prominent}<ProtectedIcon icon="pending" class="size-3" />{/if}
+			{#if reschedulingKey === item.key}
+				<ProtectedIcon icon="loading" class="size-3 animate-spin motion-reduce:animate-none" />
+			{/if}
+		</span>
+	{/snippet}
 	{#snippet chipStatus(item: CalendarItem)}
 		<span class="ms-auto flex shrink-0 items-center gap-1">
 			{#each item.platforms.slice(0, 2) as platform (platform)}
@@ -1405,9 +1729,54 @@
 	>
 		{#snippet navigation()}
 			<div class="space-y-3">
+				<ClientMemoryBanner
+					names={selectedGroups.map((group) => group.name)}
+					restored={clientsRestored}
+					onshowall={() => {
+						clientGroupIds = [];
+						rememberClients([]);
+					}}
+				/>
 				<div class="flex w-full flex-wrap items-center gap-2">
 					<PublicationViewSwitch view="calendar" />
-					<div class="ms-auto flex items-center gap-1">
+					<div class="ms-auto flex flex-wrap items-center justify-end gap-1">
+						<Button
+							variant="outline"
+							size="sm"
+							class="undated-button min-h-11 gap-1.5 sm:min-h-8"
+							data-testid="calendar-undated-open"
+							onclick={() => (undatedSheetOpen = true)}
+						>
+							{m.calendar_undated_title()}
+							<span class="rounded-sm bg-muted px-1.5 text-xs tabular-nums"
+								>{undatedItems.length}</span
+							>
+						</Button>
+						<DropdownMenu.Root>
+							<DropdownMenu.Trigger>
+								{#snippet child({ props })}
+									<Button
+										{...props}
+										variant="outline"
+										size="sm"
+										class="min-h-11 gap-1.5 sm:min-h-8"
+										data-testid="calendar-menu"
+									>
+										{m.calendar_menu()}
+										<ThemeIcon role="chevron-down" class="size-4 text-muted-foreground" />
+									</Button>
+								{/snippet}
+							</DropdownMenu.Trigger>
+							<DropdownMenu.Content align="end" class="w-56">
+								<DropdownMenu.CheckboxItem
+									checked={previewsOn}
+									onCheckedChange={(checked) => setPreviews(checked)}
+									data-testid="calendar-previews-toggle"
+								>
+									{m.calendar_previews()}
+								</DropdownMenu.CheckboxItem>
+							</DropdownMenu.Content>
+						</DropdownMenu.Root>
 						<Popover.Root>
 							<Popover.Trigger>
 								{#snippet child({ props })}
@@ -1586,11 +1955,12 @@
 					<OverviewFilters
 						clients={overviewClients}
 						bind:clientIds={clientGroupIds}
+						recentClientIds={clientMemory.recentIds}
+						onclientschange={rememberClients}
 						channels={overviewChannels}
 						bind:channel={selectedPlatform}
 						showStatus
 						bind:status={selectedStatus}
-						statusOptions={['scheduled', 'published']}
 						extraActiveCount={activeFilterCount}
 						onclear={clearFilters}
 						class="w-full sm:w-auto"
@@ -1622,7 +1992,10 @@
 								variant="ghost"
 								size="sm"
 								class="sm:hidden"
-								onclick={() => (clientGroupIds = clientGroupIds.filter((id) => id !== group.id))}
+								onclick={() => {
+									clientGroupIds = clientGroupIds.filter((id) => id !== group.id);
+									rememberClients(clientGroupIds);
+								}}
 								aria-label={`${m.common_remove()}: ${group.name}`}
 							>
 								<span class="truncate">{group.name}</span>
@@ -1830,9 +2203,10 @@
 								>
 									<span>{day.date.getDate()}</span>
 
-									<span class="flex h-1 items-center gap-0.5" aria-hidden="true">
+									<span class="flex h-1.5 items-center gap-0.5" aria-hidden="true">
 										{#each dayItems.slice(0, 3) as item (item.key)}
-											<span class="size-1 rounded-full bg-current"></span>
+											<span class={cn('size-1.5 rounded-full', statusDotClass(item.overview))}
+											></span>
 										{/each}
 									</span>
 
@@ -1878,7 +2252,11 @@
 								{#each compactDayItems as item (item.key)}
 									<button
 										type="button"
-										class="flex w-full items-start gap-3 py-4 text-start transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+										data-highlighted={highlightId === item.id ? item.id : undefined}
+										class={cn(
+											'flex w-full items-start gap-3 py-4 text-start transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+											highlightId === item.id && 'ring-2 ring-primary ring-inset'
+										)}
 										onclick={() => openItem(item)}
 									>
 										<time
@@ -1891,9 +2269,9 @@
 												? publicationPreviewMedia(item.publication)
 												: undefined}
 											platforms={item.platforms}
-											class="size-14"
+											class={previewsOn ? 'size-24' : 'size-14'}
 										/>
-										<span class="min-w-0 flex-1">
+										<span class="min-w-0 flex-1" data-status={item.overview}>
 											{#if item.clients.length}<span
 													class="block truncate text-xs font-medium text-muted-foreground"
 													>{item.clients.join(', ')}</span
@@ -1925,285 +2303,384 @@
 					</section>
 				</section>
 
-				{#if viewMode === 'month'}
-					<section
-						class="month-shell hidden min-w-0 overflow-hidden rounded-lg border bg-card xl:grid"
-						aria-label={m.calendar_month_grid()}
-					>
-						<div class="grid grid-cols-7 border-b bg-muted/45">
-							{#each weekdayLabels as label (label)}
-								<div class="px-2 py-1.5 text-xs font-medium tracking-normal text-muted-foreground">
-									{label}
-								</div>
-							{/each}
-						</div>
-						<div class="month-grid grid min-h-0 grid-cols-7" bind:clientHeight={monthGridHeight}>
-							{#each days as day (day.key)}
-								{@const dayItems = itemsByDay.get(day.key) ?? []}
-								{@const visibleLimit = dayItems.length === 1 ? 1 : monthChipLimit}
-								<div
-									role="group"
-									aria-label={formatAgendaDate(day.date)}
-									data-calendar-day={day.key}
-									class={cn(
-										'group/day relative flex min-h-0 flex-col overflow-hidden border-e border-b bg-background/70 p-1.5 transition-colors last:border-e-0',
-										day.outsideMonth && 'bg-muted/25 text-muted-foreground',
-										day.today && 'bg-primary/[0.035]',
-										dropTargetKey === day.key && 'bg-primary/10 ring-2 ring-primary ring-inset'
-									)}
-									ondragover={(event) => onDragOver(event, day)}
-									ondragleave={() => onDragLeave(day)}
-									ondrop={(event) => onDrop(event, day)}
-								>
-									<div class="mb-1 flex h-6 items-center">
-										<button
-											type="button"
-											class={cn(
-												'flex size-6 items-center justify-center rounded-sm text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-												day.today && 'bg-primary text-primary-foreground'
-											)}
-											aria-label={m.calendar_view_day_posts({
-												count: dayItems.length,
-												date: formatAgendaDate(day.date)
-											})}
-											onclick={() => openMonthDay(day)}>{day.date.getDate()}</button
-										>
-										{#if dayItems.length > visibleLimit}
-											<button
-												type="button"
-												class="ms-auto rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-												aria-label={m.calendar_view_day_posts({
-													count: dayItems.length,
-													date: formatAgendaDate(day.date)
-												})}
-												onclick={() => openMonthDay(day)}>+{dayItems.length - visibleLimit}</button
-											>
-										{/if}
-									</div>
-
-									<div class="min-h-0 flex-1 space-y-1 overflow-hidden">
-										{#each dayItems.slice(0, visibleLimit) as item (item.key)}
-											{@const richChip = dayItems.length === 1 && monthRowHeight >= 100}
-											{@const media =
-												richChip && item.publication
-													? publicationPreviewMedia(item.publication)
-													: undefined}
-											<button
-												type="button"
-												draggable={item.movable}
-												data-calendar-item
-												class={cn(
-													'month-event @container/chip flex w-full flex-col overflow-hidden rounded-sm border px-1.5 text-start text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-													richChip ? 'gap-0.5 py-1' : 'py-0.5',
-													itemTone(item),
-													draggingKey === item.key && 'opacity-50',
-													reschedulingKey === item.key && 'pointer-events-none opacity-60'
-												)}
-												aria-label={itemCardLabel(item)}
-												ondragstart={(event) => onDragStart(event, item)}
-												ondragend={onDragEnd}
-												onclick={() => openItem(item)}
-											>
-												{#if richChip}
-													<span class="flex w-full min-w-0 items-start gap-1.5">
-														{#if media?.mime_type.startsWith('image/')}<MediaPreviewImage
-																mediaId={media.id}
-																alt=""
-																thumbnailSize="sm"
-																class="size-9 shrink-0 rounded-sm object-cover"
-															/>{/if}
-														<span class="line-clamp-2 min-w-0 flex-1 leading-4 font-medium"
-															>{item.title}</span
-														>
-													</span>
-													<span
-														class="flex w-full min-w-0 items-center gap-1 text-xs leading-3 text-current/80"
-													>
-														{#if item.accounts.length > 0}
-															<!-- Decorative avatar stack: the button label already announces the account count. It gives way before the time does. -->
-															<span
-																class="flex min-w-0 shrink items-center -space-x-1 overflow-hidden"
-																aria-hidden="true"
-															>
-																{#each item.accounts.slice(0, 3) as account, index (account.id)}
-																	<span
-																		class={cn(
-																			'flex',
-																			index === 2 && 'hidden @min-[9rem]/chip:flex'
-																		)}>{@render tinyAccountAvatar(account)}</span
-																	>
-																{/each}
-																{#if item.accounts.length > 3}
-																	<span
-																		class="hidden size-5 items-center justify-center rounded-full border border-border bg-muted text-xs font-medium text-muted-foreground ring-1 ring-background @min-[9rem]/chip:flex"
-																	>
-																		+{item.accounts.length - 3}
-																	</span>
-																{/if}
-															</span>
-														{/if}
-														<time class="shrink-0 text-xs font-medium text-current/75 tabular-nums">
-															{formatTime(item.occursAt)}
-														</time>
-														{#if activeWorkspaceIds.length > 1}
-															<span
-																class="size-1.5 shrink-0 rounded-full"
-																style={workspaceDotStyle(item.workspaceId)}
-																aria-hidden="true"
-															></span>
-															<span class="min-w-0 truncate">{item.workspaceName}</span>
-														{/if}
-														{@render chipStatus(item)}
-													</span>
-												{:else}
-													<span class="flex w-full min-w-0 items-center gap-1.5 leading-4">
-														<time class="shrink-0 text-xs font-medium text-current/75 tabular-nums">
-															{formatTime(item.occursAt)}
-														</time>
-														{#if activeWorkspaceIds.length > 1}
-															<span
-																class="size-1.5 shrink-0 rounded-full"
-																style={workspaceDotStyle(item.workspaceId)}
-																aria-hidden="true"
-															></span>
-														{/if}
-														<span class="min-w-0 flex-1 truncate font-medium">{item.title}</span>
-														{@render chipStatus(item)}
-													</span>
-												{/if}
-											</button>
-										{/each}
-									</div>
-								</div>
-							{/each}
-						</div>
-					</section>
-				{:else}
-					<section
-						bind:this={weekScrollElement}
-						use:scrollWeekToWorkingHours
-						class="week-shell hidden h-full min-h-[720px] overflow-auto rounded-lg border bg-card xl:block"
-						aria-label={m.calendar_week_grid()}
-					>
-						<div>
-							<div
-								class="sticky top-0 z-30 grid grid-cols-[4.5rem_repeat(7,minmax(0,1fr))] border-b bg-background/95 backdrop-blur"
+				<div class="calendar-main h-full min-w-0 xl:flex xl:items-start xl:gap-3">
+					<div class="h-full min-w-0 flex-1">
+						{#if viewMode === 'month'}
+							<section
+								class={cn(
+									'month-shell hidden min-w-0 overflow-hidden rounded-lg border bg-card xl:grid',
+									previewsOn && 'previews'
+								)}
+								aria-label={m.calendar_month_grid()}
 							>
-								<Tip label={viewerTimeZone}>
-									{#snippet trigger(tipProps)}
+								<div class="grid grid-cols-7 border-b bg-muted/45">
+									{#each weekdayLabels as label (label)}
 										<div
-											{...tipProps}
-											tabindex="-1"
-											class="min-w-0 border-e px-1 py-2 text-xs text-muted-foreground"
+											class="px-2 py-1.5 text-xs font-medium tracking-normal text-muted-foreground"
 										>
-											<span class="block truncate">{timeZoneCity(viewerTimeZone)}</span>
+											{label}
 										</div>
-									{/snippet}
-								</Tip>
-								{#each weekDays as day (day.key)}
-									<div
-										class={cn(
-											'border-e px-2 py-2 text-center last:border-e-0',
-											day.today && 'bg-primary/[0.045]'
-										)}
-									>
-										<div class="text-xs font-medium text-muted-foreground">
-											{formatWorkspaceDate(day.date, { weekday: 'short' })}
-										</div>
+									{/each}
+								</div>
+								<div
+									class="month-grid grid min-h-0 grid-cols-7"
+									bind:clientHeight={monthGridHeight}
+								>
+									{#each days as day (day.key)}
+										{@const dayItems = itemsByDay.get(day.key) ?? []}
+										{@const visibleLimit = dayItems.length === 1 ? 1 : monthChipLimit}
 										<div
-											class="mt-0.5 flex items-center justify-center gap-1.5 text-sm font-semibold"
+											role="group"
+											aria-label={formatAgendaDate(day.date)}
+											data-calendar-day={day.key}
+											class={cn(
+												'group/day relative flex min-h-0 flex-col overflow-hidden border-e border-b bg-background/70 p-1.5 transition-colors last:border-e-0',
+												day.outsideMonth && 'bg-muted/25 text-muted-foreground',
+												day.today && 'bg-primary/[0.035]',
+												dropTargetKey === day.key && 'bg-primary/10 ring-2 ring-primary ring-inset'
+											)}
+											ondragover={(event) => onDragOver(event, day)}
+											ondragleave={() => onDragLeave(day)}
+											ondrop={(event) => onDrop(event, day)}
 										>
-											<span>{day.date.getDate()}</span>
-											{#if (itemsByDay.get(day.key)?.length ?? 0) > 0}
-												<Badge class="bg-muted text-muted-foreground">
-													{m.calendar_day_item_count({
-														count: itemsByDay.get(day.key)?.length ?? 0
-													})}
-												</Badge>
-											{/if}
-										</div>
-									</div>
-								{/each}
-							</div>
-							<div bind:this={weekBodyElement}>
-								{#each weekHours as hour (hour)}
-									<div class="grid grid-cols-[4.5rem_repeat(7,minmax(0,1fr))]">
-										<div
-											data-week-time-gutter={hour === 0 ? '' : undefined}
-											class="border-e border-b px-2 pt-1 text-end text-xs text-muted-foreground tabular-nums"
-										>
-											{formatClockHour(hour)}
-										</div>
-										{#each weekDays as day (day.key)}
-											<div
-												role="group"
-												aria-label={`${formatAgendaDate(day.date)} ${formatClockHour(hour)}`}
-												class={cn(
-													'week-hour relative h-20 border-e border-b last:border-e-0',
-													day.today && 'bg-primary/[0.025]'
-												)}
-											>
+											<div class="mb-1 flex h-6 items-center">
 												<button
 													type="button"
-													class="absolute inset-0 w-full cursor-crosshair focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed"
-													disabled={isPastDay(day)}
-													aria-label={`${m.common_create_post()} ${day.key} ${formatClockHour(hour)}`}
-													onclick={(event) => createPostOnDate(day.date, snappedTime(event, hour))}
-												></button>
-												{#each itemsForHour(day, hour) as item (item.key)}
+													class={cn(
+														'flex size-6 items-center justify-center rounded-sm text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+														day.today && 'bg-primary text-primary-foreground'
+													)}
+													aria-label={m.calendar_view_day_posts({
+														count: dayItems.length,
+														date: formatAgendaDate(day.date)
+													})}
+													onclick={() => openMonthDay(day)}>{day.date.getDate()}</button
+												>
+												{#if dayItems.length > 0}
+													<span
+														class="ms-1 inline-flex size-5 items-center justify-center rounded-full bg-foreground text-[10px] leading-none font-semibold text-background tabular-nums"
+														data-testid="calendar-day-count"
+														title={m.calendar_day_posts_summary({ count: dayItems.length })}
+														>{dayItems.length}</span
+													>
+												{/if}
+												{#if dayItems.length > visibleLimit}
 													<button
 														type="button"
-														data-calendar-week-item
-														class={cn(
-															'@container/chip absolute start-1 end-1 z-10 min-h-9 touch-none rounded-md border px-2 py-1 text-start text-xs shadow-xs transition-[opacity,box-shadow,border-color] hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-															item.movable && 'cursor-grab active:cursor-grabbing',
-															itemTone(item),
-															draggingKey === item.key && 'border-dashed opacity-30 shadow-none',
-															reschedulingKey === item.key && 'pointer-events-none opacity-60'
-														)}
-														style={`top: calc(${(timeParts(item.occursAt).minute / 60) * 100}% + 0.125rem);`}
-														aria-label={itemCardLabel(item)}
-														onpointerdown={(event) => onWeekPointerDown(event, item)}
-														onpointermove={onWeekPointerMove}
-														onpointerup={onWeekPointerUp}
-														onpointercancel={onWeekPointerCancel}
-														onlostpointercapture={onWeekPointerCaptureLost}
-														onkeydown={onWeekItemKeyDown}
-														onclick={(event) => onWeekItemClick(event, item)}
+														class="ms-auto rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+														aria-label={m.calendar_view_day_posts({
+															count: dayItems.length,
+															date: formatAgendaDate(day.date)
+														})}
+														onclick={() => openMonthDay(day)}
+														>+{dayItems.length - visibleLimit}</button
 													>
-														<span class="flex items-center gap-1 font-medium">
-															{#if !item.movable}<ThemeIcon
-																	role="lock"
-																	class="size-3 shrink-0"
-																/>{/if}
-															<time class="shrink-0 tabular-nums">{formatTime(item.occursAt)}</time>
-															{#if item.review?.prominent}<ProtectedIcon
-																	icon="pending"
-																	class="size-3 shrink-0"
-																/>{/if}
-															<span class="min-w-0 flex-1 truncate">{item.title}</span>
-															{#if item.accounts.length > 0}
-																<!-- Decorative avatar stack: the button label already announces the account count. -->
-																<span
-																	class="hidden shrink-0 items-center -space-x-1 @min-[9rem]/chip:flex"
-																	aria-hidden="true"
+												{/if}
+											</div>
+
+											<div class="min-h-0 flex-1 space-y-1 overflow-hidden">
+												{#each dayItems.slice(0, visibleLimit) as item (item.key)}
+													{#if previewsOn}
+														<button
+															type="button"
+															draggable={item.movable}
+															data-calendar-item
+															data-status={item.overview}
+															data-testid="calendar-card"
+															data-highlighted={highlightId === item.id ? item.id : undefined}
+															class={cn(
+																'month-event flex w-full flex-col gap-1 overflow-hidden rounded-md px-1.5 py-1 text-start text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+																calendarCardClass(item.overview),
+																highlightId === item.id &&
+																	'ring-2 ring-primary ring-offset-2 ring-offset-background',
+																draggingKey === item.key && 'opacity-50',
+																reschedulingKey === item.key && 'pointer-events-none opacity-60'
+															)}
+															aria-label={itemCardLabel(item)}
+															ondragstart={(event) => onDragStart(event, item)}
+															ondragend={onDragEnd}
+															onclick={() => openItem(item)}
+														>
+															{@render previewCard(item)}
+														</button>
+													{:else}
+														<button
+															type="button"
+															draggable={item.movable}
+															data-calendar-item
+															data-status={item.overview}
+															data-testid="calendar-row"
+															data-highlighted={highlightId === item.id ? item.id : undefined}
+															class={cn(
+																'month-event @container/chip flex w-full flex-col overflow-hidden rounded-sm border px-1.5 py-0.5 text-start text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+																itemTone(item),
+																highlightId === item.id &&
+																	'ring-2 ring-primary ring-offset-2 ring-offset-background',
+																draggingKey === item.key && 'opacity-50',
+																reschedulingKey === item.key && 'pointer-events-none opacity-60'
+															)}
+															aria-label={itemCardLabel(item)}
+															ondragstart={(event) => onDragStart(event, item)}
+															ondragend={onDragEnd}
+															onclick={() => openItem(item)}
+														>
+															<span class="flex w-full min-w-0 items-center gap-1.5 leading-4">
+																<time
+																	class="shrink-0 text-xs font-medium text-current/75 tabular-nums"
 																>
-																	{#each item.accounts.slice(0, 3) as account (account.id)}
-																		{@render tinyAccountAvatar(account)}
+																	{formatTime(item.occursAt)}
+																</time>
+																{#if activeWorkspaceIds.length > 1}
+																	<span
+																		class="size-1.5 shrink-0 rounded-full"
+																		style={workspaceDotStyle(item.workspaceId)}
+																		aria-hidden="true"
+																	></span>
+																{/if}
+																<span class="min-w-0 flex-1 truncate font-medium">{item.title}</span
+																>
+																{@render chipStatus(item)}
+															</span>
+														</button>
+													{/if}
+												{/each}
+											</div>
+										</div>
+									{/each}
+								</div>
+							</section>
+						{:else}
+							<section
+								bind:this={weekScrollElement}
+								use:scrollWeekToWorkingHours
+								class="week-shell hidden h-full min-h-[720px] overflow-auto rounded-lg border bg-card xl:block"
+								aria-label={m.calendar_week_grid()}
+							>
+								<div>
+									<div
+										class="sticky top-0 z-30 grid grid-cols-[4.5rem_repeat(7,minmax(0,1fr))] border-b bg-background/95 backdrop-blur"
+									>
+										<Tip label={viewerTimeZone}>
+											{#snippet trigger(tipProps)}
+												<div
+													{...tipProps}
+													tabindex="-1"
+													class="min-w-0 border-e px-1 py-2 text-xs text-muted-foreground"
+												>
+													<span class="block truncate">{timeZoneCity(viewerTimeZone)}</span>
+												</div>
+											{/snippet}
+										</Tip>
+										{#each weekDays as day (day.key)}
+											<div
+												role="presentation"
+												class={cn(
+													'border-e px-2 py-2 text-center last:border-e-0',
+													day.today && 'bg-primary/[0.045]',
+													dropTargetKey === day.key &&
+														'bg-primary/10 ring-2 ring-primary ring-inset'
+												)}
+												ondragover={(event) => onDragOver(event, day)}
+												ondragleave={() => onDragLeave(day)}
+												ondrop={(event) => onDrop(event, day)}
+											>
+												<div class="text-xs font-medium text-muted-foreground">
+													{formatWorkspaceDate(day.date, { weekday: 'short' })}
+												</div>
+												<div
+													class="mt-0.5 flex items-center justify-center gap-1.5 text-sm font-semibold"
+												>
+													<span>{day.date.getDate()}</span>
+													{#if (itemsByDay.get(day.key)?.length ?? 0) > 0}
+														<Badge class="bg-muted text-muted-foreground">
+															{m.calendar_day_item_count({
+																count: itemsByDay.get(day.key)?.length ?? 0
+															})}
+														</Badge>
+													{/if}
+												</div>
+											</div>
+										{/each}
+									</div>
+									<div bind:this={weekBodyElement}>
+										{#each weekHours as hour (hour)}
+											<div class="grid grid-cols-[4.5rem_repeat(7,minmax(0,1fr))]">
+												<div
+													data-week-time-gutter={hour === 0 ? '' : undefined}
+													class="border-e border-b px-2 pt-1 text-end text-xs text-muted-foreground tabular-nums"
+												>
+													{formatClockHour(hour)}
+												</div>
+												{#each weekDays as day (day.key)}
+													<div
+														role="group"
+														aria-label={`${formatAgendaDate(day.date)} ${formatClockHour(hour)}`}
+														class={cn(
+															'week-hour relative h-20 border-e border-b last:border-e-0',
+															day.today && 'bg-primary/[0.025]',
+															dropTargetKey === day.key && 'bg-primary/10'
+														)}
+														ondragover={(event) => onDragOver(event, day)}
+														ondragleave={() => onDragLeave(day)}
+														ondrop={(event) => onDrop(event, day, hour)}
+													>
+														<button
+															type="button"
+															class="absolute inset-0 w-full cursor-crosshair focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed"
+															disabled={isPastDay(day)}
+															aria-label={`${m.common_create_post()} ${day.key} ${formatClockHour(hour)}`}
+															onclick={(event) =>
+																createPostOnDate(day.date, snappedTime(event, hour))}
+														></button>
+														{#each itemsForHour(day, hour) as item (item.key)}
+															<button
+																type="button"
+																data-calendar-week-item
+																data-highlighted={highlightId === item.id ? item.id : undefined}
+																data-status={item.overview}
+																class={cn(
+																	'@container/chip absolute start-1 end-1 z-10 min-h-9 touch-none rounded-md border px-2 py-1 text-start text-xs shadow-xs transition-[opacity,box-shadow,border-color] hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+																	item.movable && 'cursor-grab active:cursor-grabbing',
+																	itemTone(item),
+																	highlightId === item.id &&
+																		'ring-2 ring-primary ring-offset-2 ring-offset-background',
+																	draggingKey === item.key &&
+																		'border-dashed opacity-30 shadow-none',
+																	reschedulingKey === item.key && 'pointer-events-none opacity-60'
+																)}
+																style={`top: calc(${(timeParts(item.occursAt).minute / 60) * 100}% + 0.125rem);`}
+																aria-label={itemCardLabel(item)}
+																onpointerdown={(event) => onWeekPointerDown(event, item)}
+																onpointermove={onWeekPointerMove}
+																onpointerup={onWeekPointerUp}
+																onpointercancel={onWeekPointerCancel}
+																onlostpointercapture={onWeekPointerCaptureLost}
+																onkeydown={onWeekItemKeyDown}
+																onclick={(event) => onWeekItemClick(event, item)}
+															>
+																<span class="flex items-center gap-1 font-medium">
+																	{#if !item.movable}<ThemeIcon
+																			role="lock"
+																			class="size-3 shrink-0"
+																		/>{/if}
+																	{#if previewsOn}
+																		<OverviewThumbnail
+																			media={item.publication
+																				? publicationPreviewMedia(item.publication)
+																				: undefined}
+																			platforms={[]}
+																			class="size-6 rounded-sm"
+																		/>
+																	{/if}
+																	<time class="shrink-0 tabular-nums"
+																		>{formatTime(item.occursAt)}</time
+																	>
+																	{#each item.platforms.slice(0, 2) as platform (platform)}
+																		<span
+																			class="shrink-0 text-[9.5px] leading-none font-bold text-current/70"
+																			>{channelCode(platform)}</span
+																		>
 																	{/each}
+																	{#if item.review?.prominent}<ProtectedIcon
+																			icon="pending"
+																			class="size-3 shrink-0"
+																		/>{/if}
+																	<span class="min-w-0 flex-1 truncate">{item.title}</span>
+																	{#if item.accounts.length > 0}
+																		<!-- Decorative avatar stack: the button label already announces the account count. -->
+																		<span
+																			class="hidden shrink-0 items-center -space-x-1 @min-[9rem]/chip:flex"
+																			aria-hidden="true"
+																		>
+																			{#each item.accounts.slice(0, 3) as account (account.id)}
+																				{@render tinyAccountAvatar(account)}
+																			{/each}
+																		</span>
+																	{/if}
 																</span>
-															{/if}
-														</span>
-													</button>
+															</button>
+														{/each}
+													</div>
 												{/each}
 											</div>
 										{/each}
 									</div>
+								</div>
+							</section>
+						{/if}
+					</div>
+					<aside
+						class="undated-panel sticky top-0 shrink-0 flex-col rounded-lg border bg-card"
+						class:w-60={undatedOpen}
+						data-testid="calendar-undated-panel"
+						data-open={undatedOpen}
+						aria-label={m.calendar_undated_title()}
+					>
+						{#if undatedOpen}
+							<div class="flex items-center gap-2 border-b px-3 py-2">
+								<h2 class="text-sm font-semibold">{m.calendar_undated_title()}</h2>
+								<span
+									class="rounded-full bg-foreground px-1.5 text-xs font-semibold text-background tabular-nums"
+									data-testid="calendar-undated-count">{undatedItems.length}</span
+								>
+								<Button
+									variant="ghost"
+									size="sm"
+									class="ms-auto h-7 px-2 text-xs"
+									data-testid="calendar-undated-collapse"
+									onclick={() => setUndatedOpen(false)}
+								>
+									<ThemeIcon role="chevron-right" class="size-3.5" />
+									{m.calendar_undated_collapse()}
+								</Button>
+							</div>
+							<p class="px-3 pt-2 text-xs text-muted-foreground">{m.calendar_undated_hint()}</p>
+							<div class="flex max-h-[60vh] flex-col gap-2 overflow-y-auto p-3">
+								{#each undatedItems as item (item.key)}
+									<button
+										type="button"
+										draggable="true"
+										data-testid="calendar-undated-card"
+										data-status={item.overview}
+										class={cn(
+											'flex cursor-grab flex-col rounded-md p-2 text-start transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing',
+											calendarCardClass(item.overview),
+											draggingKey === item.key && 'opacity-50',
+											reschedulingKey === item.key && 'pointer-events-none opacity-60'
+										)}
+										ondragstart={(event) => onUndatedDragStart(event, item)}
+										ondragend={onDragEnd}
+										onclick={() => openItem(item)}
+									>
+										{@render undatedCard(item, false)}
+									</button>
+								{:else}
+									<p class="py-4 text-center text-sm text-muted-foreground">
+										{m.calendar_undated_empty()}
+									</p>
 								{/each}
 							</div>
-						</div>
-					</section>
-				{/if}
+						{:else}
+							<Button
+								variant="ghost"
+								size="sm"
+								class="h-auto flex-col gap-2 px-2 py-3"
+								data-testid="calendar-undated-expand"
+								aria-label={m.calendar_undated_expand()}
+								onclick={() => setUndatedOpen(true)}
+							>
+								<ThemeIcon role="chevron-left" class="size-4" />
+								<span class="text-xs font-semibold [writing-mode:vertical-rl]"
+									>{m.calendar_undated_title()}</span
+								>
+								<span
+									class="rounded-full bg-foreground px-1.5 text-xs font-semibold text-background tabular-nums"
+									>{undatedItems.length}</span
+								>
+							</Button>
+						{/if}
+					</aside>
+				</div>
 			{/if}
 		</div>
 	</PageContainer>
@@ -2316,6 +2793,54 @@
 	</Sheet.Content>
 </Sheet.Root>
 
+<Sheet.Root bind:open={undatedSheetOpen}>
+	<Sheet.Content
+		side="bottom"
+		class="max-h-[85dvh] gap-0 overflow-hidden rounded-t-xl p-0"
+		data-testid="calendar-undated-sheet"
+	>
+		<Sheet.Header class="border-b px-4 py-3">
+			<Sheet.Title class="text-base font-semibold">
+				{m.calendar_undated_title()}
+				<span class="ms-1 text-sm text-muted-foreground tabular-nums">{undatedItems.length}</span>
+			</Sheet.Title>
+			<Sheet.Description class="text-sm">{m.calendar_undated_hint_touch()}</Sheet.Description>
+		</Sheet.Header>
+		<div class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-4">
+			{#each undatedItems as item (item.key)}
+				<button
+					type="button"
+					data-testid="calendar-undated-sheet-card"
+					aria-pressed={pickedUndatedKey === item.key}
+					class={cn(
+						'flex min-h-11 flex-col rounded-md p-3 text-start transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+						calendarCardClass(item.overview),
+						pickedUndatedKey === item.key && 'ring-2 ring-primary'
+					)}
+					onclick={() => pickUndated(item)}
+				>
+					{@render undatedCard(item, true)}
+				</button>
+			{:else}
+				<p class="py-6 text-center text-sm text-muted-foreground">{m.calendar_undated_empty()}</p>
+			{/each}
+		</div>
+		<div class="border-t p-4">
+			<label class="flex flex-col gap-1 text-sm font-medium">
+				<span>{pickedUndated ? m.calendar_pick_day_for() : m.calendar_pick_day()}</span>
+				<input
+					type="date"
+					data-testid="calendar-pick-day"
+					class="min-h-11 rounded-md border bg-background px-3 text-base disabled:opacity-50"
+					min={workspaceTodayKey}
+					disabled={!pickedUndated || Boolean(reschedulingKey)}
+					onchange={onPickDayChange}
+				/>
+			</label>
+		</div>
+	</Sheet.Content>
+</Sheet.Root>
+
 <style>
 	@media (pointer: coarse) {
 		.compact-calendar {
@@ -2325,6 +2850,29 @@
 		.week-shell {
 			display: none;
 		}
+	}
+
+	:global(.undated-button) {
+		display: inline-flex;
+	}
+	.undated-panel {
+		display: none;
+	}
+	@media (min-width: 80rem) and (pointer: fine) {
+		:global(.undated-button) {
+			display: none;
+		}
+		.undated-panel {
+			display: flex;
+		}
+	}
+
+	.month-shell.previews {
+		height: auto;
+		max-height: none;
+	}
+	.month-shell.previews .month-grid {
+		grid-template-rows: repeat(6, minmax(17rem, 1fr));
 	}
 
 	.month-shell {

@@ -784,9 +784,8 @@ test("matches client group and channel on the same destination in Posts and Cale
         .evaluate((img: HTMLImageElement) => img.naturalWidth),
     )
     .toBeGreaterThan(0);
-  await page.getByRole("button", { name: /^Client:/ }).click();
-  await page.getByRole("menuitemcheckbox", { name: "Group brand", exact: true }).click();
-  await page.keyboard.press("Escape");
+  // The client chosen in the list is remembered, so the calendar opens on it too.
+  await expect(page.getByRole("button", { name: /^Client:/ })).toContainText("Group brand");
   await expect(crossedCard).toBeVisible();
   await page.getByRole("button", { name: "Channel", exact: true }).click();
   await page.getByRole("option", { name: "Facebook", exact: true }).click();

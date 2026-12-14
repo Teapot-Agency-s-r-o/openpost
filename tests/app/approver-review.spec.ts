@@ -108,6 +108,8 @@ test.describe("approver review", () => {
     const dialog = page.getByRole("dialog", { name: "Send to client" });
     await expect(dialog.getByText("Spring launch teaser")).toBeVisible();
     await expect(dialog.getByText("Behind the scenes photo set")).toBeVisible();
+    // Owner decision: sending for approval carries no message to the client.
+    await expect(dialog.getByRole("textbox")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Send 2 posts", exact: true }).click();
     await expect(page.getByText(/^Sent 2 posts to .+\.$/)).toBeVisible();
     await expect(dialog).toBeHidden();

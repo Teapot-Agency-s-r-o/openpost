@@ -15,6 +15,8 @@
 	import Disclosure from '#lib/components/disclosure.svelte';
 	import ListSearch from '#lib/components/list-search.svelte';
 	import OverviewFilters from '#lib/components/overview-filters.svelte';
+	import ClientMemoryBanner from '#lib/components/client-memory-banner.svelte';
+	import { clientMemory } from '#lib/stores/client-memory-store.svelte.ts';
 	import OverviewStatusBadge from '#lib/components/overview-status-badge.svelte';
 	import OverviewThumbnail from '#lib/components/overview-thumbnail.svelte';
 	import {
@@ -262,6 +264,24 @@
 		clientIds = [];
 		channel = 'all';
 	});
+	// Reopen on the client the person worked with last, remembered on the server.
+	let clientsRestored = $state(false);
+	let clientRestoreKey = '';
+	$effect(() => {
+		if (!clientMemory.ready || !socialSetsQuery.data || clientRestoreKey === currentWorkspaceID)
+			return;
+		clientRestoreKey = currentWorkspaceID;
+		const groups = socialSetsQuery.data;
+		const ids = clientMemory.savedIds.filter((id) => groups.some((group) => group.id === id));
+		untrack(() => {
+			clientIds = ids;
+			clientsRestored = ids.length > 0;
+		});
+	});
+	function rememberClients(ids: string[]) {
+		clientsRestored = false;
+		clientMemory.remember(ids);
+	}
 	$effect(() => {
 		void [clientIds, channel, activeChip];
 		selectedIds = [];
@@ -269,6 +289,7 @@
 	function clearDestinationFilters() {
 		clientIds = [];
 		channel = 'all';
+		rememberClients([]);
 	}
 	function matchesDestinationFilter(destination: ActivityDestination) {
 		return (
@@ -1359,6 +1380,14 @@
 	>
 		{#snippet navigation()}
 			<div class="flex flex-col gap-3">
+				<ClientMemoryBanner
+					names={selectedGroups.map((group) => group.name)}
+					restored={clientsRestored}
+					onshowall={() => {
+						clientIds = [];
+						rememberClients([]);
+					}}
+				/>
 				<div class="flex w-full flex-wrap items-end gap-2 sm:gap-3">
 					<PublicationViewSwitch view={inventoryView} />
 					<ListSearch
@@ -1369,6 +1398,8 @@
 					<OverviewFilters
 						clients={clientGroups.map((group) => ({ value: group.id, label: group.name }))}
 						bind:clientIds
+						recentClientIds={clientMemory.recentIds}
+						onclientschange={rememberClients}
 						{channels}
 						bind:channel
 						onclear={clearDestinationFilters}
