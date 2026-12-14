@@ -40,3 +40,36 @@ export function capabilityResolutionIsFresh(
 ): boolean {
 	return resolveError === '' && appliedSnapshot === currentSnapshot;
 }
+
+interface DefaultFormatCandidate {
+	compatible?: boolean;
+	format_selection_required?: boolean;
+	output_profile?: string;
+	available_formats?: ReadonlyArray<{ output_profile: string; compatible: boolean }> | null;
+	issues?: ReadonlyArray<{ code: string; severity: string }> | null;
+}
+
+/**
+ * Where the author may pick the post type (Instagram feed or Reel, Facebook photo or
+ * Reel...) the server asks for a choice until one is made. The answer already names the
+ * platform's default for this content, so the default counts as chosen: the author is
+ * asked for nothing and changes the format only for something else. Nothing is stored
+ * as an explicit choice, so the format keeps following the media if it changes.
+ */
+export function acceptDefaultFormat<T extends DefaultFormatCandidate>(capability: T): T {
+	const fits = (capability.available_formats ?? []).some(
+		(format) => format.output_profile === capability.output_profile && format.compatible
+	);
+	if (!capability.format_selection_required || !capability.output_profile || !fits) {
+		return capability;
+	}
+	const issues = (capability.issues ?? []).filter(
+		(issue) => issue.code !== 'format_selection_required'
+	);
+	return {
+		...capability,
+		format_selection_required: false,
+		issues,
+		compatible: !issues.some((issue) => issue.severity === 'error')
+	} as T;
+}

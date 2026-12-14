@@ -6,7 +6,8 @@ import { SvelteSet } from 'svelte/reactivity';
 import {
 	hasUsableCapabilities,
 	capabilityResponseApplies,
-	capabilityResolutionIsFresh
+	capabilityResolutionIsFresh,
+	acceptDefaultFormat
 } from './capability-readiness';
 import { getLocaleRegion, getLocaleTag } from '#lib/i18n.ts';
 import { client, type SocialAccount } from '#lib/api/client.ts';
@@ -254,7 +255,7 @@ export class ComposerCapabilityResolver {
 			this.capabilityResolveError = '';
 			// The server words some problems in English; word them in the reader's language here
 			// so every place that lists issues reads the same.
-			const resolvedAccounts = (data?.accounts ?? []).map((capability) => ({
+			const resolvedAccounts = (data?.accounts ?? []).map((account) => acceptDefaultFormat(account)).map((capability) => ({
 				...capability,
 				issues: capability.issues
 					? capability.issues.map((issue) => ({ ...issue, message: localizedIssueMessage(issue) }))

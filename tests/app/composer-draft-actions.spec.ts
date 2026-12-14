@@ -220,7 +220,8 @@ test.describe("Slovak", () => {
     await page.getByRole("button", { name: "Naplánovať", exact: true }).first().click();
     const dialog = page.getByTestId("schedule-dialog-shell");
     const list = dialog.getByTestId("schedule-blockers");
-    await expect(list).toContainText("Vyberte, ako sa má obsah zverejniť na Instagram.");
+    // The platform default format is already chosen, so no format question is asked.
+    await expect(list).not.toContainText("Vyberte, ako sa má obsah zverejniť");
     await expect(list).toContainText("Vyberte dátum a čas.");
     await expect(list).not.toContainText("Choose how");
     await expect(

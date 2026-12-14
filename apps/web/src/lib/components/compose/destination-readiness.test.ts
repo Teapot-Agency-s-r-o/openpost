@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	acceptDefaultFormat,
 	capabilityResolutionIsFresh,
 	capabilityResponseApplies,
 	hasUsableCapabilities
@@ -471,5 +472,46 @@ describe('composer issue summaries', () => {
 				})
 			);
 		});
+	});
+});
+
+describe('acceptDefaultFormat', () => {
+	const asked = {
+		compatible: false,
+		format_selection_required: true,
+		output_profile: 'instagram.feed',
+		available_formats: [
+			{ output_profile: 'instagram.feed', compatible: true },
+			{ output_profile: 'instagram.reel', compatible: false }
+		],
+		issues: [{ code: 'format_selection_required', severity: 'error' }]
+	};
+
+	it('counts the platform default as chosen and drops the request to choose', () => {
+		const accepted = acceptDefaultFormat(asked);
+		expect(accepted.format_selection_required).toBe(false);
+		expect(accepted.issues).toEqual([]);
+		expect(accepted.compatible).toBe(true);
+		expect(accepted.output_profile).toBe('instagram.feed');
+	});
+
+	it('keeps other problems of the post', () => {
+		const accepted = acceptDefaultFormat({
+			...asked,
+			issues: [...asked.issues, { code: 'media_size', severity: 'error' }]
+		});
+		expect(accepted.format_selection_required).toBe(false);
+		expect(accepted.issues).toEqual([{ code: 'media_size', severity: 'error' }]);
+		expect(accepted.compatible).toBe(false);
+	});
+
+	it('does not choose a default the content does not fit, or when nothing was asked', () => {
+		const unfit = {
+			...asked,
+			available_formats: [{ output_profile: 'instagram.feed', compatible: false }]
+		};
+		expect(acceptDefaultFormat(unfit)).toBe(unfit);
+		const settled = { ...asked, format_selection_required: false, issues: [] };
+		expect(acceptDefaultFormat(settled)).toBe(settled);
 	});
 });
