@@ -24,7 +24,14 @@ test.describe("media corrupt upload", () => {
       buffer: corruptBytes,
     });
     // Files upload as soon as they are added; there is no confirm step to lose.
-    await expect(page.getByText("image file could not be decoded", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(
+        "The image file could not be read. Try another file, or save it as a JPG or PNG.",
+        {
+          exact: true,
+        },
+      ),
+    ).toBeVisible();
     // A failed file is no longer pending, so Escape closes without asking.
     await expect(page.getByRole("button", { name: "Upload 1 file", exact: true })).toBeHidden();
     await page.emulateMedia({ reducedMotion: "reduce" });
