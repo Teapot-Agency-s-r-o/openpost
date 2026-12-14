@@ -27,6 +27,7 @@
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PublicationReviewPreview from '#lib/components/publication-review-preview.svelte';
+	import PublicationCommunication from '#lib/components/publication-communication.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
@@ -274,6 +275,16 @@
 								</div>
 							</div>
 						{/if}
+						<div
+							class="grid content-start gap-2 border-t pt-3 lg:col-start-2 lg:border-t-0 lg:pt-0"
+						>
+							<h2 class="text-sm font-semibold">{m.comm_title()}</h2>
+							<PublicationCommunication
+								{workspaceId}
+								publicationId={review.publication_id}
+								clientOnly
+							/>
+						</div>
 					</li>
 				{/each}
 			</ul>

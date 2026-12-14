@@ -58,6 +58,7 @@ func (h *PublicationHandler) registerPublicationReviews(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "decide-publication-review", Method: http.MethodPut, Path: "/publications/{id}/reviews/{review_id}", Summary: "Approve a submitted version or request changes", Tags: []string{tagPublications}, MaxBodyBytes: 16384, Middlewares: huma.Middlewares{middleware.AuthMiddleware(api, h.auth)}, Errors: []int{403, 404, 409}}, h.decidePublicationReview)
 	huma.Register(api, huma.Operation{OperationID: "list-publication-reviews", Method: http.MethodGet, Path: "/publications/{id}/reviews", Summary: "Read the last 50 review requests and submitted versions", Tags: []string{tagPublications}, Middlewares: huma.Middlewares{middleware.AuthMiddleware(api, h.auth)}}, h.listPublicationReviews)
 	h.registerPublicationReviewBatches(api)
+	h.registerPublicationMessages(api)
 }
 
 func (h *PublicationHandler) requestPublicationReview(ctx context.Context, input *PublicationReviewInput) (*PublicationReviewOutput, error) {

@@ -60,9 +60,10 @@ for (const viewport of [
     await save.click();
     await expect(page.getByText("Draft saved")).toBeVisible();
     await page.getByRole("button", { name: "Send for approval", exact: true }).click();
-    const review = page.getByRole("dialog", { name: "Client review" });
-    await review.getByRole("button", { name: "Send to client", exact: true }).click();
-    await expect(review.getByText("Awaiting client approval")).toBeVisible();
+    const review = page.getByRole("dialog", { name: "Send for approval", exact: true });
+    await review.getByRole("button", { name: "Send for approval", exact: true }).click();
+    await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();
+    await expect(review).toBeHidden();
     const drafts = await request.get(`/api/v1/publications?workspace_id=${workspace.id}`, {
       headers: headersFor(editor.token),
     });
@@ -186,9 +187,11 @@ test("Send for approval asks which client only when there is more than one", asy
     .getByRole("textbox", { name: "Post text", exact: true })
     .fill("Two clients to pick from");
   await page.getByRole("button", { name: "Send for approval", exact: true }).click();
-  const review = page.getByRole("dialog", { name: "Client review" });
+  const review = page.getByRole("dialog", { name: "Send for approval", exact: true });
   await expect(review.getByRole("button", { name: "Choose a client" })).toBeVisible();
-  await expect(review.getByRole("button", { name: "Send to client", exact: true })).toBeDisabled();
+  await expect(
+    review.getByRole("button", { name: "Send for approval", exact: true }),
+  ).toBeDisabled();
 });
 
 test.describe("Slovak", () => {

@@ -17705,6 +17705,83 @@
 				"required": ["media_id"],
 				"type": "object"
 			},
+			"PublicationMessageCreateInputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": [
+							"https://example.com/api/v1/schemas/PublicationMessageCreateInputBody.json"
+						],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"body": {
+						"maxLength": 4000,
+						"minLength": 1,
+						"type": "string"
+					},
+					"channel": {
+						"enum": ["internal", "client"],
+						"type": "string"
+					}
+				},
+				"required": ["channel", "body"],
+				"type": "object"
+			},
+			"PublicationMessageResponse": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/PublicationMessageResponse.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"author_id": {
+						"type": "string"
+					},
+					"author_name": {
+						"description": "Display name or username; empty when the author has set neither.",
+						"type": "string"
+					},
+					"body": {
+						"type": "string"
+					},
+					"channel": {
+						"enum": ["internal", "client"],
+						"type": "string"
+					},
+					"created_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"from_client": {
+						"description": "True when the author is the client rather than the team.",
+						"type": "boolean"
+					},
+					"from_review_id": {
+						"description": "The review request this text belongs to, when it was read from one.",
+						"type": "string"
+					},
+					"id": {
+						"description": "A message id, or review-feedback:<id> / review-note:<id> for text read from a review request.",
+						"type": "string"
+					}
+				},
+				"required": [
+					"id",
+					"channel",
+					"author_id",
+					"author_name",
+					"from_client",
+					"body",
+					"created_at"
+				],
+				"type": "object"
+			},
 			"PublicationMutationActionInputBody": {
 				"additionalProperties": false,
 				"properties": {
@@ -56938,6 +57015,166 @@
 					}
 				},
 				"summary": "Dismiss a failed publication",
+				"tags": ["Publications"]
+			}
+		},
+		"/publications/{id}/messages": {
+			"get": {
+				"operationId": "list-publication-messages",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"description": "Which thread to read.",
+						"explode": false,
+						"in": "query",
+						"name": "channel",
+						"schema": {
+							"description": "Which thread to read.",
+							"enum": ["internal", "client"],
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/PublicationMessageResponse"
+									},
+									"type": ["array", "null"]
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"404": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Found"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Read the internal or client thread of a post",
+				"tags": ["Publications"]
+			},
+			"post": {
+				"operationId": "create-publication-message",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PublicationMessageCreateInputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PublicationMessageResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"404": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Found"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Write to the internal or client thread of a post",
 				"tags": ["Publications"]
 			}
 		},

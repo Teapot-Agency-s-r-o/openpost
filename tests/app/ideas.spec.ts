@@ -174,21 +174,13 @@ test.describe("ideate", () => {
     await authenticatePage(page, owner.token);
     await page.goto(`/publications/${post.id}?workspace_id=${workspace.id}`);
     await page.getByRole("button", { name: "Send for approval", exact: true }).click();
-    const ownerReview = page.getByRole("dialog", { name: "Client review", exact: true });
-    await expect(
-      ownerReview.getByText("Offline drafts are now available.", { exact: true }),
-    ).toBeVisible();
+    const ownerReview = page.getByRole("dialog", { name: "Send for approval", exact: true });
     await expect(
       ownerReview.getByRole("button", { name: "Choose a client", exact: true }),
-    ).toContainText(clientEmail);
-    await ownerReview
-      .getByRole("textbox", { name: "Note to the client", exact: true })
-      .fill("Please check the launch claim.");
-    await ownerReview.getByRole("button", { name: "Send to client", exact: true }).click();
-    await expect(
-      ownerReview.getByText("Awaiting client approval", { exact: true }).first(),
-    ).toBeVisible();
-    await ownerReview.getByRole("button", { name: "Close", exact: true }).click();
+    ).toContainText("Client 1");
+    await ownerReview.getByRole("button", { name: "Send for approval", exact: true }).click();
+    await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();
+    await expect(ownerReview).toBeHidden();
     await authenticatePage(page, reviewer.token);
     await page.goto("/ideate");
     await expect(page).toHaveURL(/\/publications$/);

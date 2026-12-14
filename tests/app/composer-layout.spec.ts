@@ -69,10 +69,10 @@ for (const viewport of [
     await bar.getByRole("button", { name: "Save draft", exact: true }).click();
     await expect(page.getByText("Draft saved")).toBeVisible();
     await bar.getByRole("button", { name: "Send for approval", exact: true }).click();
-    const review = page.getByRole("dialog", { name: "Client review" });
-    await review.getByRole("button", { name: "Send to client", exact: true }).click();
-    await expect(review.getByText("Awaiting client approval")).toBeVisible();
-    await page.keyboard.press("Escape");
+    const review = page.getByRole("dialog", { name: "Send for approval", exact: true });
+    await review.getByRole("button", { name: "Send for approval", exact: true }).click();
+    await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();
+    await expect(review).toBeHidden();
     await expect(bar.getByRole("button", { name: "Schedule", exact: true })).toBeEnabled();
     await expect(bar).toContainText("Awaiting client approval");
   });
@@ -100,6 +100,7 @@ for (const viewport of [
       await expect(preview).toBeHidden();
     }
     await text.pressSequentially(" and more typing");
+    await page.getByRole("switch", { name: "Add a first comment" }).click();
     await page.locator("#composer-first-comment").fill("#launch #teapot");
     if (narrow) await page.getByTestId("composer-phone-preview").click();
     await expect(preview).toBeVisible();

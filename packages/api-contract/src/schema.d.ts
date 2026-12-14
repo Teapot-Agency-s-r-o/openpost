@@ -5313,6 +5313,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/publications/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the internal or client thread of a post */
+        get: operations["list-publication-messages"];
+        put?: never;
+        /** Write to the internal or client thread of a post */
+        post: operations["create-publication-message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/publications/{id}/publish-now": {
         parameters: {
             query?: never;
@@ -14587,6 +14605,39 @@ export interface components {
              * @description Video thumbnail timestamp
              */
             thumbnail_timestamp_ms?: number;
+        };
+        PublicationMessageCreateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/PublicationMessageCreateInputBody.json
+             */
+            readonly $schema?: string;
+            body: string;
+            /** @enum {string} */
+            channel: "internal" | "client";
+        };
+        PublicationMessageResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/PublicationMessageResponse.json
+             */
+            readonly $schema?: string;
+            author_id: string;
+            /** @description Display name or username; empty when the author has set neither. */
+            author_name: string;
+            body: string;
+            /** @enum {string} */
+            channel: "internal" | "client";
+            /** Format: date-time */
+            created_at: string;
+            /** @description True when the author is the client rather than the team. */
+            from_client: boolean;
+            /** @description The review request this text belongs to, when it was read from one. */
+            from_review_id?: string;
+            /** @description A message id, or review-feedback:<id> / review-note:<id> for text read from a review request. */
+            id: string;
         };
         PublicationMutationActionInputBody: {
             /**
@@ -40046,6 +40097,129 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-publication-messages": {
+        parameters: {
+            query?: {
+                /** @description Which thread to read. */
+                channel?: "internal" | "client";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicationMessageResponse"][] | null;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-publication-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicationMessageCreateInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicationMessageResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
