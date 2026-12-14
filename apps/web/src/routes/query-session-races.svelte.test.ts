@@ -398,11 +398,16 @@ describe('route mutation sessions', () => {
 			[workspace.id, calendarPublication('publication-a', 'Workspace A launch', sourceAt)],
 			[workspaceB.id, calendarPublication('publication-b', 'Workspace B launch', sourceAt)]
 		]);
-		getMock.mockImplementation(async (path) => {
+		getMock.mockImplementation(async (path, init) => {
 			if (path === '/publications') {
 				const workspaceID = workspaceCtx.currentWorkspace?.id ?? '';
+				// The calendar also asks for drafts without a date; these posts all have one.
+				const undated = Boolean(
+					(init as { params?: { query?: { unscheduled?: boolean } } } | undefined)?.params?.query
+						?.unscheduled
+				);
 				return {
-					data: workspaceID ? [publications.get(workspaceID)!] : [],
+					data: workspaceID && !undated ? [publications.get(workspaceID)!] : [],
 					response: new Response(null, { headers: { 'X-Has-More': 'false' } })
 				};
 			}
@@ -416,10 +421,7 @@ describe('route mutation sessions', () => {
 		putMock.mockReturnValue(reschedule.promise);
 
 		const screen = await renderWithQuery(CalendarPage);
-		const originEvent = screen.getByRole('button', {
-			name: 'Workspace A launch',
-			exact: true
-		});
+		const originEvent = screen.getByRole('button', { name: /Workspace A launch/ });
 		await expect.element(originEvent).toBeVisible();
 		const source = originEvent.element();
 		const target = document.querySelector<HTMLElement>(
@@ -434,9 +436,7 @@ describe('route mutation sessions', () => {
 		workspaceCtx.currentWorkspace = workspaceB;
 		workspaceCtx.workspaces = [workspaceB];
 		workspaceCtx.settingsWorkspaceID = workspaceB.id;
-		await expect
-			.element(screen.getByRole('button', { name: 'Workspace B launch', exact: true }))
-			.toBeVisible();
+		await expect.element(screen.getByRole('button', { name: /Workspace B launch/ })).toBeVisible();
 		reschedule.resolve({
 			data: {
 				...publications.get(workspace.id)!,
@@ -453,9 +453,7 @@ describe('route mutation sessions', () => {
 				)
 			).toMatchObject({ scheduled_at: targetAt })
 		);
-		await expect
-			.element(screen.getByRole('button', { name: 'Workspace B launch', exact: true }))
-			.toBeVisible();
+		await expect.element(screen.getByRole('button', { name: /Workspace B launch/ })).toBeVisible();
 		await expect.element(screen.getByText('Workspace A launch').first()).not.toBeInTheDocument();
 	});
 
