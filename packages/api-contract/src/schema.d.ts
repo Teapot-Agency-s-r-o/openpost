@@ -6150,6 +6150,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/user/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the signed-in person's saved interface preferences */
+        get: operations["get-user-preferences"];
+        /** Remember which clients the signed-in person last selected */
+        put: operations["update-user-preferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/version": {
         parameters: {
             query?: never;
@@ -18085,6 +18103,16 @@ export interface components {
             /** @description Organization ID */
             organization_id: string;
         };
+        UpdateUserPreferencesInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/UpdateUserPreferencesInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Client groups to remember as the current selection; empty means all clients */
+            client_ids: string[] | null;
+        };
         UpdateVoiceProfileInputBody: {
             /**
              * Format: uri
@@ -18267,6 +18295,18 @@ export interface components {
             type: string;
             user_id: string;
             workspace_id: string;
+        };
+        UserPreferences: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/UserPreferences.json
+             */
+            readonly $schema?: string;
+            /** @description Client groups the person last selected; empty means all clients */
+            client_ids: string[] | null;
+            /** @description Client groups the person worked with most recently, newest first */
+            recent_client_ids: string[] | null;
         };
         UserProfile: {
             /**
@@ -39371,6 +39411,8 @@ export interface operations {
                 calendar_from?: string;
                 /** @description Include calendar occurrences before this RFC3339 timestamp */
                 calendar_before?: string;
+                /** @description Keep only posts that have no scheduled date */
+                unscheduled?: boolean;
                 /** @description Limit, default 50 */
                 limit?: number;
                 /** @description Offset */
@@ -44311,6 +44353,104 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-user-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPreferences"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-user-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUserPreferencesInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPreferences"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

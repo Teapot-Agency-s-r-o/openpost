@@ -397,6 +397,7 @@ var reviewOnlySweepReachable = map[string]string{
 	"get-running-version":                 "instance configuration or a public catalogue; the same for every signed-in user",
 	"get-security-status":                 "the caller's own account, sessions or credentials; no workspace content",
 	"get-telemetry-config":                "instance configuration or a public catalogue; the same for every signed-in user",
+	"get-user-preferences":                "the caller's own account, sessions or credentials; no workspace content",
 	"get-workspace-settings":              "workspace name, colour, timezone, posting hours and the review settings",
 	"health-check":                        "instance configuration or a public catalogue; the same for every signed-in user",
 	"image-generation-config":             "instance configuration or a public catalogue; the same for every signed-in user",
@@ -423,6 +424,7 @@ var reviewOnlySweepReachable = map[string]string{
 	"refresh-messaging":                   "answers 200 with error_code access_denied; nothing is queued",
 	"start-cli-auth":                      "instance configuration or a public catalogue; the same for every signed-in user",
 	"update-profile":                      "the caller's own account, sessions or credentials; no workspace content",
+	"update-user-preferences":             "the caller's own account, sessions or credentials; no workspace content",
 }
 
 // reviewOnlySweepNotExercised lists operations this sweep reaches but cannot
