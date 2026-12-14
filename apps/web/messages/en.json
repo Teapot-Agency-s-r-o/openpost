@@ -1457,6 +1457,7 @@
 	"calendar_status_scheduled": "Scheduled",
 	"calendar_status_published": "Published",
 	"calendar_published_locked": "Published, can't be moved",
+	"calendar_pending_locked": "Waiting for approval, can't be moved",
 	"calendar_failed_load": "Could not load your calendar. Reload the page to try again.",
 	"calendar_reschedule_failed": "Could not move this post. It keeps its original time. Try again.",
 	"calendar_past_date": "Choose today or a future date.",

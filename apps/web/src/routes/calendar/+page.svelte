@@ -1660,7 +1660,7 @@
 			</fieldset>
 		{/if}
 	{/snippet}
-	{#snippet previewCard(item: CalendarItem)}
+	{#snippet previewCard(item: CalendarItem, stacked = false)}
 		<OverviewThumbnail
 			media={item.publication ? publicationPreviewMedia(item.publication) : undefined}
 			platforms={[]}
@@ -1677,10 +1677,16 @@
 			<time class="shrink-0 font-medium text-foreground tabular-nums"
 				>{formatTime(item.occursAt)}</time
 			>
-			{#if item.clients.length}
+			{#if item.clients.length && !stacked}
 				<span class="truncate" data-testid="calendar-client">· {item.clients.join(', ')}</span>
 			{/if}
 		</span>
+		{#if item.clients.length && stacked}
+			<span
+				class="truncate text-[11px] leading-3 text-muted-foreground"
+				data-testid="calendar-client">{item.clients.join(', ')}</span
+			>
+		{/if}
 		<span class="line-clamp-2 leading-4 font-medium" data-testid="calendar-title">{item.title}</span
 		>
 		<span class="flex items-center gap-1">
@@ -1688,7 +1694,15 @@
 				status={item.overview}
 				class="px-1.5 py-0 text-[10px] whitespace-normal"
 			/>
-			{#if item.review?.prominent}<ProtectedIcon icon="pending" class="size-3" />{/if}
+			{#if item.review?.prominent}
+				<Tip label={m.calendar_pending_locked()}>
+					{#snippet trigger(tipProps)}
+						<span {...tipProps} class="inline-flex items-center"
+							><ProtectedIcon icon="pending" class="size-3" /></span
+						>
+					{/snippet}
+				</Tip>
+			{/if}
 			{#if reschedulingKey === item.key}
 				<ProtectedIcon icon="loading" class="size-3 animate-spin motion-reduce:animate-none" />
 			{/if}
@@ -2449,6 +2463,75 @@
 									{/each}
 								</div>
 							</section>
+						{:else if previewsOn}
+							<section
+								class="week-cards hidden min-w-0 overflow-hidden rounded-lg border bg-card xl:block"
+								aria-label={m.calendar_week_grid()}
+								data-testid="calendar-week-cards"
+							>
+								<div class="grid grid-cols-7 divide-x">
+									{#each weekDays as day (day.key)}
+										{@const dayItems = itemsByDay.get(day.key) ?? []}
+										<div
+											role="group"
+											aria-label={formatAgendaDate(day.date)}
+											data-calendar-day={day.key}
+											class={cn(
+												'flex min-h-[28rem] min-w-0 flex-col gap-2 p-2 transition-colors',
+												day.today && 'bg-primary/[0.035]',
+												dropTargetKey === day.key && 'bg-primary/10 ring-2 ring-primary ring-inset'
+											)}
+											ondragover={(event) => onDragOver(event, day)}
+											ondragleave={() => onDragLeave(day)}
+											ondrop={(event) => onDrop(event, day)}
+										>
+											<div class="flex items-center gap-1.5">
+												<span class="text-xs font-medium text-muted-foreground"
+													>{formatWorkspaceDate(day.date, { weekday: 'short' })}</span
+												>
+												<span
+													class={cn(
+														'flex size-6 items-center justify-center rounded-sm text-sm font-semibold',
+														day.today && 'bg-primary text-primary-foreground'
+													)}>{day.date.getDate()}</span
+												>
+												{#if dayItems.length > 0}
+													<span
+														class="inline-flex size-5 items-center justify-center rounded-full bg-foreground text-[10px] leading-none font-semibold text-background tabular-nums"
+														data-testid="calendar-day-count"
+														title={m.calendar_day_posts_summary({ count: dayItems.length })}
+														>{dayItems.length}</span
+													>
+												{/if}
+											</div>
+											{#each dayItems as item (item.key)}
+												<button
+													type="button"
+													draggable={item.movable}
+													data-calendar-item
+													data-status={item.overview}
+													data-testid="calendar-card"
+													data-highlighted={highlightId === item.id ? item.id : undefined}
+													class={cn(
+														'flex w-full flex-col gap-1.5 overflow-hidden rounded-md px-2 py-2 text-start text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+														calendarCardClass(item.overview),
+														highlightId === item.id &&
+															'ring-2 ring-primary ring-offset-2 ring-offset-background',
+														draggingKey === item.key && 'opacity-50',
+														reschedulingKey === item.key && 'pointer-events-none opacity-60'
+													)}
+													aria-label={itemCardLabel(item)}
+													ondragstart={(event) => onDragStart(event, item)}
+													ondragend={onDragEnd}
+													onclick={() => openItem(item)}
+												>
+													{@render previewCard(item, true)}
+												</button>
+											{/each}
+										</div>
+									{/each}
+								</div>
+							</section>
 						{:else}
 							<section
 								bind:this={weekScrollElement}
@@ -2559,19 +2642,10 @@
 																onclick={(event) => onWeekItemClick(event, item)}
 															>
 																<span class="flex items-center gap-1 font-medium">
-																	{#if !item.movable}<ThemeIcon
+																	{#if item.status === 'published'}<ThemeIcon
 																			role="lock"
 																			class="size-3 shrink-0"
 																		/>{/if}
-																	{#if previewsOn}
-																		<OverviewThumbnail
-																			media={item.publication
-																				? publicationPreviewMedia(item.publication)
-																				: undefined}
-																			platforms={[]}
-																			class="size-6 rounded-sm"
-																		/>
-																	{/if}
 																	<time class="shrink-0 tabular-nums"
 																		>{formatTime(item.occursAt)}</time
 																	>

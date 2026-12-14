@@ -638,6 +638,7 @@
 	"calendar_status_scheduled": "Naplánované",
 	"calendar_status_published": "Zverejnené",
 	"calendar_published_locked": "Zverejnený príspevok sa nedá presunúť",
+	"calendar_pending_locked": "Čaká na schválenie – nedá sa presunúť",
 	"calendar_failed_load": "Kalendár sa nepodarilo načítať. Obnovte stránku a skúste to znova.",
 	"calendar_reschedule_failed": "Príspevok sa nepodarilo presunúť. Pôvodný čas sa nezmenil. Skúste to znova.",
 	"calendar_past_date": "Vyberte dnešný alebo neskorší dátum.",

@@ -160,8 +160,14 @@ test.describe("send for approval", () => {
     await page.getByRole("textbox", { name: "Post text", exact: true }).fill("Dated draft");
     await page.getByText("Schedule for a date and time", { exact: true }).first().click();
     const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    // The composer proposes a default slot a moment after the mode is chosen; wait for it so it
+    // cannot overwrite the typed date.
+    await expect(page.getByLabel("Date", { exact: true })).not.toHaveValue("");
+    await expect(page.getByLabel("Time", { exact: true })).not.toHaveValue("");
     await page.getByLabel("Date", { exact: true }).fill(day);
     await page.getByLabel("Time", { exact: true }).fill("09:30");
+    await expect(page.getByLabel("Date", { exact: true })).toHaveValue(day);
+    await expect(page.getByLabel("Time", { exact: true })).toHaveValue("09:30");
     const id = await saveDraft(page);
     await send(page).click();
     await page
