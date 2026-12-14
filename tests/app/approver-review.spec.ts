@@ -173,6 +173,43 @@ test.describe("approver review", () => {
     await approver.context().close();
   });
 
+  test("a review-only approver opens the posts list and sees only their visible posts", async ({
+    request,
+    browser,
+  }, testInfo) => {
+    const fixture = await reviewWorkspace(request, "Approver posts list E2E");
+    const sent = await draft(request, fixture, "Post sent to the client");
+    await draft(request, fixture, "Private internal draft");
+    await sendForReview(request, fixture, [sent]);
+    await setReviewOnly(request, fixture);
+
+    const approver = await approverPage(browser, testInfo, fixture.approver.token);
+    const forbidden: string[] = [];
+    approver.on("response", (response) => {
+      if (response.status() === 403) forbidden.push(new URL(response.url()).pathname);
+    });
+    await approver.goto(`/publications?workspace_id=${fixture.workspaceID}`);
+    await expect(approver.getByRole("heading", { level: 1, name: "Posts" })).toBeVisible();
+    // The list renders within seconds; it must not wait on client groups the approver cannot read.
+    await expect(approver.getByText("Post sent to the client")).toBeVisible({ timeout: 8_000 });
+    await expect(approver.getByText("Private internal draft")).toHaveCount(0);
+    // No client filter or remembered-client banner for a user without client groups.
+    await expect(approver.getByRole("button", { name: /^Client:/ })).toHaveCount(0);
+    await expect(approver.getByTestId("client-memory-banner")).toHaveCount(0);
+    // Editor-only controls would answer 403 on click, so they are not offered.
+    await expect(approver.getByRole("button", { name: "Select drafts", exact: true })).toHaveCount(0);
+    await expect(approver.getByRole("button", { name: "Send to client", exact: true })).toHaveCount(0);
+    await expect(approver.getByRole("link", { name: "Calendar", exact: true })).toHaveCount(0);
+    await expect(
+      approver.getByRole("button", { name: "Edit Post sent to the client", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      approver.getByRole("button", { name: "View Post sent to the client", exact: true }),
+    ).toBeVisible();
+    expect(forbidden.filter((path) => path.includes("/user/preferences"))).toEqual([]);
+    await approver.context().close();
+  });
+
   test("an approver's requested changes reach the author in the composer", async ({
     page,
     request,

@@ -184,9 +184,13 @@
 	const activeViewKey = $derived(
 		[activeChip, searchTerm, [...clientIds].sort().join(','), channel].join('|')
 	);
-	const socialSetsQuery = createQuery(() =>
-		workspaceSocialSetsQueryOptions(queryAPI, currentWorkspaceID)
-	);
+	// A confined client cannot read client groups (the server answers 403), so the
+	// page never asks. They get no client filter and no remembered-client banner.
+	const confinedClient = $derived(isConfinedApprover(workspaceCtx.currentWorkspace));
+	const socialSetsQuery = createQuery(() => {
+		const options = workspaceSocialSetsQueryOptions(queryAPI, currentWorkspaceID);
+		return confinedClient ? { ...options, enabled: false } : options;
+	});
 	const clientGroups = $derived(socialSetsQuery.data ?? []);
 	const selectedGroups = $derived(clientGroups.filter((group) => clientIds.includes(group.id)));
 	const groupAccounts = $derived(
@@ -391,8 +395,7 @@
 	// A confined client cannot read the workspace's connected accounts.
 	const accountsQuery = createQuery(() => {
 		const options = workspaceAccountsQueryOptions(queryAPI, currentWorkspaceID);
-		return isConfinedApprover(workspaceCtx.currentWorkspace)
-			? { ...options, enabled: false }
+		return confinedClient ? { ...options, enabled: false }
 			: options;
 	});
 	// Derived from isFetching: true during background refetches too. Never pass
@@ -407,9 +410,10 @@
 	);
 
 	const visibleError = $derived(error || queryError);
+	// A disabled query stays "pending" forever, so it must not hold the skeleton.
 	const initialQueriesSettled = $derived(
 		!publicationsInfinite.isPending &&
-			!accountsQuery.isPending &&
+			(confinedClient || !accountsQuery.isPending) &&
 			(activeChip !== 'failed' || !failedJobsInfinite.isPending)
 	);
 	const currentViewLoaded = $derived(
@@ -1184,12 +1188,12 @@
 												size="icon-sm"
 												class="ms-auto -me-1.5 shrink-0 text-muted-foreground hover:text-foreground"
 												onclick={() => goto(resolveAppPath(post.href))}
-												aria-label={post.status === 'published' || post.status === 'publishing'
+												aria-label={!canEditPosts || post.status === 'published' || post.status === 'publishing'
 													? m.activity_view_post({ title: truncate(postText(post), 40) })
 													: m.activity_edit_post({ title: truncate(postText(post), 40) })}
 											>
 												<ThemeIcon
-													role={post.status === 'published' || post.status === 'publishing'
+													role={!canEditPosts || post.status === 'published' || post.status === 'publishing'
 														? 'eye'
 														: 'edit'}
 													class="size-4"
@@ -1332,11 +1336,11 @@
 												size="icon-sm"
 												class="shrink-0"
 												onclick={() => goto(resolveAppPath(post.href))}
-												aria-label={post.status === 'published' || post.status === 'publishing'
+												aria-label={!canEditPosts || post.status === 'published' || post.status === 'publishing'
 													? m.activity_view_post({ title: truncate(postText(post), 40) })
 													: m.activity_edit_post({ title: truncate(postText(post), 40) })}
 											>
-												{#if post.status === 'published' || post.status === 'publishing'}
+												{#if !canEditPosts || post.status === 'published' || post.status === 'publishing'}
 													<ThemeIcon role="eye" class="size-4" />
 												{:else}
 													<ThemeIcon role="edit" class="size-4" />

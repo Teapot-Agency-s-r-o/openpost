@@ -5,7 +5,11 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { ThemeIcon } from '#lib/themes/icons/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import { isConfinedApprover } from '#lib/app-navigation.ts';
+	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	let { view }: { view: PublicationView } = $props();
+	// A confined client has no calendar; the app sends them to Review instead.
+	const showCalendar = $derived(!isConfinedApprover(workspaceCtx.currentWorkspace));
 	$effect(() => publicationView.remember(view));
 	function viewHref(target: PublicationView) {
 		const href =
@@ -44,6 +48,7 @@
 		><ThemeIcon role="layout" class="size-4" />{m.publication_view_grid()}</Button
 	>
 
+	{#if showCalendar}
 	<Button
 		href={viewHref('calendar')}
 		variant="ghost"
@@ -52,4 +57,5 @@
 		aria-current={view === 'calendar' ? 'page' : undefined}
 		><ThemeIcon role="calendar" class="size-4" />{m.common_calendar()}</Button
 	>
+	{/if}
 </nav>
