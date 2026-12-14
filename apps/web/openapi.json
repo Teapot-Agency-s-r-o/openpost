@@ -63051,14 +63051,7 @@
 					}
 				},
 				"summary": "Get the signed-in person's saved interface preferences",
-				"tags": ["Auth"],
-				"x-openpost-automation": {
-					"access": "read",
-					"effect": "query",
-					"exposure": "disabled",
-					"idempotency": "none",
-					"retry": "transient"
-				}
+				"tags": ["Auth"]
 			},
 			"put": {
 				"operationId": "update-user-preferences",

@@ -658,6 +658,12 @@ export const generatedActionRequestMappers = [
         },
         {
           in: "query",
+          name: "unscheduled",
+          required: false,
+          type: "boolean",
+        },
+        {
+          in: "query",
           name: "limit",
           required: false,
           type: "integer",

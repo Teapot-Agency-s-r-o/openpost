@@ -1066,6 +1066,12 @@ export const selectedContract = {
           },
           {
             in: "query",
+            name: "unscheduled",
+            required: false,
+            type: "boolean",
+          },
+          {
+            in: "query",
             name: "limit",
             required: false,
             type: "integer",
@@ -2204,7 +2210,7 @@ export const selectedContract = {
       synthetic: false,
     },
   ],
-  checksum: "2fe655992678cfca04c54e73192c6d17123dd21b70e90905af4d6c0e2362cb2e",
+  checksum: "6c962fbad3b4d3f10e175e8f9f011b89af6cff5c9f59f3848fee59270114ccc3",
   findings: [],
   generatedAt: "1970-01-01T00:00:00.000Z",
   source: {
