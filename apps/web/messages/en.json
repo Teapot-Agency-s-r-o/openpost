@@ -8170,5 +8170,8 @@
 	"review_send_success_title": "Sent for approval",
 	"review_send_success_client": "To client {name}.",
 	"review_send_show_calendar": "Show in calendar",
-	"review_send_show_posts": "Show in posts"
+	"review_send_show_posts": "Show in posts",
+	"review_send_success_client_group": "To client {name} ({group}).",
+	"review_send_success_generic": "To the client.",
+	"review_send_client_fallback": "Client {number}"
 }

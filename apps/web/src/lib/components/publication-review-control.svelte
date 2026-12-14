@@ -25,7 +25,8 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
-	import { showToast } from '#lib/toast.ts';
+	import { showCustomToast } from '#lib/toast.ts';
+	import ReviewSentToast from './review-sent-toast.svelte';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { reviewSentLink } from './compose/review-sent-link';
 	import AppSelect from './app-select.svelte';
@@ -158,24 +159,41 @@
 			const sentTo = clients.find((member) => member.user_id === reviewerId);
 			await reconcile(target.id, current);
 			open = false;
-			announceSent(target, sentTo?.display_name?.trim() || sentTo?.email || '');
+			announceSent(target, sentTo?.display_name?.trim() ?? '');
 		} catch (cause) {
 			if (current()) error = cause instanceof Error ? cause.message : m.review_failed();
 		} finally {
 			if (current()) busy = false;
 		}
 	}
+	// A client is named by display name, never by email address or id.
+	function clientLabel(member?: { user_id: string; display_name?: string | null }) {
+		const name = member?.display_name?.trim();
+		if (name) return name;
+		const index = clients.findIndex((candidate) => candidate.user_id === member?.user_id);
+		return index < 0 ? '' : m.review_send_client_fallback({ number: index + 1 });
+	}
 	// Tells the sender the post went out and where to find it: its day in the calendar, or the
 	// posts waiting for approval when it has no date yet. It stays long enough to read.
 	function announceSent(target: Publication, clientName: string) {
 		const { href, dated } = reviewSentLink(target, workspaceCtx.settings.timezone || 'UTC');
-		showToast(m.review_send_success_title(), 'success', {
-			description: clientName ? m.review_send_success_client({ name: clientName }) : undefined,
-			actionLabel: dated ? m.review_send_show_calendar() : m.review_send_show_posts(),
-			onAction: () => void goto(resolveAppPath(href)),
-			duration: 10_000,
-			closeButton: true
-		});
+		const group = workspaceCtx.currentWorkspace?.name?.trim() ?? '';
+		const description = clientName
+			? group
+				? m.review_send_success_client_group({ name: clientName, group })
+				: m.review_send_success_client({ name: clientName })
+			: m.review_send_success_generic();
+		showCustomToast(
+			ReviewSentToast,
+			{
+				toastId: `review-sent-${target.id}`,
+				title: m.review_send_success_title(),
+				description,
+				actionLabel: dated ? m.review_send_show_calendar() : m.review_send_show_posts(),
+				onAction: () => void goto(resolveAppPath(href))
+			},
+			{ duration: 10_000 }
+		);
 	}
 	async function decide(decision: 'approved' | 'changes_requested') {
 		if (!post || !latest || !canDecide || busy) return;
@@ -290,9 +308,7 @@
 						value={reviewerId}
 						options={clients.map((member) => ({
 							value: member.user_id,
-							label: member.display_name?.trim()
-								? `${member.display_name} · ${member.email}`
-								: member.email
+							label: clientLabel(member)
 						}))}
 						onValueChange={(value) => (reviewerId = value)}
 						ariaLabel={m.review_client()}

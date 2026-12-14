@@ -59,7 +59,7 @@ test("saves and sends the latest composer draft to a client before scheduling", 
   await review.getByRole("button", { name: "Try again", exact: true }).click();
   // The only client is already chosen.
   await expect(review.getByRole("button", { name: "Choose a client", exact: true })).toContainText(
-    clientEmail,
+    "Client 1",
   );
   const detailPath = new URL(page.url()).pathname.replace(
     "/publications/",
@@ -111,7 +111,7 @@ test("saves and sends the latest composer draft to a client before scheduling", 
   saveGate.resolve();
 
   await expect(review.getByRole("button", { name: "Choose a client", exact: true })).toContainText(
-    clientEmail,
+    "Client 1",
   );
   await review.getByRole("button", { name: "Send for approval", exact: true }).click();
   await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();

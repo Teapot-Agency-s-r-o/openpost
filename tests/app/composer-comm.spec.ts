@@ -125,7 +125,7 @@ test.describe("send for approval", () => {
     request,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const { editor, workspace, clientEmail } = await setup(request);
+    const { editor, workspace } = await setup(request);
     await authenticatePage(page, editor.token);
     await page.goto(`/?workspace_id=${workspace.id}`);
     await page.getByRole("textbox", { name: "Post text", exact: true }).fill("Undated draft");
@@ -135,16 +135,17 @@ test.describe("send for approval", () => {
     await expect(dialog.getByRole("textbox")).toHaveCount(0);
     await expect(
       dialog.getByRole("button", { name: "Choose a client", exact: true }),
-    ).toContainText(clientEmail);
+    ).toContainText("Client 1");
     await dialog.getByRole("button", { name: "Send for approval", exact: true }).click();
     await expect(dialog).toBeHidden();
     const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Sent for approval" });
     await expect(toast).toBeVisible();
-    await expect(toast).toContainText(`To client ${clientEmail}.`);
+    await expect(toast).toContainText("To the client.");
+    await expect(toast).not.toContainText("@");
     // It stays long enough to read, and can be dismissed.
     await page.waitForTimeout(6000);
     await expect(toast).toBeVisible();
-    await expect(toast.getByRole("button", { name: "Close toast" })).toBeVisible();
+    await expect(toast.getByRole("button", { name: "Close", exact: true })).toBeVisible();
     // No date, so the link leads to the posts waiting for approval.
     await toast.getByRole("button", { name: "Show in posts", exact: true }).click();
     await expect(page).toHaveURL(/\/publications\?tab=pending/);
@@ -152,7 +153,8 @@ test.describe("send for approval", () => {
 
   test("a dated draft links to its day in the calendar", async ({ page, request }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const { editor, workspace } = await setup(request);
+    const { editor, workspace, clientEmail } = await setup(request);
+    execute(`UPDATE users SET display_name='Jana Kováčová' WHERE email='${clientEmail}';`);
     await authenticatePage(page, editor.token);
     await page.goto(`/?workspace_id=${workspace.id}`);
     await page.getByRole("textbox", { name: "Post text", exact: true }).fill("Dated draft");
@@ -167,6 +169,7 @@ test.describe("send for approval", () => {
       .getByRole("button", { name: "Send for approval", exact: true })
       .click();
     const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Sent for approval" });
+    await expect(toast).toContainText("To client Jana Kováčová (Comm).");
     await toast.getByRole("button", { name: "Show in calendar", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/calendar\\?date=${day}&highlight=${id}`));
   });

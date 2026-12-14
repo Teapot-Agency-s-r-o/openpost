@@ -177,7 +177,7 @@ test.describe("ideate", () => {
     const ownerReview = page.getByRole("dialog", { name: "Send for approval", exact: true });
     await expect(
       ownerReview.getByRole("button", { name: "Choose a client", exact: true }),
-    ).toContainText(clientEmail);
+    ).toContainText("Client 1");
     await ownerReview.getByRole("button", { name: "Send for approval", exact: true }).click();
     await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();
     await expect(ownerReview).toBeHidden();

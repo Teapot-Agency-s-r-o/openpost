@@ -8170,5 +8170,8 @@
 	"review_send_success_title": "Odoslané na schválenie",
 	"review_send_success_client": "Klientovi {name}.",
 	"review_send_show_calendar": "Zobraziť v kalendári",
-	"review_send_show_posts": "Zobraziť v príspevkoch"
+	"review_send_show_posts": "Zobraziť v príspevkoch",
+	"review_send_success_client_group": "Klientovi {name} ({group}).",
+	"review_send_success_generic": "Klientovi.",
+	"review_send_client_fallback": "Klient {number}"
 }
