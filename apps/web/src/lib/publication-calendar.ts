@@ -47,6 +47,21 @@ export function publicationCalendarOccurrence(publication: CalendarPublication):
 	return null;
 }
 
+/**
+ * Occurrence for the calendar that shows every post with a date, whatever its
+ * status. A draft, a post in review and a failed post sit on the day saved in
+ * `scheduled_at`; that date never queues them for delivery. Published posts
+ * keep the recorded run. Posts without a date have no occurrence and go to the
+ * undated panel instead.
+ *
+ * Server parity: `activity_bucket=all` with a calendar range in
+ * `publicationCalendarOccurrenceSQL`.
+ */
+export function publicationPlannedOccurrence(publication: CalendarPublication): string | null {
+	if (publication.status === 'published') return publicationCalendarOccurrence(publication);
+	return publication.scheduled_at || null;
+}
+
 export function publicationActivityOccurrence(publication: CalendarPublication): string {
 	const planned = publicationCalendarOccurrence(publication);
 	if (planned) return planned;

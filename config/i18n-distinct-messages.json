@@ -309,6 +309,7 @@
   "Width": ["image_editor_width", "video_editor_audio_eq_band_width"],
   "Workspace": ["settings_audit_workspace", "settings_workspace", "theme_token_workspace"],
   "You": ["settings_group_you", "templates_you"],
+  "Recently used": ["media_recently_used", "client_memory_recent"],
   "{count} channels": [
     "picker_tree_channels_few",
     "picker_tree_channels_other",

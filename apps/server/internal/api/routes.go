@@ -343,6 +343,7 @@ func RegisterHumaRoutes(api huma.API, deps RouteDeps) {
 	handlers.NewVideoProjectHandler(deps.DB, deps.Authenticator, deps.MediaStorage).RegisterRoutes(api)
 	handlers.NewEditorAgentHandler(deps.DB, deps.Authenticator).RegisterRoutes(api)
 	handlers.NewEditorPreferencesHandler(deps.DB, deps.Authenticator).RegisterRoutes(api)
+	handlers.NewUserPreferencesHandler(deps.DB, deps.Authenticator).RegisterRoutes(api)
 	handlers.NewEditorAgentAssistantHandler(deps.DB, deps.Authenticator, deps.Entitlement, deps.EditorAgentGenerator, deps.EditorAgentModel, deps.Edition).RegisterRoutes(api)
 	handlers.NewRepostHandler(deps.DB, deps.RepostService, deps.Authenticator).RegisterRoutes(api)
 	commentHandler := handlers.NewCommentHandler(deps.DB, deps.Authenticator, deps.Providers, deps.TokenEncryptor)

@@ -114,6 +114,7 @@ type ListPublicationsInput struct {
 	CreatedBefore    string `query:"created_before" doc:"Include publications created before this RFC3339 timestamp"`
 	CalendarFrom     string `query:"calendar_from" doc:"Include calendar occurrences at or after this RFC3339 timestamp"`
 	CalendarBefore   string `query:"calendar_before" doc:"Include calendar occurrences before this RFC3339 timestamp"`
+	Unscheduled      bool   `query:"unscheduled" doc:"Keep only posts that have no scheduled date"`
 	Limit            int    `query:"limit" doc:"Limit, default 50"`
 	Offset           int    `query:"offset" doc:"Offset"`
 }

@@ -127,3 +127,87 @@ func TestPublicationListFiltersByBucketReviewStateAndDestination(t *testing.T) {
 	_, err = handler.listPublicationsPage(context.Background(), &ListPublicationsInput{WorkspaceID: "workspace-1", ReviewState: "bogus"}, "")
 	require.Error(t, err)
 }
+
+func TestPublicationCalendarRangeShowsEveryDatedStatusOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+	db := createHandlerTestDB(t, (*models.Publication)(nil), (*models.Rendition)(nil))
+	createdAt := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+	day := time.Date(2026, time.December, 14, 9, 0, 0, 0, time.UTC)
+	seedFKWorkspace(t, db, "workspace-1", "", "user-1")
+	publication := func(id, status, reviewState string, scheduledAt time.Time) models.Publication {
+		return models.Publication{
+			ID: id, WorkspaceID: "workspace-1", CreatedByID: "user-1", Title: id,
+			ContentProfile: models.ContentProfileShortText, SourceText: id, SourceContent: id,
+			Status: status, ReviewState: reviewState, ScheduledAt: scheduledAt,
+			CreatedAt: createdAt, UpdatedAt: createdAt,
+		}
+	}
+	dismissed := publication("failed-dismissed", models.PublicationStatusFailed, "", day)
+	dismissed.FailureDismissedAt = createdAt.Add(time.Hour)
+	publications := []models.Publication{
+		publication("draft-dated", models.PublicationStatusDraft, "", day),
+		publication("draft-pending", models.PublicationStatusDraft, "pending", day.Add(time.Hour)),
+		publication("draft-approved", models.PublicationStatusDraft, "approved", day.Add(2*time.Hour)),
+		publication("draft-changes", models.PublicationStatusDraft, "changes_requested", day.Add(3*time.Hour)),
+		publication("scheduled", models.PublicationStatusScheduled, "", day.Add(4*time.Hour)),
+		publication("published", models.PublicationStatusPublished, "", day.Add(5*time.Hour)),
+		publication("failed", models.PublicationStatusFailed, "", day.Add(6*time.Hour)),
+		publication("draft-undated", models.PublicationStatusDraft, "", time.Time{}),
+		publication("draft-outside", models.PublicationStatusDraft, "", day.AddDate(0, 0, 40)),
+		dismissed,
+	}
+	_, err := db.NewInsert().Model(&publications).Exec(context.Background())
+	require.NoError(t, err)
+	handler := &PublicationHandler{db: db}
+	ids := func(input ListPublicationsInput) []string {
+		input.WorkspaceID = "workspace-1"
+		page, err := handler.listPublicationsPage(context.Background(), &input, "")
+		require.NoError(t, err)
+		out := make([]string, 0, len(page.Body))
+		for _, item := range page.Body {
+			out = append(out, item.ID)
+		}
+		return out
+	}
+	from := day.Add(-24 * time.Hour).Format(time.RFC3339)
+	before := day.Add(24 * time.Hour).Format(time.RFC3339)
+
+	// Without a bucket the calendar keeps its original contract.
+	require.Equal(t, []string{"scheduled", "published"}, ids(ListPublicationsInput{CalendarFrom: from, CalendarBefore: before}))
+	// Asking for every bucket returns each status that has a date, in date order,
+	// without undated posts, posts outside the range or dismissed failures.
+	require.Equal(t,
+		[]string{"draft-dated", "draft-pending", "draft-approved", "draft-changes", "scheduled", "published", "failed"},
+		ids(ListPublicationsInput{CalendarFrom: from, CalendarBefore: before, ActivityBucket: "all"}),
+	)
+	// The undated side panel lists drafts that have no date.
+	require.Equal(t, []string{"draft-undated"}, ids(ListPublicationsInput{ActivityBucket: "draft", Unscheduled: true}))
+}
+
+func TestPublicationDraftDateKeepsStatusAndQueuesNothing(t *testing.T) {
+	t.Parallel()
+	srv := newMCPTestServer(t)
+	ctx := context.Background()
+	handler := srv.handler.publicationHandler()
+	draft, err := handler.publicationApplication().Create(ctx, "user-1", CreatePublicationBody{
+		WorkspaceID: "ws-1", ContentProfile: models.ContentProfileShortText,
+		SourceText: "Undated idea", SocialAccountIDs: []string{"account-1"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, models.PublicationStatusDraft, draft.Status)
+	require.Empty(t, draft.ScheduledAt)
+
+	day := time.Now().UTC().Add(72 * time.Hour).Truncate(time.Second)
+	require.NoError(t, handler.publicationApplication().Update(ctx, "user-1", draft.ID, PublicationUpdateBody{
+		ExpectedRevision: draft.Revision, ScheduledAt: &day,
+	}))
+
+	var stored models.Publication
+	require.NoError(t, srv.db.NewSelect().Model(&stored).Where("id = ?", draft.ID).Scan(ctx))
+	require.Equal(t, models.PublicationStatusDraft, stored.Status, "giving a draft a date must not schedule it")
+	require.True(t, stored.ScheduledAt.Equal(day))
+	require.True(t, stored.ActualRunAt.IsZero())
+	jobs, err := srv.db.NewSelect().Model((*models.Job)(nil)).Where("scope_id = ? OR payload::text LIKE ?", draft.ID, "%"+draft.ID+"%").Count(ctx)
+	require.NoError(t, err)
+	require.Zero(t, jobs, "a dated draft must not create a publish job")
+}

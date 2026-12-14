@@ -34,6 +34,10 @@
 		extra?: Snippet;
 		/** Statuses offered by the status filter; defaults to all of them. */
 		statusOptions?: readonly OverviewStatus[];
+		/** Clients worked with lately, newest first; listed right after "all clients". */
+		recentClientIds?: string[];
+		/** Called when the person picks clients here, to remember the choice. */
+		onclientschange?: (clientIds: string[]) => void;
 		/** Count of active filters the page keeps outside this component. */
 		extraActiveCount?: number;
 		onclear: () => void;
@@ -50,6 +54,8 @@
 		extra,
 		statusOptions = overviewStatuses,
 		extraActiveCount = 0,
+		recentClientIds = [],
+		onclientschange,
 		onclear,
 		class: className
 	}: Props = $props();
@@ -73,8 +79,20 @@
 				: m.overview_clients_count({ count: selectedClients.length })
 	);
 
+	const recentClients = $derived(
+		recentClientIds.flatMap((id) => clients.filter((client) => client.value === id))
+	);
+	const otherClients = $derived(
+		clients.filter((client) => !recentClients.some((recent) => recent.value === client.value))
+	);
+
+	function setClients(next: string[]) {
+		clientIds = next;
+		onclientschange?.(next);
+	}
+
 	function toggleClient(id: string, checked: boolean) {
-		clientIds = checked ? [...clientIds, id] : clientIds.filter((candidate) => candidate !== id);
+		setClients(checked ? [...clientIds, id] : clientIds.filter((candidate) => candidate !== id));
 	}
 </script>
 
@@ -134,12 +152,33 @@
 					<DropdownMenu.CheckboxItem
 						checked={clientIds.length === 0}
 						closeOnSelect={false}
-						onCheckedChange={() => (clientIds = [])}
+						onCheckedChange={() => setClients([])}
 					>
 						{m.overview_all_clients()}
 					</DropdownMenu.CheckboxItem>
 					<DropdownMenu.Separator />
-					{#each clients as client (client.value)}
+					{#if recentClients.length > 0}
+						<DropdownMenu.Label class="text-xs font-medium text-muted-foreground"
+							>{m.client_memory_recent()}</DropdownMenu.Label
+						>
+						{#each recentClients as client (client.value)}
+							<DropdownMenu.CheckboxItem
+								checked={clientIds.includes(client.value)}
+								closeOnSelect={false}
+								data-recent-client
+								onCheckedChange={(checked) => toggleClient(client.value, checked)}
+							>
+								<span class="truncate">{client.label}</span>
+							</DropdownMenu.CheckboxItem>
+						{/each}
+						{#if otherClients.length > 0}
+							<DropdownMenu.Separator />
+							<DropdownMenu.Label class="text-xs font-medium text-muted-foreground"
+								>{m.client_memory_others()}</DropdownMenu.Label
+							>
+						{/if}
+					{/if}
+					{#each otherClients as client (client.value)}
 						<DropdownMenu.CheckboxItem
 							checked={clientIds.includes(client.value)}
 							closeOnSelect={false}
@@ -183,7 +222,11 @@
 					<fieldset class="space-y-1">
 						<legend class="text-xs font-medium text-muted-foreground">{m.overview_client()}</legend>
 						<div class="divide-y rounded-lg border">
-							{#each clients as client (client.value)}
+							<Label class="flex min-h-11 items-center gap-3 px-3 text-sm font-normal">
+								<Checkbox checked={clientIds.length === 0} onCheckedChange={() => setClients([])} />
+								<span class="truncate">{m.overview_all_clients()}</span>
+							</Label>
+							{#each [...recentClients, ...otherClients] as client (client.value)}
 								<Label class="flex min-h-11 items-center gap-3 px-3 text-sm font-normal">
 									<Checkbox
 										checked={clientIds.includes(client.value)}

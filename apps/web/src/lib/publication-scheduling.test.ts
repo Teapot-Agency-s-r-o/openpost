@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
 	publicationActivityOccurrence,
 	publicationCalendarDayKey,
-	publicationCalendarOccurrence
+	publicationCalendarOccurrence,
+	publicationPlannedOccurrence
 } from './publication-calendar';
 import { CalendarDate } from '@internationalized/date';
 import {
@@ -19,6 +20,22 @@ import createClient from 'openapi-fetch';
 import { createSchedulingQueryAPI } from './query/scheduling';
 
 describe('publication occurrence selection', () => {
+	it('places a dated post of any status on its date and leaves undated posts out of the calendar', () => {
+		for (const status of ['draft', 'ready', 'scheduled', 'publishing', 'failed']) {
+			expect(publicationPlannedOccurrence({ status, scheduled_at: '2026-12-14T08:00:00Z' })).toBe(
+				'2026-12-14T08:00:00Z'
+			);
+			expect(publicationPlannedOccurrence({ status })).toBeNull();
+		}
+		expect(
+			publicationPlannedOccurrence({
+				status: 'published',
+				scheduled_at: '2026-12-14T08:00:00Z',
+				actual_run_at: '2026-12-14T08:03:00Z'
+			})
+		).toBe('2026-12-14T08:03:00Z');
+	});
+
 	it('shows the authored schedule for a scheduled post with a jittered dispatch time', () => {
 		const publication = {
 			status: 'scheduled',
@@ -312,6 +329,8 @@ describe('loading a scheduling range', () => {
 					createdBefore: '',
 					calendarFrom: '2026-09-01T00:00:00Z',
 					calendarBefore: '2026-10-01T00:00:00Z',
+					activityBucket: 'all',
+					unscheduled: false,
 					limit: 200,
 					allPages: true
 				},
@@ -330,6 +349,7 @@ describe('loading a scheduling range', () => {
 				workspace_id: 'workspace-1',
 				calendar_from: '2026-09-01T00:00:00Z',
 				calendar_before: '2026-10-01T00:00:00Z',
+				activity_bucket: 'all',
 				limit: '200',
 				offset: '0'
 			});
@@ -359,6 +379,8 @@ describe('loading a scheduling range', () => {
 					createdBefore: '',
 					calendarFrom: '',
 					calendarBefore: '',
+					activityBucket: '',
+					unscheduled: true,
 					limit: 50,
 					allPages: false
 				},
@@ -367,6 +389,10 @@ describe('loading a scheduling range', () => {
 
 			expect(result.map((publication) => publication.id)).toEqual(['publication-1']);
 			expect(fetcher).toHaveBeenCalledTimes(1);
+			const firstCall = fetcher.mock.calls[0] as unknown as [Request];
+			const sent = new URL(firstCall[0].url).searchParams;
+			expect(sent.get('unscheduled')).toBe('true');
+			expect(sent.has('activity_bucket')).toBe(false);
 		});
 	});
 });

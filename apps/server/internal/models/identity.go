@@ -18,6 +18,7 @@ type User struct {
 	PublicProfile               bool      `bun:"public_profile_enabled,notnull,default:false" json:"public_profile_enabled"`
 	PublicProfileVisibilityJSON string    `bun:"public_profile_visibility_json,notnull,default:'null'" json:"-"`
 	ComposerExperience          string    `bun:"composer_experience,notnull,default:'specialized'" json:"composer_experience"`
+	UIPreferencesJSON           string    `bun:"ui_preferences_json,notnull,default:'{}'" json:"-"`
 	PasswordHash                string    `bun:",nullzero" json:"-"`
 	IsAdmin                     bool      `bun:",notnull,default:false" json:"is_admin"`
 	IsBreakGlass                bool      `bun:"is_break_glass,notnull,default:false" json:"is_break_glass"`

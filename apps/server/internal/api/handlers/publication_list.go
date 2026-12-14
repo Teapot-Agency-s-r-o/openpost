@@ -218,14 +218,23 @@ func publicationListQuery(
 		query = query.Where("publication.created_at < ?", ranges.createdBefore)
 	}
 	if !ranges.calendarFrom.IsZero() {
-		query = query.
-			Where("publication.status IN (?)", bun.List([]string{
+		// Without a bucket the calendar keeps its original contract: queued and
+		// published posts only. activity_bucket=all asks for every status that
+		// has a date, so drafts, posts in review and failed posts show too; a
+		// draft's date is its scheduled_at, which never queues it for delivery.
+		if input.ActivityBucket != "all" {
+			query = query.Where("publication.status IN (?)", bun.List([]string{
 				models.PublicationStatusScheduled,
 				models.PublicationStatusPublishing,
 				models.PublicationStatusPublished,
-			})).
+			}))
+		}
+		query = query.
 			Where(publicationCalendarOccurrenceSQL+" >= ?", ranges.calendarFrom).
 			Where(publicationCalendarOccurrenceSQL+" < ?", ranges.calendarBefore)
+	}
+	if input.Unscheduled {
+		query = query.Where("publication.scheduled_at IS NULL")
 	}
 	return query
 }

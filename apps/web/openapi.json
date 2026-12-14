@@ -26610,6 +26610,28 @@
 				"required": ["organization_id", "expected_revision", "name", "manifest"],
 				"type": "object"
 			},
+			"UpdateUserPreferencesInputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/UpdateUserPreferencesInputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"client_ids": {
+						"description": "Client groups to remember as the current selection; empty means all clients",
+						"items": {
+							"type": "string"
+						},
+						"maxItems": 20,
+						"type": ["array", "null"]
+					}
+				},
+				"required": ["client_ids"],
+				"type": "object"
+			},
 			"UpdateVoiceProfileInputBody": {
 				"additionalProperties": false,
 				"properties": {
@@ -26968,6 +26990,34 @@
 					"payload_json",
 					"created_at"
 				],
+				"type": "object"
+			},
+			"UserPreferences": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/UserPreferences.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"client_ids": {
+						"description": "Client groups the person last selected; empty means all clients",
+						"items": {
+							"type": "string"
+						},
+						"type": ["array", "null"]
+					},
+					"recent_client_ids": {
+						"description": "Client groups the person worked with most recently, newest first",
+						"items": {
+							"type": "string"
+						},
+						"type": ["array", "null"]
+					}
+				},
+				"required": ["client_ids", "recent_client_ids"],
 				"type": "object"
 			},
 			"UserProfile": {
@@ -55924,6 +55974,16 @@
 						}
 					},
 					{
+						"description": "Keep only posts that have no scheduled date",
+						"explode": false,
+						"in": "query",
+						"name": "unscheduled",
+						"schema": {
+							"description": "Keep only posts that have no scheduled date",
+							"type": "boolean"
+						}
+					},
+					{
 						"description": "Limit, default 50",
 						"explode": false,
 						"in": "query",
@@ -62953,6 +63013,119 @@
 				},
 				"summary": "Roll back as a new immutable revision",
 				"tags": ["Organization Themes"]
+			}
+		},
+		"/user/preferences": {
+			"get": {
+				"operationId": "get-user-preferences",
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/UserPreferences"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Get the signed-in person's saved interface preferences",
+				"tags": ["Auth"],
+				"x-openpost-automation": {
+					"access": "read",
+					"effect": "query",
+					"exposure": "disabled",
+					"idempotency": "none",
+					"retry": "transient"
+				}
+			},
+			"put": {
+				"operationId": "update-user-preferences",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateUserPreferencesInputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/UserPreferences"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Remember which clients the signed-in person last selected",
+				"tags": ["Auth"]
 			}
 		},
 		"/version": {

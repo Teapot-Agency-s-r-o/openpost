@@ -14,7 +14,6 @@
 	import { showToast } from '#lib/toast.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Textarea } from '#lib/components/ui/textarea/index.ts';
 	import AppSelect from '#lib/components/app-select.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import { ThemeIcon } from '#lib/themes/icons/index.ts';
@@ -45,8 +44,7 @@
 		busy = $state(false),
 		error = $state(''),
 		blockedId = $state(''),
-		reviewerId = $state(''),
-		note = $state('');
+		reviewerId = $state('');
 	const team = createQuery(() => workspaceTeamQueryOptions(workspaceSettingsQueryAPI, workspaceId));
 	const clients = $derived(
 		(team.data?.members ?? []).filter(
@@ -87,7 +85,8 @@
 				body: {
 					workspace_id: workspaceId,
 					reviewer_id: reviewer.user_id,
-					note,
+					// Sending for approval carries no message; the server accepts an empty note.
+					note: '',
 					publications: batch
 				}
 			});
@@ -115,7 +114,6 @@
 					queryKey: publicationReviewKeys.list(workspaceId, id)
 				});
 			open = false;
-			note = '';
 			onSent();
 			showToast(
 				ids.length === 1
@@ -209,9 +207,6 @@
 					placeholder={m.review_client()}
 					disabled={busy}
 				/>
-				<label class="grid gap-2 text-sm"
-					>{m.review_note()}<Textarea bind:value={note} maxlength={4000} disabled={busy} /></label
-				>
 				<Button
 					type="submit"
 					class="justify-self-start"
