@@ -1,0 +1,50 @@
+# Teapot: daily check for a new upstream OpenPost release.
+# Opens one issue per new release in this fork (label: upstream-release).
+# The Mac mini job picks open issues up and handles the upgrade.
+name: Teapot upstream watch
+
+on:
+  schedule:
+    - cron: "23 4 * * *" # daily, ~05:23 CET
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: teapot-upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: github.repository == 'Teapot-Agency-s-r-o/openpost'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM: getopenpost/openpost
+    steps:
+      - name: Ensure label exists
+        run: |
+          gh label create upstream-release --repo "$GITHUB_REPOSITORY" \
+            --color 3BC1CA --description "New upstream OpenPost release to evaluate" 2>/dev/null || true
+      - name: Open an issue for a new release
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --repo "$UPSTREAM" --json tagName --jq .tagName)
+          [ -n "$tag" ] || { echo "no release found"; exit 0; }
+          title="Upstream OpenPost $tag"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --label upstream-release --state all \
+            --search "\"$title\" in:title" --json title --jq "map(select(.title == \"$title\")) | length")
+          if [ "$existing" != "0" ]; then echo "already tracked: $tag"; exit 0; fi
+          url=$(gh release view "$tag" --repo "$UPSTREAM" --json url --jq .url)
+          published=$(gh release view "$tag" --repo "$UPSTREAM" --json publishedAt --jq .publishedAt)
+          {
+            echo "New upstream release **$tag** (published $published)."
+            echo
+            echo "Release: $url"
+            echo
+            echo "The Teapot upgrade job on the Mac mini evaluates it, ports our changes, tests and deploys if every gate passes. It comments here and closes this issue when done."
+          } > body.md
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label upstream-release --body-file body.md
