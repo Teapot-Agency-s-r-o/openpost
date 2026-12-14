@@ -587,14 +587,17 @@
 	// Below the side preview's width the form and the preview share one column and a switch picks which shows.
 	let composerPane = $state<'edit' | 'preview' | 'comm'>('edit');
 
-	// On phones a toast rises above the bottom action bar as well as the bottom navigation.
+	// Toasts rise above the bottom action bar (and, on phones, the bottom navigation).
 	let actionBarHeight = $state(0);
 	$effect(() => {
-		if (!actionBarHeight || !window.matchMedia('(max-width: 47.999rem)').matches) return;
+		if (!actionBarHeight) return;
 		const root = document.documentElement;
+		const phone = window.matchMedia('(max-width: 47.999rem)').matches;
 		root.style.setProperty(
 			'--toast-bottom-clearance',
-			`calc(3.5rem + env(safe-area-inset-bottom) + ${actionBarHeight + 8}px)`
+			phone
+				? `calc(3.5rem + env(safe-area-inset-bottom) + ${actionBarHeight + 8}px)`
+				: `${actionBarHeight}px`
 		);
 		return () => root.style.removeProperty('--toast-bottom-clearance');
 	});

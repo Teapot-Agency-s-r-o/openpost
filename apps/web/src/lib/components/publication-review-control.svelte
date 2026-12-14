@@ -25,7 +25,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
-	import { showCustomToast } from '#lib/toast.ts';
+	import { dismissToast, showCustomToast } from '#lib/toast.ts';
 	import ReviewSentToast from './review-sent-toast.svelte';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { reviewSentLink } from './compose/review-sent-link';
@@ -183,6 +183,8 @@
 				? m.review_send_success_client_group({ name: clientName, group })
 				: m.review_send_success_client({ name: clientName })
 			: m.review_send_success_generic();
+		// Earlier notices such as "Draft saved" would stack behind this one.
+		dismissToast();
 		showCustomToast(
 			ReviewSentToast,
 			{
