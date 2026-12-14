@@ -555,8 +555,8 @@
 		const workspaceKey = workspaceCtx.settingsReady ? `${viewerWorkspaceId}|${viewerTimeZone}` : '';
 		if (workspaceKey && workspaceKey !== initializedCalendarWorkspace) {
 			initializedCalendarWorkspace = workspaceKey;
-			// A link from the composer keeps the week it asked for.
-			if (!untrack(() => highlightId))
+			// A link with a date (with or without a highlighted post) keeps the week it asked for.
+			if (!untrack(() => highlightId) && !untrack(() => handledLink))
 				currentMonth = startOfMonth(workspaceTodayDate(viewerTimeZone));
 		}
 	});
@@ -743,7 +743,10 @@
 	}
 
 	function publicationToUndatedItem(publication: Publication): CalendarItem {
-		return { ...calendarItemFor(publication, ''), undated: true, movable: true };
+		const item = calendarItemFor(publication, '');
+		// Only a real draft may be dated here. A post sent for review keeps the
+		// "time decided later" the client was shown.
+		return { ...item, undated: true, movable: item.overview === 'draft' };
 	}
 
 	function calendarItemFor(publication: Publication, occursAt: string): CalendarItem {
@@ -1243,6 +1246,10 @@
 	async function assignDateToDraft(item: CalendarItem, targetDate: Date, hour?: number) {
 		const publication = item.publication;
 		if (!publication || reschedulingKey) return;
+		if (!item.movable) {
+			errorMessage = m.calendar_undated_locked_error();
+			return;
+		}
 		const time = draftTimeFor(targetDate, hour);
 		const nextScheduledAt = time
 			? workspaceScheduleToISO(calendarDate(targetDate), time, viewerTimeZone)
@@ -1543,10 +1550,32 @@
 	}
 
 	function onUndatedDragStart(event: DragEvent, item: CalendarItem) {
+		if (!item.movable) {
+			event.preventDefault();
+			return;
+		}
 		onDragStart(event, item);
 	}
 
+	/** Why a post in the undated panel cannot be given a day; empty for a real draft. */
+	function undatedLockedLabel(item: CalendarItem) {
+		if (item.movable) return '';
+		switch (item.overview) {
+			case 'approved':
+				return m.calendar_undated_locked_approved();
+			case 'changes':
+				return m.calendar_undated_locked_changes();
+			default:
+				return m.calendar_undated_locked_pending();
+		}
+	}
+
 	function pickUndated(item: CalendarItem) {
+		if (!item.movable) {
+			pickedUndatedKey = '';
+			errorMessage = m.calendar_undated_locked_error();
+			return;
+		}
 		pickedUndatedKey = pickedUndatedKey === item.key ? '' : item.key;
 	}
 
@@ -1585,10 +1614,13 @@
 						>{channelCode(platform)}</span
 					>
 				{/each}
-				<span
-					>{overviewStatusLabel(item.overview)} · {m.calendar_undated_title().toLowerCase()}</span
-				>
 			</span>
+			<span class="flex">
+				<OverviewStatusBadge status={item.overview} />
+			</span>
+			{#if selectable && !item.movable}
+				<span class="text-xs text-muted-foreground">{undatedLockedLabel(item)}</span>
+			{/if}
 		</span>
 		{#if selectable && pickedUndatedKey === item.key}
 			<span class="sr-only">✓</span>
@@ -2713,11 +2745,14 @@
 								{#each undatedItems as item (item.key)}
 									<button
 										type="button"
-										draggable="true"
+										draggable={item.movable}
 										data-testid="calendar-undated-card"
 										data-status={item.overview}
+										data-movable={item.movable}
+										title={undatedLockedLabel(item) || undefined}
 										class={cn(
-											'flex cursor-grab flex-col rounded-md p-2 text-start transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing',
+											'flex shrink-0 flex-col rounded-md p-2 text-start transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+											item.movable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
 											calendarCardClass(item.overview),
 											draggingKey === item.key && 'opacity-50',
 											reschedulingKey === item.key && 'pointer-events-none opacity-60'
@@ -2885,9 +2920,11 @@
 				<button
 					type="button"
 					data-testid="calendar-undated-sheet-card"
+					data-movable={item.movable}
 					aria-pressed={pickedUndatedKey === item.key}
+					title={undatedLockedLabel(item) || undefined}
 					class={cn(
-						'flex min-h-11 flex-col rounded-md p-3 text-start transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+						'flex min-h-11 shrink-0 flex-col rounded-md p-3 text-start transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
 						calendarCardClass(item.overview),
 						pickedUndatedKey === item.key && 'ring-2 ring-primary'
 					)}

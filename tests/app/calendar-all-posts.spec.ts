@@ -284,6 +284,127 @@ test.describe("calendar with every post", () => {
       .toBe(`draft|${futureDay()}`);
     await expect(page.getByTestId("calendar-undated-open")).toContainText("1");
   });
+
+  /** An undated post that was sent to the client, as the "time decided later" review leaves it. */
+  async function addUndatedInReview(
+    request: APIRequestContext,
+    fx: Awaited<ReturnType<typeof fixture>>,
+    title: string,
+    state: "pending" | "approved" | "changes_requested",
+  ) {
+    const account = execute(
+      `SELECT id FROM social_accounts WHERE workspace_id='${fx.workspace.id}' AND platform='facebook' LIMIT 1;`,
+    );
+    const created = await request.post("/api/v1/publications", {
+      headers: { Authorization: `Bearer ${fx.owner.token}` },
+      data: {
+        workspace_id: fx.workspace.id,
+        title,
+        content_profile: "short_text",
+        source_text: title,
+        segments: [{ body: title }],
+        renditions: [{ social_account_id: account }],
+      },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const { id } = await created.json();
+    execute(`UPDATE publications SET status='draft', review_state='${state}' WHERE id='${id}';`);
+    return id as string;
+  }
+
+  test("an undated post sent for review cannot be given a day by dragging", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const fx = await fixture(request);
+    const pendingId = await addUndatedInReview(request, fx, "Undated pending", "pending");
+    await addUndatedInReview(request, fx, "Undated approved", "approved");
+    await authenticatePage(page, fx.owner.token);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/calendar");
+    const panel = page.getByTestId("calendar-undated-panel");
+    await expect(panel.getByTestId("calendar-undated-card")).toHaveCount(4);
+    await expect(panel).toContainText("Posts without a date");
+
+    const pending = panel.getByTestId("calendar-undated-card").filter({ hasText: "Undated pending" });
+    await expect(pending).toHaveAttribute("draggable", "false");
+    await expect(pending).toHaveAttribute("title", "Awaiting approval – cannot be moved");
+    await expect(pending).toContainText("Awaiting client approval");
+    const approved = panel
+      .getByTestId("calendar-undated-card")
+      .filter({ hasText: "Undated approved" });
+    await expect(approved).toHaveAttribute("title", "Approved – cannot be moved");
+    const idea = panel.getByTestId("calendar-undated-card").filter({ hasText: "Undated Alpha idea" });
+    await expect(idea).toHaveAttribute("draggable", "true");
+    await expect(idea).toContainText("Draft");
+
+    // Even a forged drop of that post onto a day is refused with a message and saves nothing.
+    await page.getByRole("button", { name: "Next month" }).click();
+    const transfer = await page.evaluateHandle((key) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", key);
+      return data;
+    }, `publication:${pendingId}`);
+    const day = page.locator(`[data-calendar-day="${futureDay()}"]`);
+    await day.dispatchEvent("dragover", { dataTransfer: transfer });
+    await day.dispatchEvent("drop", { dataTransfer: transfer });
+    await expect(page.getByText("cannot be given a date from the calendar")).toBeVisible();
+    expect(execute(`SELECT scheduled_at IS NULL FROM publications WHERE id='${pendingId}';`)).toBe(
+      "t",
+    );
+  });
+
+  test("on a phone a post in review cannot be picked and the sheet cards do not overlap", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const fx = await fixture(request);
+    const pendingId = await addUndatedInReview(request, fx, "Undated pending", "pending");
+    await authenticatePage(page, fx.owner.token);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/calendar");
+    await page.getByTestId("calendar-undated-open").click();
+    const sheet = page.getByTestId("calendar-undated-sheet");
+    const cards = sheet.getByTestId("calendar-undated-sheet-card");
+    await expect(cards).toHaveCount(3);
+    const boxes = await cards.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        return { top: box.top, bottom: box.bottom, overflow: node.scrollHeight > node.clientHeight + 1 };
+      }),
+    );
+    for (let index = 1; index < boxes.length; index += 1) {
+      expect(boxes[index].top).toBeGreaterThanOrEqual(boxes[index - 1].bottom - 0.5);
+    }
+    expect(boxes.some((box) => box.overflow)).toBe(false);
+    const pending = cards.filter({ hasText: "Undated pending" });
+    await expect(pending).toContainText("Awaiting approval – cannot be moved");
+    await pending.click();
+    await expect(sheet.getByTestId("calendar-pick-day")).toBeDisabled();
+    expect(execute(`SELECT scheduled_at IS NULL FROM publications WHERE id='${pendingId}';`)).toBe(
+      "t",
+    );
+  });
+
+  test("a calendar link with a date and no highlighted post still opens that week", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+    await page.clock.setFixedTime(new Date("2026-10-01T12:00:00Z"));
+    const { owner } = await fixture(request);
+    await authenticatePage(page, owner.token);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/calendar?date=2026-12-09");
+    await expect(page.getByRole("button", { name: "Week", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.locator('[data-calendar-day="2026-12-09"]').first()).toBeAttached();
+    await expect(page.locator('[data-calendar-day="2026-10-07"]')).toHaveCount(0);
+  });
 });
 
 test("a link from the composer opens the week and rings the post, even when a filter hides it", async ({

@@ -231,6 +231,7 @@
   "Search media": ["image_editor_search_media", "media_search_filename_alt"],
   "Select": ["image_editor_select", "theme_token_component_select", "video_editor_tool_select"],
   "Sent": ["messages_sent_status", "settings_invitation_status_sent"],
+  "Share": ["chart_share", "preview_action_share"],
   "Shape": [
     "image_ai_shape",
     "image_editor_shape_kind",
