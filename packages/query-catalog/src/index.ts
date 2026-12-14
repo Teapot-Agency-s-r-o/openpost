@@ -48,6 +48,7 @@ export * from "./analytics-overview";
 
 export * from "./image-generation";
 
+export * from "./publication-messages";
 export * from "./publication-reviews";
 
 export * from "./inbox-updates";

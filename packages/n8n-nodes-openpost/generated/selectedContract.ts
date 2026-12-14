@@ -1018,6 +1018,18 @@ export const selectedContract = {
           },
           {
             in: "query",
+            name: "social_account_ids",
+            required: false,
+            type: "string",
+          },
+          {
+            in: "query",
+            name: "review_state",
+            required: false,
+            type: "string",
+          },
+          {
+            in: "query",
             name: "search",
             required: false,
             type: "string",
@@ -2192,7 +2204,7 @@ export const selectedContract = {
       synthetic: false,
     },
   ],
-  checksum: "e05dbdad4d0745a33728019ac841b94975ecf7ed0fa04caa38f4025bea58b510",
+  checksum: "2fe655992678cfca04c54e73192c6d17123dd21b70e90905af4d6c0e2362cb2e",
   findings: [],
   generatedAt: "1970-01-01T00:00:00.000Z",
   source: {

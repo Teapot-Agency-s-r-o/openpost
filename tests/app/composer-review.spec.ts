@@ -52,7 +52,7 @@ test("saves and sends the latest composer draft to a client before scheduling", 
     .getByRole("textbox", { name: "Post text", exact: true })
     .fill("Review this new draft");
   await composer.getByRole("button", { name: "Send for approval", exact: true }).click();
-  const review = page.getByRole("dialog", { name: "Client review" });
+  const review = page.getByRole("dialog", { name: "Send for approval", exact: true });
   await expect(review.getByText(/Draft save unavailable for this test/)).toBeVisible();
   expect(writes).toEqual(["/api/v1/publications"]);
   failCreate = false;
@@ -113,8 +113,9 @@ test("saves and sends the latest composer draft to a client before scheduling", 
   await expect(review.getByRole("button", { name: "Choose a client", exact: true })).toContainText(
     clientEmail,
   );
-  await review.getByRole("button", { name: "Send to client", exact: true }).click();
-  await expect(review.getByText("Awaiting client approval", { exact: true })).toBeVisible();
+  await review.getByRole("button", { name: "Send for approval", exact: true }).click();
+  await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();
+  await expect(review).toBeHidden();
   expect(heldDraftWrites).toHaveLength(1);
   expect(writes).toEqual(["/api/v1/publications", "/api/v1/publications", `${detailPath}/reviews`]);
   const pending = await request.get(detailPath, { headers });

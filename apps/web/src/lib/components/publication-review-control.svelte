@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { createQuery } from '@tanstack/svelte-query';
 	import {
 		publicationReviewsQueryOptions,
@@ -24,6 +25,9 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
+	import { showToast } from '#lib/toast.ts';
+	import { resolveAppPath } from '#lib/app-path.ts';
+	import { reviewSentLink } from './compose/review-sent-link';
 	import AppSelect from './app-select.svelte';
 	import InlineNotice from './inline-notice.svelte';
 	import PublicationReviewPreview from './publication-review-preview.svelte';
@@ -54,7 +58,6 @@
 		busy = $state(false),
 		error = $state(''),
 		reviewerId = $state(''),
-		note = $state(''),
 		feedback = $state('');
 	let post = $state.raw<Publication>();
 	const team = createQuery(() => workspaceTeamQueryOptions(workspaceSettingsQueryAPI, workspaceId));
@@ -85,6 +88,8 @@
 		)
 	);
 	const latest = $derived(reviews.data?.[0]);
+	// Sending a draft needs only the client; there is no message to write.
+	const sendIntent = $derived(!reviewState || reviewState === 'changes_requested');
 	const canDecide = $derived(
 		latest?.current &&
 			!latest.decision &&
@@ -147,15 +152,30 @@
 		try {
 			const result = await client.POST('/publications/{id}/reviews', {
 				params: { path: { id: target.id } },
-				body: { expected_revision: target.revision, reviewer_id: reviewerId, note }
+				body: { expected_revision: target.revision, reviewer_id: reviewerId, note: '' }
 			});
 			if (result.error) throw new Error(result.error.detail || m.review_failed());
+			const sentTo = clients.find((member) => member.user_id === reviewerId);
 			await reconcile(target.id, current);
+			open = false;
+			announceSent(target, sentTo?.display_name?.trim() || sentTo?.email || '');
 		} catch (cause) {
 			if (current()) error = cause instanceof Error ? cause.message : m.review_failed();
 		} finally {
 			if (current()) busy = false;
 		}
+	}
+	// Tells the sender the post went out and where to find it: its day in the calendar, or the
+	// posts waiting for approval when it has no date yet. It stays long enough to read.
+	function announceSent(target: Publication, clientName: string) {
+		const { href, dated } = reviewSentLink(target, workspaceCtx.settings.timezone || 'UTC');
+		showToast(m.review_send_success_title(), 'success', {
+			description: clientName ? m.review_send_success_client({ name: clientName }) : undefined,
+			actionLabel: dated ? m.review_send_show_calendar() : m.review_send_show_posts(),
+			onAction: () => void goto(resolveAppPath(href)),
+			duration: 10_000,
+			closeButton: true
+		});
 	}
 	async function decide(decision: 'approved' | 'changes_requested') {
 		if (!post || !latest || !canDecide || busy) return;
@@ -217,8 +237,10 @@
 <Dialog.Root bind:open>
 	<Dialog.Content class="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-2xl">
 		<Dialog.Header
-			><Dialog.Title>{m.common_client_review()}</Dialog.Title><Dialog.Description
-				>{m.review_description()}</Dialog.Description
+			><Dialog.Title
+				>{sendIntent ? m.compose_send_for_approval() : m.common_client_review()}</Dialog.Title
+			><Dialog.Description
+				>{sendIntent ? m.review_send_description() : m.review_description()}</Dialog.Description
 			></Dialog.Header
 		>
 		<div class="min-h-0 space-y-5 overflow-y-auto">
@@ -263,21 +285,30 @@
 						>
 					</div>
 				{:else if canEdit && workspaceCtx.currentWorkspace?.client_reviews_enabled && post.status === 'draft'}
+					<p class="text-sm font-medium">{m.review_send_to()}</p>
 					<AppSelect
 						value={reviewerId}
-						options={clients.map((member) => ({ value: member.user_id, label: member.email }))}
+						options={clients.map((member) => ({
+							value: member.user_id,
+							label: member.display_name?.trim()
+								? `${member.display_name} · ${member.email}`
+								: member.email
+						}))}
 						onValueChange={(value) => (reviewerId = value)}
 						ariaLabel={m.review_client()}
 						placeholder={m.review_client()}
 						disabled={busy}
 					/>
-					<label class="grid gap-2 text-sm"
-						>{m.review_note()}<Textarea bind:value={note} maxlength={4000} disabled={busy} /></label
-					>
-					<PublicationReviewPreview publication={post} accounts={accounts.data ?? []} />
-					<Button onclick={() => void send()} disabled={busy || !reviewerId || Boolean(error)}
-						>{m.review_send()}</Button
-					>
+					<div class="flex flex-wrap justify-end gap-2">
+						<Button variant="outline" onclick={() => (open = false)} disabled={busy}
+							>{m.common_cancel()}</Button
+						>
+						<Button
+							onclick={() => void send()}
+							disabled={busy || !reviewerId || Boolean(error)}
+							data-testid="review-send-confirm">{m.compose_send_for_approval()}</Button
+						>
+					</div>
 				{:else if canEdit && post.status === 'scheduled'}<p class="text-sm">
 						{m.review_cancel_schedule()}
 					</p>{/if}

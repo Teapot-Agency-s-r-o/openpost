@@ -253,6 +253,7 @@ var reviewOnlyReachable = map[string]string{
 	"internal/api/handlers/media.go":                   "one media file, only when publicationauth.MediaInReviewScope allows it",
 	"internal/api/handlers/notifications.go":           "the caller's own notifications in the workspace",
 	"internal/api/handlers/publication_application.go": "post list, confined by publicationauth.ScopeToReviewer",
+	"internal/api/handlers/publication_messages.go":    "the client thread of a post sent to the caller; the internal thread is refused",
 	"internal/api/handlers/publication_reviews.go":     "reviews of a visible post, confined to those assigned to the caller",
 	"internal/api/handlers/publications_loading.go":    "one post, confined by publicationauth.PublicationInReviewScope",
 	"internal/api/handlers/workspace_access.go":        "defines requireReviewScope",

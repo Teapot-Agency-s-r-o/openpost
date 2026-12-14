@@ -110,14 +110,15 @@ test("a post sent for approval with chosen formats reopens with them", async ({
   await page.goto(`/?workspace_id=${workspace.id}`);
   await page.getByRole("textbox", { name: "Post text", exact: true }).fill("Approval photo");
   await addPhoto(page, photo);
+  await page.getByRole("switch", { name: "Add a first comment" }).click();
   await page.locator("#composer-first-comment").fill("#photo");
   await pickFormat(page, /Format for @?Teapot instagram/, "Instagram feed");
   await pickFormat(page, /Format for @?Teapot facebook/, "Facebook Page photo");
   await page.getByRole("button", { name: "Send for approval", exact: true }).click();
-  const review = page.getByRole("dialog", { name: "Client review" });
-  await review.getByRole("button", { name: "Send to client", exact: true }).click();
-  await expect(review.getByText("Awaiting client approval")).toBeVisible();
-  await page.keyboard.press("Escape");
+  const review = page.getByRole("dialog", { name: "Send for approval", exact: true });
+  await review.getByRole("button", { name: "Send for approval", exact: true }).click();
+  await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();
+  await expect(review).toBeHidden();
   const response = await request.get(`/api/v1/publications?workspace_id=${workspace.id}`, {
     headers: headersFor(editor.token),
   });

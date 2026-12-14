@@ -241,6 +241,9 @@
 	import ComposerSettingsSheet from './compose/composer-settings-sheet.svelte';
 	import { RadioGroup, RadioGroupItem } from '#lib/components/ui/radio-group/index.ts';
 	import ComposerStep from './composer-step.svelte';
+	import FirstCommentField from './compose/first-comment-field.svelte';
+	import { firstCommentStartsOn, firstCommentSwitchStep } from './compose/first-comment-switch';
+	import PublicationCommunication from './publication-communication.svelte';
 	import { Tabs, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
 	import ComposerLivePreview from './composer-live-preview.svelte';
 	import WorkspaceSwitchDialog from './compose/workspace-switch-dialog.svelte';
@@ -582,7 +585,19 @@
 	});
 
 	// Below the side preview's width the form and the preview share one column and a switch picks which shows.
-	let composerPane = $state<'edit' | 'preview'>('edit');
+	let composerPane = $state<'edit' | 'preview' | 'comm'>('edit');
+
+	// On phones a toast rises above the bottom action bar as well as the bottom navigation.
+	let actionBarHeight = $state(0);
+	$effect(() => {
+		if (!actionBarHeight || !window.matchMedia('(max-width: 47.999rem)').matches) return;
+		const root = document.documentElement;
+		root.style.setProperty(
+			'--toast-bottom-clearance',
+			`calc(3.5rem + env(safe-area-inset-bottom) + ${actionBarHeight + 8}px)`
+		);
+		return () => root.style.removeProperty('--toast-bottom-clearance');
+	});
 
 	function showPreview(account?: SocialAccount) {
 		if (wideLayout) {
@@ -1180,6 +1195,9 @@
 	const previewPaneShown = $derived(
 		!wideLayout && composerPane === 'preview' && Boolean(sidePreviewAccount)
 	);
+	const commPaneShown = $derived(!wideLayout && composerPane === 'comm');
+	// Wide windows keep Communication in the side pane next to the preview.
+	let sidePane = $state<'preview' | 'comm'>('preview');
 	const activeVariantIsUnsynced = $derived(
 		activeVariantAccountId ? variants.has(activeVariantAccountId) : false
 	);
@@ -1237,6 +1255,33 @@
 	function setFirstComment(value: string) {
 		for (const account of firstCommentAccounts)
 			updatePreviewSettings(account, 0, { first_comment: value });
+	}
+	// The first comment is optional: its field exists only while the switch is on. A post that
+	// already carries a first comment opens with the switch on. Switching off drops the text.
+	let firstCommentOn = $state(false);
+	let firstCommentConfirmOff = $state(false);
+	$effect(() => {
+		if (firstCommentStartsOn(firstCommentValue) && !firstCommentOn) firstCommentOn = true;
+	});
+	function toggleFirstComment(next: boolean) {
+		const step = firstCommentSwitchStep(next, firstCommentValue);
+		if (step === 'turn-on') {
+			firstCommentOn = true;
+		} else if (step === 'confirm-loss') {
+			firstCommentConfirmOff = true;
+		} else {
+			setFirstComment('');
+			firstCommentOn = false;
+		}
+	}
+	function dropFirstComment(): DestructiveActionOutcome {
+		setFirstComment('');
+		firstCommentOn = false;
+		return { ok: true };
+	}
+	// The preview shows the first comment only while the switch is on.
+	function previewFirstCommentFor(account: SocialAccount): string {
+		return firstCommentOn ? firstCommentFor(account) : '';
 	}
 
 	// "When to publish": a date and time, or a draft with no date.
@@ -2608,6 +2653,7 @@
 		settingsByAccount = {};
 		captionMentionsByAccount = {};
 		segmentSettingsByPost = {};
+		firstCommentOn = false;
 		mediaSettingsByAccount = {};
 		capabilityResolver.resolvedCapabilities = {};
 		validationIssues = [];
@@ -3149,6 +3195,7 @@
 		settingsByAccount = {};
 		captionMentionsByAccount = {};
 		segmentSettingsByPost = {};
+		firstCommentOn = false;
 		mediaSettingsByAccount = {};
 		validationIssues = [];
 		settingsDialogOpen = false;
@@ -4984,6 +5031,7 @@
 		settingsByAccount = {};
 		captionMentionsByAccount = {};
 		segmentSettingsByPost = {};
+		firstCommentOn = false;
 		mediaSettingsByAccount = {};
 		capabilityResolver.resolvedCapabilities = {};
 		validationIssues = [];
@@ -5429,21 +5477,34 @@
 			{/if}
 		</div>
 	</div>
-	{#if !wideLayout && sidePreviewAccount}
-		<!-- Phones and narrow windows: the form and the preview take turns in one column. -->
+	{#if !wideLayout}
+		<!-- Phones and narrow windows: the form, the preview and Communication take turns in one column. -->
 		<div class="shrink-0 border-b bg-background px-3 py-1.5" data-testid="composer-pane-switch">
 			<Tabs
 				value={composerPane}
-				onValueChange={(value) => (composerPane = value === 'preview' ? 'preview' : 'edit')}
+				onValueChange={(value) =>
+					(composerPane =
+						value === 'preview' && sidePreviewAccount
+							? 'preview'
+							: value === 'comm'
+								? 'comm'
+								: 'edit')}
 			>
 				<TabsList class="w-full" aria-label={m.compose_pane_label()}>
 					<TabsTrigger value="edit" class="min-h-11 flex-1 md:min-h-8"
 						>{m.compose_pane_edit()}</TabsTrigger
 					>
+					{#if sidePreviewAccount}
+						<TabsTrigger
+							value="preview"
+							class="min-h-11 flex-1 md:min-h-8"
+							data-testid="composer-phone-preview">{m.compose_preview()}</TabsTrigger
+						>
+					{/if}
 					<TabsTrigger
-						value="preview"
+						value="comm"
 						class="min-h-11 flex-1 md:min-h-8"
-						data-testid="composer-phone-preview">{m.compose_preview()}</TabsTrigger
+						data-testid="composer-phone-comm">{m.comm_title()}</TabsTrigger
 					>
 				</TabsList>
 			</Tabs>
@@ -5588,7 +5649,10 @@
 				/>
 			{/if}
 			<div
-				class={['mx-auto w-full max-w-3xl px-3 py-4 md:px-6 md:py-6', previewPaneShown && 'hidden']}
+				class={[
+					'mx-auto w-full max-w-3xl px-3 py-4 md:px-6 md:py-6',
+					(previewPaneShown || commPaneShown) && 'hidden'
+				]}
 				data-testid="composer-form"
 			>
 				{#if error}
@@ -6279,33 +6343,14 @@
 					note={m.compose_step_optional()}
 					id="composer-step-first-comment"
 				>
-					<p
-						class="mb-2 flex gap-2 rounded-lg bg-muted/60 p-2.5 text-xs text-muted-foreground"
-						id="composer-first-comment-explain"
-					>
-						<span
-							class="flex size-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold"
-							aria-hidden="true">?</span
-						>
-						<span
-							><span class="font-semibold text-foreground">{m.compose_first_comment_title()}</span>
-							{m.compose_first_comment_explain()}</span
-						>
-					</p>
-					<Textarea
-						id="composer-first-comment"
-						class="min-h-16"
-						aria-label={m.publishing_setting_first_comment()}
-						aria-describedby="composer-first-comment-explain"
+					<FirstCommentField
+						enabled={firstCommentOn}
 						value={firstCommentValue}
-						oninput={(event) => setFirstComment(event.currentTarget.value)}
-						disabled={isSubmitting || firstCommentAccounts.length === 0}
+						disabled={isSubmitting}
+						unsupported={selectedAccounts.length > 0 && firstCommentAccounts.length === 0}
+						onToggle={toggleFirstComment}
+						onInput={setFirstComment}
 					/>
-					{#if selectedAccounts.length > 0 && firstCommentAccounts.length === 0}
-						<p class="mt-1 text-xs text-muted-foreground">
-							{m.compose_first_comment_unsupported()}
-						</p>
-					{/if}
 				</ComposerStep>
 
 				<ComposerStep number={6} title={m.compose_step_when()} id="composer-step-when">
@@ -6370,6 +6415,14 @@
 					{/if}
 				</ComposerStep>
 			</div>
+			{#if commPaneShown}
+				<div
+					class="mx-auto w-full max-w-xl px-3 py-4 md:px-6 md:py-6"
+					data-testid="composer-comm-pane"
+				>
+					<PublicationCommunication workspaceId={selectedWorkspaceId} {publicationId} />
+				</div>
+			{/if}
 			{#if previewPaneShown && sidePreviewAccount}
 				<div
 					class="mx-auto w-full max-w-xl px-3 py-4 md:px-6 md:py-6"
@@ -6380,7 +6433,7 @@
 						activeAccountId={sidePreviewAccount.id}
 						{accountLabel}
 						modelFor={previewForAccount}
-						{firstCommentFor}
+						firstCommentFor={previewFirstCommentFor}
 						onActivate={(id) => (sidePreviewAccountId = id)}
 					/>
 				</div>
@@ -6395,7 +6448,20 @@
 				<div
 					class="flex shrink-0 items-center justify-between gap-2 border-b bg-background/60 px-4 py-3"
 				>
-					<h2 class="text-sm font-semibold">{m.compose_preview()}</h2>
+					<Tabs
+						value={sidePane}
+						onValueChange={(value) => (sidePane = value === 'comm' ? 'comm' : 'preview')}
+						class="min-w-0 flex-1"
+					>
+						<TabsList aria-label={m.compose_pane_label()}>
+							<TabsTrigger value="preview" data-testid="composer-side-tab-preview"
+								>{m.compose_preview()}</TabsTrigger
+							>
+							<TabsTrigger value="comm" data-testid="composer-side-tab-comm"
+								>{m.comm_title()}</TabsTrigger
+							>
+						</TabsList>
+					</Tabs>
 					<Tip label={m.compose_hide_preview()}>
 						{#snippet trigger(tipProps)}
 							<Button
@@ -6413,14 +6479,18 @@
 					</Tip>
 				</div>
 				<div class="min-h-0 flex-1 overflow-y-auto p-4">
-					<ComposerLivePreview
-						accounts={selectedAccounts}
-						activeAccountId={sidePreviewAccount.id}
-						{accountLabel}
-						modelFor={previewForAccount}
-						{firstCommentFor}
-						onActivate={(id) => (sidePreviewAccountId = id)}
-					/>
+					{#if sidePane === 'comm'}
+						<PublicationCommunication workspaceId={selectedWorkspaceId} {publicationId} />
+					{:else}
+						<ComposerLivePreview
+							accounts={selectedAccounts}
+							activeAccountId={sidePreviewAccount.id}
+							{accountLabel}
+							modelFor={previewForAccount}
+							firstCommentFor={previewFirstCommentFor}
+							onActivate={(id) => (sidePreviewAccountId = id)}
+						/>
+					{/if}
 				</div>
 			</aside>
 		{/if}
@@ -6429,6 +6499,7 @@
 	<!-- Always-visible action bar: the three ways to finish a post. -->
 	<div
 		class="shrink-0 border-t bg-background px-3 py-2 md:px-4"
+		bind:clientHeight={actionBarHeight}
 		data-testid="composer-action-bar"
 		role="group"
 		aria-label={m.day_posts_actions()}
@@ -6764,6 +6835,14 @@
 	onStay={stayInComposerWorkspace}
 	onDiscard={discardBeforeWorkspaceSwitch}
 	onSave={saveBeforeWorkspaceSwitch}
+/>
+
+<DestructiveConfirmDialog
+	bind:open={firstCommentConfirmOff}
+	title={m.compose_first_comment_remove_title()}
+	description={m.compose_first_comment_remove_body()}
+	confirmLabel={m.compose_first_comment_remove()}
+	onConfirm={dropFirstComment}
 />
 
 <DestructiveConfirmDialog
