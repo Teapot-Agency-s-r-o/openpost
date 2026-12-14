@@ -11,8 +11,10 @@
   import PreviewMedia from "./PreviewMedia.svelte";
   import VerticalPreview from "./VerticalPreview.svelte";
   import PreviewText from "./PreviewText.svelte";
+  import { previewVideoLabels } from "./video-playback.svelte";
 
   const editing = previewEditing();
+  const labelSet = previewVideoLabels();
 
   interface Props {
     model: PreviewModel;
@@ -60,7 +62,7 @@
     <div class="engagement">
       <span class="reactions" aria-hidden="true"><i>👍</i><i>♥</i></span>
       <span>0</span>
-      <span class="right">0 comments · 0 shares</span>
+      <span class="right">{labelSet().facebookEngagement}</span>
     </div>
     <div class="action-row">
       <PreviewActions platform="facebook" {compact} />

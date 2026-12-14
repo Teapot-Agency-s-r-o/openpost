@@ -26,6 +26,7 @@ import {
 } from '@openpost/platform-text/mentions';
 import type { SocialAccount } from '#lib/api/client.ts';
 import { getAuthenticatedMediaByID } from '#lib/media-url.ts';
+import { m } from '#lib/paraglide/messages.js';
 import { getPlatformName } from '#lib/utils.ts';
 import type {
 	ComposerModeKey,
@@ -292,7 +293,7 @@ export function buildComposerPreview(input: ComposerPreviewInput): PreviewModel 
 		title,
 		subtitle,
 		business: platform === 'googlebusiness' ? previewBusinessPost(mergedSettings) : undefined,
-		createdAtLabel: input.createdAtLabel
+		createdAtLabel: input.createdAtLabel ?? m.preview_now()
 	});
 }
 

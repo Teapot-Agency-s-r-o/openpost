@@ -526,3 +526,38 @@ describe("native caption editing slots", () => {
     await expect.element(input).toHaveValue("Changed here.");
   });
 });
+
+describe("SocialPreview host labels", () => {
+  const labels = {
+    like: "Páči sa mi to",
+    comment: "Komentovať",
+    share: "Zdieľať",
+    save: "Uložiť",
+    emptyMedia: "Pridajte fotku alebo video.",
+    facebookEngagement: "0 komentárov · 0 zdieľaní",
+  };
+
+  it("keeps English names without labels", async () => {
+    const screen = await render(SocialPreview, { model: previewModel("facebook", "post") });
+    await expect.element(screen.getByText("0 comments · 0 shares")).toBeVisible();
+    await expect.element(screen.getByText("Comment", { exact: true })).toBeVisible();
+  });
+
+  it("shows the host's labels on a Facebook post and an empty Instagram post", async () => {
+    const facebook = await render(SocialPreview, {
+      model: previewModel("facebook", "post"),
+      videoLabels: labels,
+    });
+    await expect.element(facebook.getByText("0 komentárov · 0 zdieľaní")).toBeVisible();
+    await expect.element(facebook.getByText("Komentovať", { exact: true })).toBeVisible();
+    await expect.element(facebook.getByText("Zdieľať", { exact: true })).toBeVisible();
+    await facebook.unmount();
+
+    const instagram = await render(SocialPreview, {
+      model: previewModel("instagram", "post"),
+      videoLabels: labels,
+    });
+    await expect.element(instagram.getByText("Pridajte fotku alebo video.")).toBeVisible();
+    await expect.element(instagram.getByTitle("Uložiť")).toBeInTheDocument();
+  });
+});

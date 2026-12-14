@@ -73,8 +73,21 @@
 
 <script lang="ts">
   import { previewEditing } from "./editing";
+  import { previewVideoLabels } from "./video-playback.svelte";
 
   const editing = previewEditing();
+  const labelSet = previewVideoLabels();
+  // Only the names a host translates; every other action keeps its English name.
+  const shown = (label: string) => {
+    const names = labelSet();
+    switch (label) {
+      case "Like": return names.like;
+      case "Comment": return names.comment;
+      case "Share": return names.share;
+      case "Save": return names.save;
+      default: return label;
+    }
+  };
 
   interface Props {
     platform: PreviewPlatformKey;
@@ -97,14 +110,14 @@
 {/snippet}
 
 {#snippet actionItem(item: Action, community = false)}
-  <span class="action" title={item.label}>
+  <span class="action" title={shown(item.label)}>
     <span class="icon" aria-hidden="true"><item.icon /></span>
     {#if !community && vertical}
-      <small>{item.label}</small>
+      <small>{shown(item.label)}</small>
     {:else if !community && showText}
-      <span>{item.label}</span>
+      <span>{shown(item.label)}</span>
     {:else}
-      <span class="sr-only">{item.label}</span>
+      <span class="sr-only">{shown(item.label)}</span>
     {/if}
   </span>
 {/snippet}

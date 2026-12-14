@@ -9,6 +9,15 @@ export interface PreviewVideoLabels {
   pause?: string;
   /** Short message shown when the browser refuses or fails to play. */
   error?: string;
+  /** Action names as the networks show them: Like, Comment, Share, Save. */
+  like?: string;
+  comment?: string;
+  share?: string;
+  save?: string;
+  /** Placeholder where a feed post has no media yet. */
+  emptyMedia?: string;
+  /** Engagement line of a Facebook post, always zero in a preview. */
+  facebookEngagement?: string;
 }
 
 export type ResolvedPreviewVideoLabels = Required<PreviewVideoLabels>;
@@ -17,6 +26,12 @@ const defaultLabels: ResolvedPreviewVideoLabels = {
   play: "Play video",
   pause: "Pause video",
   error: "Could not play video.",
+  like: "Like",
+  comment: "Comment",
+  share: "Share",
+  save: "Save",
+  emptyMedia: "Add a photo or video to preview this post.",
+  facebookEngagement: "0 comments · 0 shares",
 };
 
 const labelsContext = Symbol("social-preview-video-labels");
@@ -33,6 +48,12 @@ export function providePreviewVideoLabels(resolve: LabelsResolver) {
       play: own?.play || outer?.play,
       pause: own?.pause || outer?.pause,
       error: own?.error || outer?.error,
+      like: own?.like || outer?.like,
+      comment: own?.comment || outer?.comment,
+      share: own?.share || outer?.share,
+      save: own?.save || outer?.save,
+      emptyMedia: own?.emptyMedia || outer?.emptyMedia,
+      facebookEngagement: own?.facebookEngagement || outer?.facebookEngagement,
     };
   });
 }
@@ -45,6 +66,12 @@ export function previewVideoLabels(): () => ResolvedPreviewVideoLabels {
       play: labels?.play || defaultLabels.play,
       pause: labels?.pause || defaultLabels.pause,
       error: labels?.error || defaultLabels.error,
+      like: labels?.like || defaultLabels.like,
+      comment: labels?.comment || defaultLabels.comment,
+      share: labels?.share || defaultLabels.share,
+      save: labels?.save || defaultLabels.save,
+      emptyMedia: labels?.emptyMedia || defaultLabels.emptyMedia,
+      facebookEngagement: labels?.facebookEngagement || defaultLabels.facebookEngagement,
     };
   };
 }

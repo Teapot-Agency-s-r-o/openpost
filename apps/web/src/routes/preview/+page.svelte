@@ -109,7 +109,13 @@
 				videoLabels={{
 					play: m.preview_video_play(),
 					pause: m.preview_video_pause(),
-					error: m.preview_video_error()
+					error: m.preview_video_error(),
+					like: m.engagement_like(),
+					comment: m.preview_action_comment(),
+					share: m.preview_action_share(),
+					save: m.common_save(),
+					emptyMedia: m.preview_empty_media(),
+					facebookEngagement: m.preview_facebook_engagement()
 				}}
 			/>
 		</div>

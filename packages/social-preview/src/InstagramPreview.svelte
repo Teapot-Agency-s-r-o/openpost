@@ -11,8 +11,10 @@
   import VerifiedBadge from "./VerifiedBadge.svelte";
   import VerticalPreview from "./VerticalPreview.svelte";
   import PreviewText from "./PreviewText.svelte";
+  import { previewVideoLabels } from "./video-playback.svelte";
 
   const editing = previewEditing();
+  const labelSet = previewVideoLabels();
 
   interface Props {
     model: PreviewModel;
@@ -73,7 +75,7 @@
       {:else}
         <div class="empty-feed-media">
           <span aria-hidden="true">▧</span>
-          <p>Add a photo or video to preview this post.</p>
+          <p>{labelSet().emptyMedia}</p>
         </div>
       {/if}
 

@@ -10,7 +10,13 @@
 	const videoLabels = $derived({
 		play: m.preview_video_play(),
 		pause: m.preview_video_pause(),
-		error: m.preview_video_error()
+		error: m.preview_video_error(),
+		like: m.engagement_like(),
+		comment: m.preview_action_comment(),
+		share: m.preview_action_share(),
+		save: m.common_save(),
+		emptyMedia: m.preview_empty_media(),
+		facebookEngagement: m.preview_facebook_engagement()
 	});
 	// Link cards show the linked page's own title and image, as the network scrapes them.
 	// Settle on a URL before reading it, so typing one does not fetch every prefix.
