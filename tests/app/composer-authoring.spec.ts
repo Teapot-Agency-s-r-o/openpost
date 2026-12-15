@@ -6,6 +6,7 @@ import {
   composerDestinations,
   createPublication,
   expectPostText,
+  clickComposerDeliveryAction,
 } from "./helpers";
 import { randomUUID } from "node:crypto";
 import { execute } from "./database";

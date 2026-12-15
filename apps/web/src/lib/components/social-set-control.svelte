@@ -1031,7 +1031,9 @@
 								<p class="text-xs text-muted-foreground" role="status">
 									{m.media_picker_selected_count({
 										selected:
-											mode === 'filter' ? selectedAccountIds.length : selectedAccounts.length,
+											mode === 'filter'
+												? selectedAccountIds.length || accounts.length
+												: selectedAccounts.length,
 										maximum: accounts.length
 									})}
 								</p>

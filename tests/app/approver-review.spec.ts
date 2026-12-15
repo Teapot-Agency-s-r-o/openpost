@@ -148,7 +148,11 @@ test.describe("approver review", () => {
     // button is ready without choosing one.
     await page.getByRole("button", { name: "Send for approval", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Send for approval", exact: true });
-    await expect(dialog.getByRole("button", { name: "Choose a client" })).toHaveCount(0);
+    // The select's name is always "Choose a client"; with the client chosen it shows the client.
+    await expect(dialog.getByRole("button", { name: "Choose a client" })).not.toHaveText(
+      "Choose a client",
+    );
+    await expect(dialog.getByRole("button", { name: "Send for approval", exact: true })).toBeEnabled();
     await expect(dialog).not.toContainText(fixture.approver.email);
     await dialog.getByRole("button", { name: "Send for approval", exact: true }).click();
     await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();

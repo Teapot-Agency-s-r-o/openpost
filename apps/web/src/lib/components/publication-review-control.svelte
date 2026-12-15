@@ -80,9 +80,7 @@
 		)
 	);
 	// With exactly one client there is nothing to choose, so the dialog starts on that client.
-	$effect(() => {
-		if (!reviewerId && clients.length === 1) reviewerId = clients[0].user_id;
-	});
+	const chosenReviewer = $derived(reviewerId || (clients.length === 1 ? clients[0].user_id : ''));
 	const canEdit = $derived(
 		Boolean(
 			workspaceCtx.currentWorkspace?.id === workspaceId && workspaceCtx.currentWorkspace.can_edit
@@ -141,7 +139,7 @@
 		await queryClient.invalidateQueries({ queryKey: publicationReviewKeys.list(workspaceId, id) });
 	}
 	async function send() {
-		if (!post || busy || !reviewerId) return;
+		if (!post || busy || !chosenReviewer) return;
 		if (canUsePrepared && !canUsePrepared()) {
 			error = m.compose_review_draft_changed();
 			return;
@@ -153,10 +151,10 @@
 		try {
 			const result = await client.POST('/publications/{id}/reviews', {
 				params: { path: { id: target.id } },
-				body: { expected_revision: target.revision, reviewer_id: reviewerId, note: '' }
+				body: { expected_revision: target.revision, reviewer_id: chosenReviewer, note: '' }
 			});
 			if (result.error) throw new Error(result.error.detail || m.review_failed());
-			const sentTo = clients.find((member) => member.user_id === reviewerId);
+			const sentTo = clients.find((member) => member.user_id === chosenReviewer);
 			await reconcile(target.id, current);
 			open = false;
 			announceSent(target, sentTo?.display_name?.trim() ?? '');
@@ -307,7 +305,7 @@
 				{:else if canEdit && workspaceCtx.currentWorkspace?.client_reviews_enabled && post.status === 'draft'}
 					<p class="text-sm font-medium">{m.review_send_to()}</p>
 					<AppSelect
-						value={reviewerId}
+						value={chosenReviewer}
 						options={clients.map((member) => ({
 							value: member.user_id,
 							label: clientLabel(member)
@@ -323,7 +321,7 @@
 						>
 						<Button
 							onclick={() => void send()}
-							disabled={busy || !reviewerId || Boolean(error)}
+							disabled={busy || !chosenReviewer || Boolean(error)}
 							data-testid="review-send-confirm">{m.compose_send_for_approval()}</Button
 						>
 					</div>
