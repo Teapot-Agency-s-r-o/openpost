@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Tip } from '@openpost/ui/components/tooltip';
 	import { formatWallClockTime } from '#lib/relative-time.ts';
+	import { formatShortcut } from '#lib/shortcuts.ts';
 	import { readLocalStorage, writeLocalStorage } from '#lib/safe-storage.ts';
 	import {
 		accountMentionMinimumQueryLength,
