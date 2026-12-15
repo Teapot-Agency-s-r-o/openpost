@@ -6643,6 +6643,8 @@
 							>
 								<ThemeIcon role="close" class="size-4" />
 							</Button>
+						{/snippet}
+					</Tip>
 				</div>
 				<div class="min-h-0 flex-1 overflow-y-auto p-4">
 					{#if sidePane === 'comm'}
