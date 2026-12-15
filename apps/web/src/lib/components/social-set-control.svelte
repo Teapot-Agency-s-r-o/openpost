@@ -205,6 +205,7 @@
 			id: account.id,
 			platform: account.platform,
 			label: accountLabel(account),
+			platformName: destinationPlatformName(account),
 			avatarUrl: account.account_avatar_url
 		};
 	}

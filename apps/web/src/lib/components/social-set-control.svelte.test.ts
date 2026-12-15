@@ -429,6 +429,8 @@ describe('Social Set request ownership', () => {
 			onApply: vi.fn()
 		});
 		await screen.getByTestId('composer-account-control').click();
+		// Teapot's client tree folds a client's channels until the client is opened.
+		await screen.getByRole('button', { name: `Channels in ${existing.name}` }).click();
 		await expect
 			.element(
 				screen.getByRole('checkbox', {

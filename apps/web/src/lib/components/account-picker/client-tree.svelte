@@ -75,8 +75,12 @@
 	const query = $derived(search.trim());
 	const searching = $derived(query.length > 0);
 
+	function platformName(account: TreeAccount): string {
+		return account.platformName ?? getPlatformName(account.platform);
+	}
+
 	function channelText(account: TreeAccount): string {
-		return `${account.label} ${getPlatformName(account.platform)}`;
+		return `${account.label} ${platformName(account)}`;
 	}
 
 	interface VisibleClient {
@@ -152,7 +156,7 @@
 		<Checkbox
 			checked={selected.has(account.id)}
 			{disabled}
-			aria-label={`${account.label}, ${getPlatformName(account.platform)}`}
+			aria-label={`${account.label}, ${platformName(account)}`}
 			aria-describedby={issues.length > 0 ? issuesId : undefined}
 			onCheckedChange={() => onToggleAccount(account)}
 		/>
@@ -164,7 +168,7 @@
 		/>
 		<span class="min-w-0 flex-1">
 			<span class="block truncate font-medium"
-				>{@render marked(getPlatformName(account.platform))}</span
+				>{@render marked(platformName(account))}</span
 			>
 			<span class="block truncate text-xs text-muted-foreground"
 				>{@render marked(account.label)}</span

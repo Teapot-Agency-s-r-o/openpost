@@ -6,6 +6,8 @@ export interface TreeAccount {
 	platform: string;
 	/** Display name such as the handle or alias. */
 	label: string;
+	/** Network name as people read it, e.g. "Instagram via Zernio"; defaults to the platform name. */
+	platformName?: string;
 	avatarUrl?: string | null;
 }
 
