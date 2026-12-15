@@ -10,20 +10,20 @@
 		duplicatePublicationAsDraft
 	} from '#lib/publications/post-actions.ts';
 	import { publicationDeleteKind, publicationMenuEntries } from '#lib/publications/post-menu.ts';
-	import { Badge } from '#lib/components/ui/badge/index.ts';
+	import { Badge } from '@openpost/ui/components/badge';
 	import { writeClipboardText } from '#lib/clipboard.ts';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { buildDeliveryReport } from '#lib/delivery-report.ts';
 	import { formatSocialAccountName } from '#lib/utils.ts';
 	import { goto } from '$app/navigation';
-	import { ThemeIcon, ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon, ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { onDestroy } from 'svelte';
 	import { loadPublicationDetail } from '#lib/api/performance-cache.ts';
 	import { client } from '#lib/api/client.ts';
 	import type { components } from '#lib/api/types.js';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Button } from '@openpost/ui/components/button';
 	import PageContainer from '#lib/components/page-container.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PublicationReviewControl from '#lib/components/publication-review-control.svelte';
@@ -32,10 +32,11 @@
 	import { workspaceAccountsQueryOptions } from '@openpost/query-catalog';
 	import { queryAPI } from '#lib/query/api.ts';
 	import PublicationDeliveryCard from '#lib/components/publication-delivery-card.svelte';
+	import PublicationResults from '#lib/tracked-links/publication-results.svelte';
 	import PublicationHistory from '#lib/components/publication-history.svelte';
 	import ComposeTextPost from '#lib/components/compose-text-post.svelte';
 	import { createComposerPublicationClient } from '#lib/composer/publication-client.ts';
-	import * as Sheet from '#lib/components/ui/sheet/index.ts';
+	import * as Sheet from '@openpost/ui/components/sheet';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { publicationStatusLabel, publicationStatusTone } from '#lib/publication-status.ts';
@@ -122,6 +123,24 @@
 		const source = publication?.source_text ?? '';
 		return source ? [{ id: 'source', title: '', body: source }] : [];
 	});
+
+	// Reports exist only once something was delivered, and confined clients cannot read them.
+	const resultsAvailable = $derived(
+		!isConfinedApprover(workspaceCtx.currentWorkspace) &&
+			Boolean(
+				publication?.status === 'published' ||
+				publication?.renditions?.some((rendition) => rendition.status === 'published')
+			)
+	);
+	const hasPublishedLinks = $derived(
+		[
+			...postBlocks.map((block) => block.body),
+			...(publication?.renditions ?? []).flatMap((rendition) => [
+				rendition.body,
+				...(rendition.segments ?? []).map((segment) => segment.body)
+			])
+		].some((text) => /https?:\/\//i.test(text))
+	);
 
 	async function copyDiagnosticReport() {
 		const current = publication;
@@ -491,8 +510,9 @@
 					}}
 				/>
 
-				{#if !canEdit || (accountsQuery.data?.length ?? 0) > 0}
-					<PublicationReviewPreview {publication} accounts={accountsQuery.data ?? []} />{/if}
+				{#if !resultsAvailable && (!canEdit || (accountsQuery.data?.length ?? 0) > 0)}
+					<PublicationReviewPreview {publication} accounts={accountsQuery.data ?? []} />
+				{/if}
 				{#if recoveryMessage}
 					<InlineNotice tone={recoveryFailed ? 'error' : 'info'} message={recoveryMessage} />
 				{/if}
@@ -510,12 +530,38 @@
 					<div class="mt-4 space-y-4">
 						{#each postBlocks as block, index (block.id)}
 							<div class={['max-w-3xl', index > 0 && 'border-t pt-4']}>
-								{#if block.title}<h2 class="font-semibold">{block.title}</h2>{/if}
-								{#if block.body}<p class="leading-7 whitespace-pre-wrap">{block.body}</p>{/if}
+								{#if block.title && block.title !== publication.title}<h2 class="font-semibold">
+										{block.title}
+									</h2>{/if}
+								{#if block.body}<p class="leading-7 [overflow-wrap:anywhere] whitespace-pre-wrap">
+										{block.body}
+									</p>{/if}
 							</div>
 						{/each}
 					</div>
 				</section>
+
+				{#if resultsAvailable}
+					{#key publication.id}
+						<PublicationResults
+							workspaceId={publication.workspace_id}
+							publicationId={publication.id}
+							hasLinks={hasPublishedLinks}
+							accountLabel={(accountId) => {
+								const rendition = publication?.renditions?.find(
+									(item) => item.social_account_id === accountId
+								);
+								return rendition && renditionLabel(rendition);
+							}}
+							onreuse={canEdit ? copyAsDraft : undefined}
+							reusing={copying}
+						/>
+					{/key}
+				{/if}
+
+				{#if resultsAvailable && (!canEdit || (accountsQuery.data?.length ?? 0) > 0)}
+					<PublicationReviewPreview {publication} accounts={accountsQuery.data ?? []} />
+				{/if}
 
 				<section aria-labelledby="publication-destinations-heading">
 					<h2 id="publication-destinations-heading" class="mb-3 text-base font-semibold">

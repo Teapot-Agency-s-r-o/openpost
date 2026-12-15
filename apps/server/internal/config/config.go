@@ -34,6 +34,7 @@ type MastodonServerConfig struct {
 const defaultDiagnosticsReceiverURL = "https://app.openpo.st/api/v1/diagnostics/ingest"
 
 type Config struct {
+	Zernio                   ZernioKey `json:"-"`
 	Edition                  string
 	AppE2EHostedSignup       bool
 	AppE2EDeliveryProjection bool
@@ -47,61 +48,63 @@ type Config struct {
 	BundledPostgres bool
 	// V7SQLiteImportPath is where a v7 SQLite database may still live
 	// (OPENPOST_DATABASE_PATH). v8 only reads it to import that file.
-	V7SQLiteImportPath       string
-	JWTSecret                string
-	EncryptionKey            string
-	EncryptionKeyID          string
-	EncryptionPreviousKeys   map[string]string
-	MediaSigningKey          string
-	ProxyAuthSecret          string
-	ProxyAuthWorkspaceName   string
-	DisableRegistrations     bool
-	HostedWaitlistEnabled    bool
-	OAuthDCR                 bool
-	MCPMode                  string
-	PublicProfilesEnabled    bool
-	FrontendURL              string
-	PublicURL                string
-	UploadURL                string
-	CORSOrigins              []string
-	TrustedProxyCIDRs        []string
-	AllowedPrivateCIDRs      []string
-	WorkflowsAIEnabled       bool
-	WorkflowsAIMonthlyCalls  int64
-	WebAuthnRPID             string
-	LegalAcceptanceRequired  bool
-	TermsURL                 string
-	PrivacyURL               string
-	TermsVersion             string
-	PrivacyVersion           string
-	SupportEmail             string
-	AIAPIKey                 string
-	AIBaseURL                string
-	FalAPIKey                string
-	ContentAIProvider        string
-	ContentAIRequireZDR      bool
-	ImageCaptionModel        string
-	ImageCaptionProvider     string
-	ImageCaptionRequireZDR   bool
-	TextGenerationModel      string
-	EditorAgentModel         string
-	WorkflowDecisionModel    string
-	MemeGeneratorEnabled     bool
-	MemeGenerationModel      string
-	ImageEditorEnabled       bool
-	ImageEditorModelBaseURL  string
-	StockMediaEnabled        bool
-	PexelsAPIKey             string
-	UnsplashAccessKey        string
-	PixabayAPIKey            string
-	FeedbackEnabled          bool
-	FeedbackDestinationURL   string
-	FeedbackRecipient        string
-	FeedbackSupportURL       string
-	DiscordPresenceStreamURL string
-	DiagnosticsEnabled       bool
-	DiagnosticsEnvSet        bool
-	DiagnosticsReceiverURL   string
+	V7SQLiteImportPath                       string
+	JWTSecret                                string
+	EncryptionKey                            string
+	EncryptionKeyID                          string
+	EncryptionPreviousKeys                   map[string]string
+	MediaSigningKey                          string
+	ProxyAuthSecret                          string
+	ProxyAuthWorkspaceName                   string
+	DisableRegistrations                     bool
+	HostedWaitlistEnabled                    bool
+	OAuthDCR                                 bool
+	MCPMode                                  string
+	PublicProfilesEnabled                    bool
+	LinkSharedHost, LinkCNAME, LinkCountryDB string
+	LinkStopIssuance                         bool
+	FrontendURL                              string
+	PublicURL                                string
+	UploadURL                                string
+	CORSOrigins                              []string
+	TrustedProxyCIDRs                        []string
+	AllowedPrivateCIDRs                      []string
+	WorkflowsAIEnabled                       bool
+	WorkflowsAIMonthlyCalls                  int64
+	WebAuthnRPID                             string
+	LegalAcceptanceRequired                  bool
+	TermsURL                                 string
+	PrivacyURL                               string
+	TermsVersion                             string
+	PrivacyVersion                           string
+	SupportEmail                             string
+	AIAPIKey                                 string
+	AIBaseURL                                string
+	FalAPIKey                                string
+	ContentAIProvider                        string
+	ContentAIRequireZDR                      bool
+	ImageCaptionModel                        string
+	ImageCaptionProvider                     string
+	ImageCaptionRequireZDR                   bool
+	TextGenerationModel                      string
+	EditorAgentModel                         string
+	WorkflowDecisionModel                    string
+	MemeGeneratorEnabled                     bool
+	MemeGenerationModel                      string
+	ImageEditorEnabled                       bool
+	ImageEditorModelBaseURL                  string
+	StockMediaEnabled                        bool
+	PexelsAPIKey                             string
+	UnsplashAccessKey                        string
+	PixabayAPIKey                            string
+	FeedbackEnabled                          bool
+	FeedbackDestinationURL                   string
+	FeedbackRecipient                        string
+	FeedbackSupportURL                       string
+	DiscordPresenceStreamURL                 string
+	DiagnosticsEnabled                       bool
+	DiagnosticsEnvSet                        bool
+	DiagnosticsReceiverURL                   string
 	// DiagnosticsIngestEnabled gates the public cross-instance ingest
 	// endpoint. It stays off unless the operator runs the official
 	// receiver (Hosted sets it alongside DiagnosticsDiscordWebhookURL).
@@ -285,6 +288,10 @@ func Load() *Config {
 		MCPMode:                 getEnvEnum("OPENPOST_MCP_MODE", MCPModeDirect, MCPModeDirect, MCPModeSearch, MCPModeBoth),
 		PublicProfilesEnabled:   getEnvBoolWithAliases(true, "OPENPOST_PUBLIC_PROFILES_ENABLED"),
 		FrontendURL:             frontendURL,
+		LinkStopIssuance:        getEnvBoolWithAliases(false, "OPENPOST_LINK_STOP_SHARED_ISSUANCE"),
+		LinkSharedHost:          strings.ToLower(strings.TrimSpace(getEnvDefault("OPENPOST_LINK_SHARED_HOST", ""))),
+		LinkCNAME:               strings.ToLower(strings.TrimSpace(getEnvDefault("OPENPOST_LINK_CNAME", ""))),
+		LinkCountryDB:           strings.TrimSpace(getEnvDefault("OPENPOST_LINK_COUNTRY_DB", "")),
 		PublicURL:               strings.TrimRight(strings.TrimSpace(getEnvDefault("OPENPOST_PUBLIC_URL", "")), "/"),
 		UploadURL:               strings.TrimRight(strings.TrimSpace(getEnvDefault("OPENPOST_UPLOAD_URL", "")), "/"),
 		LegalAcceptanceRequired: getEnvBoolWithAliases(legalRequired, "OPENPOST_LEGAL_ACCEPTANCE_REQUIRED"),
@@ -436,6 +443,10 @@ func Load() *Config {
 		PaddleAgencyMonthlyPriceID:  getEnvDefault("OPENPOST_PADDLE_AGENCY_MONTHLY_PRICE_ID", ""),
 		PaddleAgencyAnnualPriceID:   getEnvDefault("OPENPOST_PADDLE_AGENCY_ANNUAL_PRICE_ID", ""),
 	}
+	cfg.Zernio = ZernioKey{
+		WorkspaceID: strings.TrimSpace(getEnvDefault("OPENPOST_ZERNIO_WORKSPACE_ID", "")),
+		APIKey:      strings.TrimSpace(getEnvDefault("OPENPOST_ZERNIO_API_KEY", "")),
+	}
 	cfg.registrationsClosedByDefault = edition != EditionCloud && !envValueSet("OPENPOST_DISABLE_REGISTRATIONS")
 	finalizeLoadedConfig(cfg, encryptionKeyIDErr)
 	return cfg
@@ -563,7 +574,7 @@ func resolveMediaURL(mediaURL, publicURL string) string {
 }
 
 func providerAppsFromLegacyConfig(cfg *Config) []platform.AppConfig {
-	apps := []platform.AppConfig{{Provider: "bluesky"}, {Provider: "devnull"}, {Provider: "discord"}, {Provider: "peertube"}, {Provider: "lemmy"}, {Provider: "piefed"}}
+	apps := []platform.AppConfig{{Provider: "bluesky"}, {Provider: "devnull"}, {Provider: "discord"}, {Provider: "peertube"}, {Provider: "lemmy"}, {Provider: "piefed"}, {Provider: "slack"}}
 	if cfg.TwitterClientID != "" || cfg.XOAuth2ClientID != "" {
 		apps = append(apps, platform.AppConfig{
 			Provider:           "x",
@@ -744,6 +755,9 @@ func getEncryptionKeyringEnvDefault(key, fallback string) (string, error) {
 }
 
 func (c *Config) ValidateRuntime() error {
+	if err := c.Zernio.validate(); err != nil {
+		return err
+	}
 	if err := c.ValidateEncryptionKeyring(); err != nil {
 		return err
 	}

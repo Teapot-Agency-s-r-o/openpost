@@ -8,12 +8,6 @@ import (
 	"github.com/openpost/backend/internal/capabilities"
 )
 
-type CapabilityHandler struct{}
-
-func NewCapabilityHandler() *CapabilityHandler {
-	return &CapabilityHandler{}
-}
-
 type CapabilitiesOutput struct {
 	CacheControl string `header:"Cache-Control"`
 	Body         struct {
@@ -22,7 +16,7 @@ type CapabilitiesOutput struct {
 	} `json:"body"`
 }
 
-func (h *CapabilityHandler) RegisterRoutes(api huma.API) {
+func RegisterCapabilityRoutes(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-capabilities",
 		Method:      http.MethodGet,

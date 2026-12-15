@@ -7,21 +7,28 @@
 		primaryNavigation,
 		type PrimaryNavigationItem
 	} from '#lib/app-navigation.ts';
-	import type { ThemeIconRole } from '#lib/themes/index.ts';
+	import type { ThemeIconRole } from '@openpost/ui/themes/index';
 	import { goto } from '$app/navigation';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
 	import WorkspaceMenuItems from './workspace-menu-items.svelte';
 	import AccountPreferencesMenu from './account-preferences-menu.svelte';
 	import { commandPalette } from './command-palette/palette-store.svelte';
 	const destinations = $derived(
 		primaryNavigation.filter(
 			(item) =>
-				['analytics', 'ideate', 'studio', 'media', 'workflows', 'accounts', 'settings'].includes(
-					item.id
-				) && isNavigationItemAvailable(item, workspaceCtx.currentWorkspace)
+				[
+					'analytics',
+					'links',
+					'ideate',
+					'studio',
+					'media',
+					'workflows',
+					'accounts',
+					'settings'
+				].includes(item.id) && isNavigationItemAvailable(item, workspaceCtx.currentWorkspace)
 		)
 	);
 	const confined = $derived(isConfinedApprover(workspaceCtx.currentWorkspace));
@@ -31,6 +38,8 @@
 		switch (id) {
 			case 'analytics':
 				return 'analytics';
+			case 'links':
+				return 'link';
 			case 'ideate':
 				return 'sparkles';
 			case 'studio':
@@ -50,8 +59,10 @@
 		switch (id) {
 			case 'analytics':
 				return m.common_analytics();
+			case 'links':
+				return m.compose_ai_context_links();
 			case 'ideate':
-				return m.common_ideas();
+				return m.common_create();
 			case 'studio':
 				return m.nav_studio();
 			case 'media':

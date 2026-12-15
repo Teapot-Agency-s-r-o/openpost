@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -19,7 +18,9 @@ import (
 	"github.com/openpost/backend/internal/services/providerreadiness"
 	"github.com/openpost/backend/internal/services/publicationauth"
 	publicationservice "github.com/openpost/backend/internal/services/publications"
+	"github.com/openpost/backend/internal/services/publicationtracking"
 	"github.com/openpost/backend/internal/services/workspaceaccess"
+	"github.com/openpost/backend/internal/textcards"
 	"github.com/uptrace/bun"
 )
 
@@ -38,18 +39,28 @@ func (h *PublicationHandler) loadPublicationResponse(ctx context.Context, public
 	return responses[0], nil
 }
 
-func (h *PublicationHandler) loadCanonicalSegmentInputsWithDB(
-	ctx context.Context,
-	db bun.IDB,
-	publicationID string,
-) ([]models.PublicationSegment, []PublicationSegmentInput, error) {
+// loadCanonicalSegmentsWithDB reads a post's authored segments in order,
+// without their media.
+func loadCanonicalSegmentsWithDB(ctx context.Context, db bun.IDB, publicationID string) ([]models.PublicationSegment, error) {
 	var segments []models.PublicationSegment
 	if err := db.NewSelect().
 		Model(&segments).
 		Where("publication_id = ?", publicationID).
 		Order("position ASC").
 		Scan(ctx); err != nil {
-		return nil, nil, huma.Error500InternalServerError("failed to load publication segments")
+		return nil, huma.Error500InternalServerError("failed to load publication segments")
+	}
+	return segments, nil
+}
+
+func (h *PublicationHandler) loadCanonicalSegmentInputsWithDB(
+	ctx context.Context,
+	db bun.IDB,
+	publicationID string,
+) ([]models.PublicationSegment, []PublicationSegmentInput, error) {
+	segments, err := loadCanonicalSegmentsWithDB(ctx, db, publicationID)
+	if err != nil {
+		return nil, nil, err
 	}
 	inputs := make([]PublicationSegmentInput, 0, len(segments))
 	for _, segment := range segments {
@@ -98,113 +109,31 @@ func (h *PublicationHandler) loadCanonicalSegmentInputsWithDB(
 	return segments, inputs, nil
 }
 
-func (h *PublicationHandler) loadRenditionSegmentResponsesWithDB(
-	ctx context.Context,
-	db bun.IDB,
-	rendition models.Rendition,
-) ([]RenditionSegmentResponse, error) {
-	var segments []models.RenditionSegment
-	if err := db.NewSelect().
-		Model(&segments).
-		Where("rendition_id = ?", rendition.ID).
-		Order("position ASC").
-		Scan(ctx); err != nil {
-		return nil, huma.Error500InternalServerError("failed to load rendition segments")
-	}
-	if len(segments) == 0 {
-		return []RenditionSegmentResponse{{
-			ID:                   "legacy:" + rendition.ID,
-			PublicationSegmentID: "legacy:" + rendition.PublicationID,
-			Position:             0,
-			Body:                 rendition.Body,
-			Title:                rendition.Title,
-			Description:          rendition.Description,
-			MediaInherited:       true,
-			Settings:             map[string]interface{}{},
-			Status:               rendition.Status,
-			ExternalID:           rendition.ExternalID,
-			ExternalURL:          rendition.ExternalURL,
-			ErrorMessage:         rendition.ErrorMessage,
-			ErrorKind:            rendition.ErrorKind,
-			ErrorCode:            rendition.ErrorCode,
-			ErrorHTTPStatus:      rendition.ErrorHTTPStatus,
-			ErrorRetryable:       rendition.ErrorRetryable,
-			ErrorRetryAt:         formatOptionalTime(rendition.ErrorRetryAt),
-			ErrorAction:          rendition.ErrorAction,
-		}}, nil
-	}
-	segmentIDs := make([]string, 0, len(segments))
-	for _, segment := range segments {
-		segmentIDs = append(segmentIDs, segment.ID)
-	}
-	mediaBySegment, err := h.loadRenditionSegmentMediaWithDB(ctx, db, segmentIDs)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]RenditionSegmentResponse, 0, len(segments))
-	for _, segment := range segments {
-		settings := map[string]interface{}{}
-		_ = json.Unmarshal([]byte(segment.SettingsJSON), &settings)
-		out = append(out, RenditionSegmentResponse{
-			ID:                   segment.ID,
-			PublicationSegmentID: segment.PublicationSegmentID,
-			SourceOverrides:      readRenditionSourceOverrides(segment.SourceOverridesJSON),
-			Position:             segment.Position,
-			Body:                 segment.Body,
-			Title:                segment.Title,
-			Description:          segment.Description,
-			URL:                  segment.URL,
-			BodyOverride:         segment.BodyOverride,
-			TitleOverride:        segment.TitleOverride,
-			DescriptionOverride:  segment.DescriptionOverride,
-			URLOverride:          segment.URLOverride,
-			MediaInherited:       segment.MediaInherited,
-			Settings:             settings,
-			Status:               segment.Status,
-			ExternalID:           segment.ExternalID,
-			ExternalURL:          segment.ExternalURL,
-			ErrorMessage:         segment.ErrorMessage,
-			ErrorKind:            segment.ErrorKind,
-			ErrorCode:            segment.ErrorCode,
-			ErrorHTTPStatus:      segment.ErrorHTTPStatus,
-			ErrorRetryable:       segment.ErrorRetryable,
-			ErrorRetryAt:         formatOptionalTime(segment.ErrorRetryAt),
-			ErrorAction:          segment.ErrorAction,
-			Media:                authoredPublicationMedia(mediaBySegment[segment.ID]),
-			OutputMedia:          mediaBySegment[segment.ID],
-		})
-	}
-	return out, nil
-}
-
 func (h *PublicationHandler) loadRenditionSegmentMediaWithDB(
 	ctx context.Context,
 	db bun.IDB,
 	segmentIDs []string,
 ) (map[string][]MediaSummary, error) {
-	out := map[string][]MediaSummary{}
 	if len(segmentIDs) == 0 {
-		return out, nil
+		return map[string][]MediaSummary{}, nil
 	}
-	var rows []struct {
-		RenditionSegmentID   string `bun:"rendition_segment_id"`
-		Role                 string `bun:"role"`
-		DisplayOrder         int    `bun:"display_order"`
-		AltText              string `bun:"context_alt_text"`
-		ThumbnailTimestampMS int    `bun:"thumbnail_timestamp_ms"`
-		SettingsJSON         string `bun:"settings_json"`
-		models.MediaAttachment
-	}
-	if err := db.NewSelect().
+	query := db.NewSelect().
 		TableExpr("rendition_segment_media AS rsm").
+		Where("rsm.rendition_segment_id IN (?)", bun.List(segmentIDs))
+	return scanRenditionSegmentMedia(ctx, query)
+}
+
+func scanRenditionSegmentMedia(ctx context.Context, query *bun.SelectQuery) (map[string][]MediaSummary, error) {
+	var rows []renditionSegmentMediaListRow
+	if err := query.
 		ColumnExpr("rsm.rendition_segment_id, rsm.role, rsm.display_order, rsm.alt_text AS context_alt_text, rsm.thumbnail_timestamp_ms, rsm.settings_json").
-		ColumnExpr("m.*").
+		ColumnExpr(publicationMediaSummaryColumns).
 		Join("JOIN media_attachments AS m ON m.id = rsm.media_id").
-		Where("rsm.rendition_segment_id IN (?)", bun.List(segmentIDs)).
 		Order("rsm.rendition_segment_id ASC", "rsm.display_order ASC").
 		Scan(ctx, &rows); err != nil {
 		return nil, huma.Error500InternalServerError("failed to load rendition segment media")
 	}
+	out := map[string][]MediaSummary{}
 	for _, row := range rows {
 		item := mediaSummary(
 			row.MediaAttachment,
@@ -213,9 +142,8 @@ func (h *PublicationHandler) loadRenditionSegmentMediaWithDB(
 			row.AltText,
 			row.ThumbnailTimestampMS,
 		)
-		_ = json.Unmarshal([]byte(row.SettingsJSON), &item.Settings)
-		if row.Role == "text_card" {
-			item.Settings = nil
+		if row.Role != textcards.MediaRole {
+			_ = json.Unmarshal([]byte(row.SettingsJSON), &item.Settings)
 		}
 		out[row.RenditionSegmentID] = append(out[row.RenditionSegmentID], item)
 	}
@@ -415,7 +343,7 @@ func publicationMutationHTTPError(err error, fallback string) error {
 	switch {
 	case errors.As(err, new(*providerreadiness.NotReadyError)):
 		return huma.Error409Conflict(err.Error())
-	case errors.Is(err, publicationauth.ErrReviewRequired):
+	case errors.Is(err, publicationauth.ErrReviewRequired), errors.Is(err, publicationtracking.ErrUnavailable):
 		return huma.Error409Conflict(err.Error())
 	case errors.Is(err, errPublicationNotFound):
 		return huma.Error404NotFound(errPublicationNotFound.Error())
@@ -458,46 +386,6 @@ func (h *PublicationHandler) loadRenditionWithPublicationForEdit(ctx context.Con
 		return nil, nil, err
 	}
 	return rendition, publication, nil
-}
-
-func (h *PublicationHandler) loadRenditionMediaWithDB(ctx context.Context, db bun.IDB, ids []string) (map[string][]MediaSummary, []MediaSummary, error) {
-	out := map[string][]MediaSummary{}
-	publicationMedia := []MediaSummary{}
-	if len(ids) == 0 {
-		return out, publicationMedia, nil
-	}
-	var rows []struct {
-		RenditionID          string `bun:"rendition_id"`
-		Role                 string `bun:"role"`
-		DisplayOrder         int    `bun:"display_order"`
-		AltText              string `bun:"context_alt_text"`
-		ThumbnailTimestampMS int    `bun:"thumbnail_timestamp_ms"`
-		models.MediaAttachment
-	}
-	if err := db.NewSelect().
-		TableExpr("rendition_media AS rm").
-		ColumnExpr("rm.rendition_id, rm.role, rm.display_order, rm.alt_text AS context_alt_text, rm.thumbnail_timestamp_ms").
-		ColumnExpr("m.*").
-		Join("JOIN media_attachments AS m ON m.id = rm.media_id").
-		Where("rm.rendition_id IN (?)", bun.List(ids)).
-		Order("rm.rendition_id ASC", "rm.display_order ASC").
-		Scan(ctx, &rows); err != nil {
-		return nil, nil, huma.Error500InternalServerError("failed to load rendition media")
-	}
-	seenPublicationMedia := map[string]struct{}{}
-	for _, row := range rows {
-		item := mediaSummary(row.MediaAttachment, row.Role, row.DisplayOrder, row.AltText, row.ThumbnailTimestampMS)
-		if item.Role == "text_card" {
-			continue
-		}
-		out[row.RenditionID] = append(out[row.RenditionID], item)
-		if _, ok := seenPublicationMedia[item.ID]; !ok {
-			seenPublicationMedia[item.ID] = struct{}{}
-			publicationMedia = append(publicationMedia, item)
-		}
-	}
-	sort.Slice(publicationMedia, func(i, j int) bool { return publicationMedia[i].DisplayOrder < publicationMedia[j].DisplayOrder })
-	return out, publicationMedia, nil
 }
 
 func (h *PublicationHandler) loadAccounts(ctx context.Context, workspaceID string, accountIDs []string) (map[string]models.SocialAccount, error) {
@@ -565,21 +453,39 @@ func (h *PublicationHandler) filterExternalPublicationRenditions(ctx context.Con
 	if publication == nil || len(publication.Renditions) == 0 {
 		return nil
 	}
-	accountIDs := make([]string, 0, len(publication.Renditions))
-	for _, rendition := range publication.Renditions {
-		accountIDs = append(accountIDs, rendition.SocialAccountID)
-	}
-	allowed, err := grantedExternalAccountIDs(ctx, h.db, publication.WorkspaceID, accountIDs)
-	if err != nil || allowed == nil {
+	page := []PublicationResponse{*publication}
+	if err := h.filterExternalPublicationPage(ctx, page); err != nil {
 		return err
 	}
-	filtered := publication.Renditions[:0]
-	for _, rendition := range publication.Renditions {
-		if _, ok := allowed[rendition.SocialAccountID]; ok {
-			filtered = append(filtered, rendition)
+	publication.Renditions = page[0].Renditions
+	return nil
+}
+
+// Resolve installation grants once per workspace page, before any summaries are built.
+func (h *PublicationHandler) filterExternalPublicationPage(ctx context.Context, page []PublicationResponse) error {
+	if len(page) == 0 || middleware.GetInstallationID(ctx) == "" {
+		return nil
+	}
+	workspaceID := page[0].WorkspaceID
+	var accountIDs []string
+	for i := range page {
+		if page[i].WorkspaceID != workspaceID {
+			return newProblem(http.StatusInternalServerError, problemAccountGrantsUnverified, "cannot apply account grants across workspaces")
+		}
+		for _, rendition := range page[i].Renditions {
+			accountIDs = append(accountIDs, rendition.SocialAccountID)
 		}
 	}
-	publication.Renditions = filtered
+	allowed, err := grantedExternalAccountIDs(ctx, h.db, workspaceID, uniqueNonEmpty(accountIDs))
+	if err != nil {
+		return err
+	}
+	for i := range page {
+		page[i].Renditions = slices.DeleteFunc(page[i].Renditions, func(r publicationservice.RenditionResponse) bool {
+			_, ok := allowed[r.SocialAccountID]
+			return !ok
+		})
+	}
 	return nil
 }
 

@@ -7,31 +7,24 @@ import { DelayedQueryPlaceholder, QueryNotice } from "@/components/query-state";
 import { ThemeIcon } from "@/components/theme-icon";
 import { BodyText, Button, ContentSection, TextField } from "@/components/ui";
 import {
+  applySocialSetSelection,
   filterDestinationAccounts,
+  isPublicationDestination,
   orderedSocialSets,
   reconcileDestinationSelection,
+  type SocialSetLike,
+  type StoredDestinationRendition,
 } from "@/lib/destination-selection";
 import { accountHandle, platformLabel } from "@/lib/format";
 import { useNativeTheme, withAlpha } from "@/theme";
 
-export type DestinationChooserAccount = {
+type DestinationChooserAccount = {
   id: string;
   platform: string;
+  publishing_backend?: string | null;
   account_username?: string | null;
   alias?: string | null;
   account_avatar_url?: string | null;
-};
-
-export type DestinationChooserSet = {
-  id: string;
-  name?: string | null;
-  is_default?: boolean | null;
-  accounts?: readonly { social_account_id: string }[] | null;
-};
-
-export type DestinationChooserRendition = {
-  social_account_id?: string | null;
-  platform?: string | null;
 };
 
 type CatalogQuery<T> = {
@@ -44,11 +37,12 @@ type CatalogQuery<T> = {
 
 type ChooserProps = {
   accounts: CatalogQuery<readonly DestinationChooserAccount[]>;
-  socialSets: CatalogQuery<readonly DestinationChooserSet[]>;
+  socialSets: CatalogQuery<readonly SocialSetLike[]>;
   /** Full selection in the order the user chose, including members whose account is gone. */
   selectedIds: readonly string[];
+  allowEmpty?: boolean;
   activeSetId: string;
-  renditions?: readonly DestinationChooserRendition[] | null;
+  renditions?: readonly StoredDestinationRendition[] | null;
   /** Extra notice shown with the catalog states, e.g. a readiness error. */
   notice?: ReactNode;
   onApplySet: (setId: string, accountIds: string[]) => void;
@@ -68,13 +62,14 @@ function resolveDestinationCatalogue({
   selectedIds,
   renditions,
 }: Pick<ChooserProps, "accounts" | "socialSets" | "selectedIds" | "renditions">) {
-  const hasAccounts = accounts.data !== undefined;
+  const destinations = accounts.data?.filter(isPublicationDestination);
+  const hasAccounts = destinations !== undefined;
   const hasSets = socialSets.data !== undefined;
   const hasCachedData = hasAccounts || hasSets;
   const paused = accounts.fetchStatus === "paused" || socialSets.fetchStatus === "paused";
   const failed = accounts.isError || socialSets.isError;
   return {
-    accounts: accounts.data ?? [],
+    accounts: destinations ?? [],
     sets: orderedSocialSets(socialSets.data ?? []),
     hasAccounts,
     pending: (!hasAccounts && accounts.isPending) || (!hasSets && socialSets.isPending),
@@ -85,9 +80,7 @@ function resolveDestinationCatalogue({
       : hasCachedData
         ? "Could not refresh every destination. Current destinations remain visible."
         : "Could not load your Social Sets and accounts.",
-    unavailable: accounts.data
-      ? reconcileDestinationSelection(selectedIds, accounts.data, renditions).unavailable
-      : [],
+    ...reconcileDestinationSelection(selectedIds, accounts.data, renditions),
     retry: () => {
       void accounts.refetch();
       void socialSets.refetch();
@@ -96,19 +89,12 @@ function resolveDestinationCatalogue({
 }
 
 export function DestinationChooser(props: ChooserProps) {
-  const { accounts, socialSets, renditions, ...layout } = props;
-  const catalog = resolveDestinationCatalogue({
-    accounts,
-    socialSets,
-    renditions,
-    selectedIds: props.selectedIds,
-  });
-  return <DestinationChooserLayout {...layout} catalog={catalog} />;
+  return <DestinationChooserLayout {...props} catalog={resolveDestinationCatalogue(props)} />;
 }
 
 function DestinationChooserLayout({
-  selectedIds,
   activeSetId,
+  allowEmpty,
   notice,
   onApplySet,
   onToggle,
@@ -117,7 +103,7 @@ function DestinationChooserLayout({
   rowNote,
   expandedContent,
   catalog,
-}: Omit<ChooserProps, "accounts" | "socialSets" | "renditions"> & {
+}: Omit<ChooserProps, "accounts" | "socialSets" | "renditions" | "selectedIds"> & {
   catalog: ReturnType<typeof resolveDestinationCatalogue>;
 }) {
   const theme = useNativeTheme();
@@ -127,13 +113,14 @@ function DestinationChooserLayout({
   const [contentWidth, setContentWidth] = useState(0);
   const { fontScale } = useWindowDimensions();
   const hasSearch = search.trim().length > 0;
+  const { selectedIds, unavailable } = catalog;
+  const needsSelection = !allowEmpty && selectedIds.length === 0;
   const visibleAccounts = filterDestinationAccounts(catalog.accounts, search).filter(
     (account) => !selectedOnly || selectedIds.includes(account.id),
   );
   // Inline account editors need the full drawer width. Narrow screens and
   // enlarged text always keep a single reading column.
   const columns = contentWidth >= 720 && fontScale <= 1.2 && !expandedContent ? 2 : 1;
-  const { unavailable } = catalog;
   const accountsLoadedEmpty = catalog.hasAccounts && !catalog.accounts.length;
 
   return (
@@ -142,7 +129,7 @@ function DestinationChooserLayout({
         <BodyText style={{ flex: 1 }}>
           {`${selectedIds.length} ${selectedIds.length === 1 ? "destination" : "destinations"} selected`}
         </BodyText>
-        <Button title="Done" onPress={onConfirm} disabled={selectedIds.length === 0} />
+        <Button title="Done" onPress={onConfirm} disabled={needsSelection} />
       </View>
       {catalog.sets.length > 0 ? (
         <ScrollView
@@ -157,12 +144,7 @@ function DestinationChooserLayout({
               accessibilityRole="button"
               accessibilityState={{ selected: activeSetId === set.id }}
               hitSlop={8}
-              onPress={() =>
-                onApplySet(
-                  set.id,
-                  (set.accounts ?? []).map((account) => account.social_account_id),
-                )
-              }
+              onPress={() => onApplySet(set.id, applySocialSetSelection(set.accounts ?? []))}
               style={({ pressed }) => [
                 styles.chip,
                 pressed && { opacity: 0.6 },
@@ -226,7 +208,7 @@ function DestinationChooserLayout({
       ) : null}
       {accountsLoadedEmpty && unavailable.length === 0 && !catalog.error ? (
         <ContentSection>
-          <BodyText>No connected accounts. Connect them in the web app first.</BodyText>
+          <BodyText>Connect an eligible account in the web app first.</BodyText>
         </ContentSection>
       ) : (
         <View style={styles.body}>
@@ -255,7 +237,7 @@ function DestinationChooserLayout({
             })}
           </View>
           {unavailable.length > 0 ? (
-            <BodyText>Disconnected destinations remain selected until you remove them.</BodyText>
+            <BodyText>Unavailable destinations stay selected until you remove them.</BodyText>
           ) : null}
           {unavailable.map((destination) => (
             <View key={destination.accountId}>
@@ -294,18 +276,20 @@ function DestinationChooserLayout({
                       ? `Unavailable destination, ${platformLabel(destination.platform)}`
                       : "Unavailable destination"}
                   </Text>
-                  <BodyText>This account was disconnected. Tap to remove it.</BodyText>
+                  <BodyText>
+                    {destination.platform === "whatsapp"
+                      ? "WhatsApp only supports replies. Tap to remove it."
+                      : "This account was disconnected. Tap to remove it."}
+                  </BodyText>
                 </View>
               </Pressable>
             </View>
           ))}
         </View>
       )}
-      {selectedIds.length === 0 ? (
-        <BodyText>Select at least one destination to continue.</BodyText>
-      ) : null}
+      {needsSelection ? <BodyText>Select at least one destination to continue.</BodyText> : null}
       {visibleAccounts.length + unavailable.length > 5 ? (
-        <Button title="Done" onPress={onConfirm} disabled={selectedIds.length === 0} />
+        <Button title="Done" onPress={onConfirm} disabled={needsSelection} />
       ) : null}
     </View>
   );
@@ -371,7 +355,10 @@ function DestinationAccountRow({
                 account.alias ?? "",
               )}
             </Text>
-            <BodyText>{platformLabel(account.platform)}</BodyText>
+            <BodyText>
+              {platformLabel(account.platform)}
+              {account.publishing_backend === "zernio" ? " via Zernio" : ""}
+            </BodyText>
             {note}
           </View>
         </Pressable>

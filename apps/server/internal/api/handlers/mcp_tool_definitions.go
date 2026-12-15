@@ -5,6 +5,8 @@ import (
 
 	"github.com/openpost/backend/internal/platform"
 	engagementservice "github.com/openpost/backend/internal/services/engagement"
+	"github.com/openpost/backend/internal/services/scratchpad"
+	"github.com/openpost/backend/internal/services/trackedlinks"
 )
 
 func mcpListWorkspacesTool() mcpOperationDefinition {
@@ -181,6 +183,7 @@ func mcpListPublicationsTool() mcpOperationDefinition {
 			"type": "object",
 			"properties": map[string]any{
 				"workspace_id":    map[string]any{"type": "string", "description": "Workspace ID returned by list_workspaces."},
+				"search":          map[string]any{"type": "string", "description": "Search for words in a post title or source text."},
 				"status":          map[string]any{"type": "string", "enum": []string{"draft", "ready", "scheduled", "publishing", "published", "failed"}, "description": "Optional post status filter."},
 				"content_profile": map[string]any{"type": "string", "enum": []string{"short_text", "thread", "link_share", "image_post", "carousel", "story", "short_video", "long_video"}, "description": "Optional content profile filter."},
 				"platform":        map[string]any{"type": "string", "description": "Optional destination platform filter, such as x, linkedin, or youtube."},
@@ -997,6 +1000,14 @@ func mcpToolOutputSchema(toolName string) map[string]any {
 		return mcpStructuredOutputSchema(map[string]any{
 			"media": mcpOpenObjectSchema(),
 		}, "media")
+	case mcpToolListScratchpad, mcpToolPlanScratchpad:
+		return mcpAuthoringSchema[scratchpad.Page]()
+	case mcpToolGetScratchpad, mcpToolCreateScratchpad, mcpToolUpdateScratchpad, mcpToolLinkScratchpad, mcpToolDraftScratchpad:
+		return mcpAuthoringSchema[scratchpad.ScratchpadItem]()
+	case mcpToolWritingContext:
+		return mcpAuthoringSchema[mcpWritingBrief]()
+	case mcpToolContentWeek:
+		return mcpAuthoringSchema[mcpContentWeek]()
 	case mcpToolInboxList:
 		return mcpAuthoringSchema[EngagementPage]()
 	case mcpToolInboxGet:
@@ -1009,6 +1020,18 @@ func mcpToolOutputSchema(toolName string) map[string]any {
 		return mcpStructuredOutputSchema(map[string]any{"updated_count": map[string]any{"type": "integer"}}, "updated_count")
 	case mcpToolInboxAction:
 		return mcpStructuredOutputSchema(map[string]any{"job_id": map[string]any{"type": "string"}}, "job_id")
+	case mcpToolLinkList:
+		return mcpAuthoringSchema[trackedlinks.TrackedLinkLibrary]()
+	case mcpToolLinkCreate:
+		return mcpStructuredOutputSchema(map[string]any{"links": mcpArraySchema(mcpAuthoringSchema[trackedlinks.TrackedLink]())}, "links")
+	case mcpToolLinkUpdate:
+		return mcpAuthoringSchema[trackedlinks.TrackedLink]()
+	case mcpToolLinkDomain:
+		return mcpAuthoringSchema[trackedlinks.LinkDomain]()
+	case mcpToolLinkQR:
+		return mcpAuthoringSchema[mcpLinkQR]()
+	case mcpToolLinkReport:
+		return mcpAuthoringSchema[trackedlinks.TrackedLinkReport]()
 	case mcpToolLookupMentions:
 		return mcpStructuredOutputSchema(map[string]any{"candidates": mcpArraySchema(mcpAuthoringSchema[platform.MentionCandidate]()), "mode": map[string]any{"type": "string", "enum": []string{"accounts", "exact_company"}}}, "candidates", "mode")
 	case mcpToolPrepareImage:

@@ -6,13 +6,15 @@ icon: Unplug
 
 Find the symptom below. If the account connects but a post fails, open the failed variant, read its error, and use [publishing troubleshooting](/guides/troubleshooting).
 
+For accounts marked **via Zernio**, check [sign-in, key access and pending posts](/self-hosting/integrations/zernio#troubleshoot). The developer app and callback checks below apply to direct connections.
+
 ## The network is not configured
 
 **Cause.** OpenPost has no provider app for that network, or it is not the one you meant.
 
 **Fix.**
 
-1. As an instance administrator, open **Settings → Advanced → Configuration → Provider apps**. Bot apps, Pinterest, Telegram and Google Business use `OPENPOST_PROVIDER_APPS` in the deployment instead, because the form does not offer them.
+1. As an instance administrator, open **Settings → Instance → Configuration → Provider apps**. Bot apps, Pinterest, Telegram and Google Business use `OPENPOST_PROVIDER_APPS` in the deployment instead, because the form does not offer them.
 2. Confirm the provider and client ID match your developer app. Keep all environment entries in one valid JSON array.
 3. Check for a competing value. Environment values win over values saved in the form, including older provider variables.
 4. After editing `.env`, run `docker compose up -d --force-recreate openpost`. A plain restart keeps the old environment. After saving app credentials in Settings, restart OpenPost.

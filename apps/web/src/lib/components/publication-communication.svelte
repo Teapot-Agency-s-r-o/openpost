@@ -9,9 +9,9 @@
 	import { queryClient } from '#lib/query/client.ts';
 	import { client } from '#lib/api/client.ts';
 	import { getLocaleTag } from '#lib/i18n.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Textarea } from '#lib/components/ui/textarea/index.ts';
-	import { Tabs, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Textarea } from '@openpost/ui/components/textarea';
+	import { Tabs, TabsList, TabsTrigger } from '@openpost/ui/components/tabs';
 	import InlineNotice from './inline-notice.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 

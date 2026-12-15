@@ -10,6 +10,7 @@ import (
 // table renderers select the columns they need; --json re-emits the full
 // projection.
 type SocialAccount struct {
+	PublishingBackend      string `json:"publishing_backend,omitempty"`
 	ID                     string `json:"id"`
 	Slug                   string `json:"slug"`
 	Platform               string `json:"platform"`
@@ -40,7 +41,7 @@ type UpdateAccountInput struct {
 }
 
 func (c *Client) ListAccounts(ctx context.Context, workspaceID string) ([]SocialAccount, error) {
-	return doJSONSlice[SocialAccount](ctx, c, http.MethodGet, "/api/v1/accounts?workspace_id="+url.QueryEscape(workspaceID), nil)
+	return getList[SocialAccount](ctx, c, "/api/v1/accounts", url.Values{"workspace_id": {workspaceID}})
 }
 
 func (c *Client) UpdateAccount(ctx context.Context, accountID string, in UpdateAccountInput) (*SocialAccount, error) {

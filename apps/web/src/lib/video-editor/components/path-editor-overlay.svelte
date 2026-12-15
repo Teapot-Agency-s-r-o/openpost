@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { mergeProps } from 'bits-ui';
 	import { m } from '#lib/paraglide/messages.js';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import type { ShapePathVertex, TimelineItem } from '#lib/video-editor/project/types.ts';
 	import { updateItemProperties } from '#lib/video-editor/timeline/actions/items.ts';
 	import {
@@ -11,9 +10,9 @@
 	} from '#lib/video-editor/timeline/actions/path-vertex-keyframes.ts';
 	import { hasPathVertexKeyframes } from '#lib/video-editor/timeline/path-vertex-keyframes.ts';
 	import { pathVertexSelectionStore } from '#lib/video-editor/timeline/stores/path-vertex-selection-store.svelte.ts';
-	import * as ContextMenu from '#lib/components/ui/context-menu/index.ts';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import * as ContextMenu from '@openpost/ui/components/context-menu';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import {
 		closestPathSegment,
 		fitDrawnPath,
@@ -756,23 +755,13 @@
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger>
 					{#snippet child({ props: menuProps })}
-						<Tip
-							label={m.common_more_actions()}
-							hint={toolbarContext === 'mask'
-								? `${m.video_editor_path_edit_hint()} ${m.video_editor_path_selection_hint()}`
-								: ''}
-							side="top"
+						<button
+							{...menuProps}
+							type="button"
+							class="flex size-7 items-center justify-center rounded hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white"
+							aria-label={m.common_more_actions()}
+							><ThemeIcon role="more-horizontal" class="size-3.5" /></button
 						>
-							{#snippet trigger(tipProps)}
-								<button
-									{...mergeProps(menuProps, tipProps)}
-									type="button"
-									class="flex size-7 items-center justify-center rounded hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white"
-									aria-label={m.common_more_actions()}
-									><ThemeIcon role="more-horizontal" class="size-3.5" /></button
-								>
-							{/snippet}
-						</Tip>
 					{/snippet}
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content

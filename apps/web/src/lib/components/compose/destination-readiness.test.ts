@@ -3,7 +3,8 @@ import {
 	acceptDefaultFormat,
 	capabilityResolutionIsFresh,
 	capabilityResponseApplies,
-	hasUsableCapabilities
+	hasUsableCapabilities,
+	readinessNoticeMessages
 } from './capability-readiness';
 import type { components } from '#lib/api/types.js';
 import {
@@ -62,7 +63,50 @@ describe('capabilityResponseApplies', () => {
 	});
 
 	it('drops an answer for a state the user already changed', () => {
-		expect(capabilityResponseApplies({ ...base, currentSnapshot: '{"content":"ab"}' })).toBe(false);
+		expect(
+			capabilityResponseApplies({
+				...base,
+				currentSnapshot: '{"content":"ab"}'
+			})
+		).toBe(false);
+	});
+});
+
+describe('readinessNoticeMessages', () => {
+	const label = {
+		publishNow: (reason: string) => `Publish now: ${reason}`,
+		schedule: (reason: string) => `Schedule: ${reason}`
+	};
+	const reconnect = 'Reconnect this Bluesky account and approve the required access.';
+
+	it('says a blocker shared by both operations once', () => {
+		expect(
+			readinessNoticeMessages(
+				{ quiet: false, reason: reconnect },
+				{ quiet: false, reason: reconnect },
+				label
+			)
+		).toEqual([reconnect]);
+	});
+
+	it('names each operation when their blockers differ', () => {
+		expect(
+			readinessNoticeMessages(
+				{ quiet: false, reason: 'Needs approval.' },
+				{ quiet: false, reason: reconnect },
+				label
+			)
+		).toEqual(['Publish now: Needs approval.', `Schedule: ${reconnect}`]);
+	});
+
+	it('names the operation when only one is blocked', () => {
+		expect(
+			readinessNoticeMessages(
+				{ quiet: true, reason: '' },
+				{ quiet: false, reason: reconnect },
+				label
+			)
+		).toEqual([`Schedule: ${reconnect}`]);
 	});
 });
 
@@ -335,6 +379,17 @@ describe('media requirements', () => {
 	];
 
 	describe('destinationMediaRequirement', () => {
+		it('uses the Zernio limits independently of native attachment rules', () => {
+			expect(destinationMediaRequirement('tiktok', catalog, 'zernio')).toBe('media');
+			expect(destinationMediaRequirement('youtube', catalog, 'zernio')).toBe('mp4');
+			expect(destinationMediaRequirement('instagram', catalog, 'zernio')).toBe('media');
+			expect(destinationMediaRequirement('pinterest', catalog, 'zernio')).toBe('media');
+			expect(destinationMediaRequirement('snapchat', catalog, 'zernio')).toBe('media');
+			expect(
+				destinationMediaRequirement('facebook', [format('facebook', 1, ['image/jpeg'])], 'zernio')
+			).toBeNull();
+		});
+
 		it('says a video-only network cannot take a text post', () => {
 			expect(destinationMediaRequirement('youtube', catalog)).toBe('video');
 		});

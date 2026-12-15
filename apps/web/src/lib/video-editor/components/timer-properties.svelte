@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
-	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Input } from '@openpost/ui/components/input';
 	import {
 		ColorRow,
 		ControlRow,
@@ -11,10 +11,10 @@
 		SelectRow,
 		SwitchRow
 	} from '#lib/components/editor-density/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Button } from '@openpost/ui/components/button';
 	import { showToast } from '#lib/toast.ts';
 	import { timelineStore } from '../timeline/stores/timeline-store.svelte';
-	import { executeAtomic } from '../timeline/commands/command-store.svelte';
+	import { execute } from '../timeline/commands/command-store.svelte';
 	import { trimItemEnd, updateItemProperties } from '../timeline/actions/items';
 	import type { TimelineItem } from '../project/types';
 	import { timerTiming, type TimerSettings } from '../timers/timer';
@@ -43,7 +43,7 @@
 			hold > 10
 		)
 			return;
-		executeAtomic('RESIZE_TIMER', () => {
+		execute('RESIZE_TIMER', () => {
 			if (!trimItemEnd(item.id, item.from + Math.round((seconds + hold) * timelineStore.fps))) {
 				showToast(m.video_editor_repeat_blocked(), 'error');
 				return;

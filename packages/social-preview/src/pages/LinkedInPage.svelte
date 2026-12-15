@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { previewLabels } from "../labels";
   import "../brand-accents.css";
   import Bookmark from "@lucide/svelte/icons/bookmark";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
@@ -14,6 +15,7 @@
   import { navItem, nativeContextPost, mobileNav, searchBox } from "./PageChrome.svelte";
   import "./page-shell.css";
   import type { PageShellProps } from "./types";
+  const t = previewLabels();
 
   let { model, scheme }: PageShellProps = $props();
   const handle = $derived(model.identity.handle.replace(/^@/u, ""));
@@ -21,13 +23,13 @@
 
 <header class="linkedin-topbar">
   <PlatformGlyph platform="linkedin" label="LinkedIn" />
-  {@render searchBox("Search")}
+  {@render searchBox(t().search)}
   <nav aria-hidden="true" aria-label="LinkedIn navigation">
-    {@render navItem("home", "Home", true)}
+    {@render navItem("home", t().home, true)}
     {@render navItem("users", "My Network")}
     {@render navItem("play", "Jobs")}
     {@render navItem("message", "Messaging")}
-    {@render navItem("bell", "Notifications")}
+    {@render navItem("bell", t().notifications)}
     {@render navItem("user", "Me")}
   </nav>
 </header>
@@ -36,7 +38,7 @@
     <div class="profile-cover"></div>
     <PreviewAvatar identity={model.identity} size={68} />
     <span class="identity-name profile-name"
-      ><strong>{model.identity.displayName}</strong>{#if model.identity.verified}<VerifiedBadge
+      ><strong>{model.identity.displayName || t().yourName}</strong>{#if model.identity.verified}<VerifiedBadge
           platform="linkedin"
         />{/if}</span
     >
@@ -77,11 +79,6 @@
 </div>
 
 <style>
-  .linkedin-page {
-    width: 100%;
-    min-height: 100dvh;
-  }
-
   .profile-name {
     justify-content: center;
     max-width: 100%;
@@ -89,15 +86,6 @@
 
   .profile-name > strong {
     flex: 0 1 auto;
-  }
-
-  .linkedin-topbar {
-    position: sticky;
-    z-index: 20;
-    top: 0;
-    display: flex;
-    align-items: center;
-    background: var(--page-surface);
   }
 
   .linkedin-topbar {
@@ -226,51 +214,6 @@
     min-width: 0;
     align-content: start;
     gap: 1rem;
-  }
-
-  .linkedin-composer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.65rem;
-    border: 1px solid var(--page-border);
-    border-radius: 0.5rem;
-    background: var(--page-surface);
-    padding: 0.75rem 1rem;
-  }
-
-  .linkedin-composer span {
-    min-height: 2.8rem;
-    display: flex;
-    flex: 1;
-    align-items: center;
-    border: 1px solid var(--page-muted);
-    border-radius: 999px;
-    color: var(--page-muted);
-    padding: 0 1rem;
-    font-size: 0.8rem;
-    font-weight: 600;
-  }
-
-  .linkedin-composer footer {
-    display: flex;
-    width: 100%;
-    justify-content: space-around;
-    border-top: 1px solid var(--page-border);
-    padding-top: 0.6rem;
-  }
-
-  .linkedin-composer footer b {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    color: var(--page-muted);
-    font-size: 0.68rem;
-  }
-
-  .linkedin-composer footer :global(svg) {
-    width: 1.15rem;
-    height: 1.15rem;
   }
 
   .linkedin-composer footer b:first-child :global(svg) {

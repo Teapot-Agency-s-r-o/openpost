@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Label } from '@openpost/ui/components/label';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { components } from '#lib/api/types.js';
 
@@ -65,7 +65,7 @@
 	function availabilityNote(f: Feature): string {
 		if (f.availability === 'missing_scope') {
 			const scopes = (f.missing_scopes ?? f.required_scopes ?? []).join(', ');
-			if (!scopes) return m.feature_disabled_reason_missing_scope({ scopes: '' });
+			if (!scopes) return m.account_setup_reconnect_for_permissions();
 			return m.account_setup_availability_missing_scope({ scopes });
 		}
 		if (f.availability === 'plan_restricted') {
@@ -105,7 +105,10 @@
 						{descriptionFor(key)}
 					</span>
 					{#if note}
-						<span class="block text-xs leading-5 font-normal text-muted-foreground">{note}</span>
+						<span
+							class="block text-xs leading-5 font-normal [overflow-wrap:anywhere] text-muted-foreground"
+							>{note}</span
+						>
 					{/if}
 				</span>
 			</Label>

@@ -4,6 +4,166 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [9.14.0] - 2026-12-14
+
+### Changed
+
+- Read comments on one post together across networks, reply from the receiving account and switch between Unread, All and Follow-up.
+- Open Links from the sidebar. The library starts with standalone and imported links, with separate views for post links and all links. Existing addresses stay in Standalone.
+- Compare click sources, countries, devices, browsers and times side by side. A link shared by several accounts on one post now counts once in that post’s total.
+- Compare networks by metric in Analytics, including follower losses and missing measurements.
+- Accounts flags known publishing issues automatically. Instance admins can manage Zernio for their workspace in Settings → Configuration → Provider apps.
+
+### Fixed
+
+- Keep Inbox content legible during refresh, restore link searches when going back, and prevent chart dates from overlapping.
+- Keep sentence punctuation outside tracked URLs in Arabic and East Asian text. Preserve tags with punctuation when exporting and importing links.
+- If a session ends while changing a link’s status, show which link stayed unchanged and offer the action again after sign-in.
+- Remove the unavailable title from scheduled workflow templates and point to account settings when a post needs reconnection.
+- Plan or move a draft with a time from Calendar or Posts, including on phones. Ideas keep their tentative dates.
+- Reopen cloud video projects directly from Studio.
+
+## [9.13.1] - 2026-12-13
+
+### Fixed
+
+- Allow the reverse proxy to request HTTPS certificates for verified branded link domains while keeping forwarded requests blocked.
+
+## [9.13.0] - 2026-12-13
+
+### Added
+
+- Create tracked links, connect branded subdomains and review click reports in Analytics. Track a pasted URL from the composer and open a published post to see results alongside network metrics.
+- Create links and check results on mobile, or automate link creation and reporting with Workflows, the API, CLI, SDK, MCP and n8n.
+- Connect up to ten branded domains per Hosted workspace. Copy both DNS records together and choose a verified domain as the default.
+- Request HTTPS certificates for branded links after verifying the workspace claim and both DNS records through the reverse proxy's private permission check.
+- Flag comments, mentions and reviews for your team. The Follow-up view includes flagged items you have already read.
+- Drag a sidebar draft onto Calendar, move it between days and times, or choose **Plan on calendar**. Planning leaves the post in Drafts until you schedule it.
+- Crop a library photo from the composer and keep the original.
+
+### Fixed
+
+- Open repurposed posts in the composer, show how to restore publishing access and clarify draft dates, account roles and timezone settings.
+
+### Changed
+
+- See how often a workflow runs on its trigger. Scheduled drafts start with an empty text field and queued previews explain what they are waiting for.
+
+## [9.12.2] - 2026-12-13
+
+### Fixed
+
+- TikTok via Zernio now explains that it needs an MP4 and lets you add it from platform settings before choosing your audience and confirming the video.
+
+## [9.12.1] - 2026-12-13
+
+### Fixed
+
+- Instagram sign-in through Zernio now opens Instagram when the authorization link includes a URL fragment.
+- TikTok sign-in through Zernio now opens the authorization screen when the registered callback ends in a slash.
+
+## [9.12.0] - 2026-12-13
+
+### Added
+
+- Write and autosave drafts in Create before connecting an account. Compare a suggested edit with your text, keep or dismiss it, and teach a voice from a rewrite.
+- Save public Inbox comments and Analytics posts as sources. Use Adapt to pair a reference with your own experience.
+- Pick posting days and a weekly goal. Plan week proposes drafts before ideas and leaves scheduled posts in place. Assistants can read the week with `get_content_week`.
+
+### Changed
+
+- Start a voice with a post you wrote. Mobile generation now uses account voices. Writing prompts leave out private interview answers.
+
+## [9.11.1] - 2026-12-12
+
+### Fixed
+
+- Month and Week show the full calendar when the workspace has room, including on laptops and tablets. Crowded hours open a list of the day’s posts.
+- Published examples in Voice profiles stay readable on small screens. Identical cross-posts appear once, and selecting a preview keeps the full text.
+
+### Changed
+
+- Choose Bug or Idea in the shorter feedback form. Screenshots and diagnostics are optional, and the send button stays in view on small screens.
+
+## [9.11.0] - 2026-12-12
+
+### Added
+
+- Create brings ideas, saved links, notes and drafts together. Pair an example with your own story, preview a week of tentative dates and create a draft when the text is ready.
+- Share text or a link into Scratchpad on mobile. MCP assistants can find inspiration, read an account's writing preferences and plan a week with your approval.
+- Open a full image or browse attachments from the post composer. Edit a photo and replace it in place without losing its alt text.
+- Hosted instance admins who also administer the workspace can now connect Slack bots and enable Zernio for selected networks.
+
+### Changed
+
+- Calendar shows compact post previews and tentative plans. Choose **No date** to give a note a day without scheduling delivery.
+- Voice profiles now start with posts you choose and edits you want remembered. The composer shows which voice each selected account uses.
+- Post published alerts are now opt-in. Existing notification preferences are unchanged.
+- On mobile, switch between visibility, engagement, and followers above the chart. The calendar fits narrow screens, and Inbox filters now use a single account picker.
+
+### Fixed
+
+- The All tab shows the full image, including tall screenshots. Account previews keep each network's layout.
+- Reading or replying in Inbox clears the matching unread alert for you.
+
+## [9.10.0] - 2026-12-12
+
+### Fixed
+
+- The Threads delivery report and CLI post JSON now show which step failed and, when available, the carousel item and provider trace ID. History keeps these details after a successful retry without storing the media URL in the error. A failed container check before publishing no longer suggests the post might have gone live.
+- Fixed an HTTP 400 error that prevented Google Business locations from appearing after sign-in.
+- When a destination requires a specific format, you can choose it in the composer. Zernio uploads ignore thumbnail metadata and cleared options that do not apply.
+- Workspaces that imported accounts from several Zernio profiles can reconnect each destination through its original profile after changing keys. Those profiles remain reserved for the workspace.
+- A post no longer reports a missing optional setting as a choice the network removed.
+- Editing an Instagram draft connected through Zernio no longer switches it to an unsupported carousel format.
+- You can retry an Inbox refresh after losing your connection. A failed refresh no longer shows an error after you leave the page.
+- New Zernio messages arrive while older conversations are still importing. Inbox hides the reply box when a network requires a recent incoming message and there isn’t one.
+- Mobile preserves your edits while destinations load or automatic generation finishes. Saved destinations that are no longer available remain visible until you remove them.
+- Text cards handle Unicode paragraph breaks, including pasted text with blank lines.
+- Send feedback now freezes the page for marking in well under a second instead of about two seconds.
+
+### Added
+
+- Self-hosted instance admins can enable Zernio sign-in for selected networks in workspaces they administer. Members can connect their own accounts in OpenPost without a Zernio key and schedule posts alongside direct connections if they have publishing access.
+- Eligible Zernio accounts can sync analytics, comments, business reviews and conversations, including WhatsApp Business replies. Slack also supports direct channel posting with a bot token.
+- Direct connections support hiding X replies, liking or unliking Bluesky replies and collecting Google Business location metrics with the required permissions.
+
+### Changed
+
+- Start the app and its private database from any checkout with `bun dev`. Run `bun run setup` to prepare browser tests.
+- Posts and Calendar load less attachment data. Generating multi-page text cards takes less time and memory.
+- Before upgrading a self-hosted instance, back up PostgreSQL, local media and the encryption key. To roll back to v9.9.0, restore that backup with v9.9.0.
+- Posts, account settings and editors have shorter instructions. Inbox filters now use the same controls for replies and messages.
+
+## [9.9.0] - 2026-12-11
+
+### Added
+
+- Send feedback has a keyboard shortcut, ⌥⌘F (Ctrl+Alt+F on Windows and Linux). It takes a screenshot first and lets you drag over the part of the page you mean, or keep the whole page, before the form opens.
+
+### Changed
+
+- Feedback diagnostics keep the tab's recent failed requests and page errors across reloads, and the form shows how many there are before you choose to include them.
+- Everyday buttons no longer show tooltips. This covers composer settings, preview and shared content, channel tabs, inbox actions, and the editors' playback, zoom and undo controls. Tooltips remain for specialist editor tools, account avatars without names, full dates, warnings and the reason a button is disabled.
+- The Theme Studio preview now shows the real app sidebar and the Analytics page with live charts, so you see your theme on the screens your team uses.
+
+### Security
+
+- Server and CLI builds use Go 1.27.5 and golang.org/x/net v0.64.0, which fix denial-of-service issues in HTTP, multipart, JSON and IDNA handling (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052).
+
+### Fixed
+
+- The Theme Studio editor preview no longer stays blank when you open a theme from the Theme Studio list.
+- Dragging Accent hue in Fine-tune no longer leaves the theme with an error. The accent keeps readable contrast at every hue, and chart colors follow it.
+- A single landscape video now goes to the video format on Threads, Instagram and Telegram, instead of a carousel that asked for a second item. X, Bluesky and Telegram also pick a format that accepts mixed images and video, or several images, when one exists.
+- A destination that cannot take the attached media now says so plainly, for example "dev/null does not support video", instead of "no more than 0 item(s)".
+
+## [9.8.0] - 2026-12-10
+
+### Fixed
+
+- Large video uploads no longer fail when finishing them takes longer than the proxy in front of OpenPost waits. The server verifies files over 512 MiB in the background, and the web app, mobile app, CLI and SDK wait for it to finish.
+
 ## [9.7.0] - 2026-12-10
 
 ### Changed

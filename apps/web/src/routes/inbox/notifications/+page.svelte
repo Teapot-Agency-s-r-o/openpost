@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { page } from '$app/state';
 	import { onMount, tick, untrack } from 'svelte';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { resolveAppPath } from '#lib/app-path.ts';
@@ -30,9 +30,9 @@
 	import AppToast from '#lib/components/app-toast.svelte';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
 	import type { DestructiveActionOutcome } from '#lib/destructive-action-outcome.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Button } from '@openpost/ui/components/button';
 	import { relativeClock } from '../inbox-shared.svelte.ts';
-	import * as Tabs from '#lib/components/ui/tabs/index.ts';
+	import * as Tabs from '@openpost/ui/components/tabs';
 
 	type NotificationAction = NonNullable<Notification['actions']>[number];
 	type ReadFilter = 'all' | 'unread' | 'read';
@@ -262,19 +262,14 @@
 					>{m.common_mark_all_read()}</span
 				><span class="sr-only sm:hidden">{m.common_mark_all_read()}</span>
 			</Button>
-			<Tip label={m.notifications_open_settings()}>
-				{#snippet trigger(tipProps)}
-					<Button
-						{...tipProps}
-						variant="outline"
-						size="icon"
-						aria-label={m.notifications_open_settings()}
-						onclick={() => void goto(resolve('/settings?tab=notifications' as '/'))}
-					>
-						<ThemeIcon role="settings" class="size-4" />
-					</Button>
-				{/snippet}
-			</Tip>
+			<Button
+				variant="outline"
+				size="icon"
+				aria-label={m.notifications_open_settings()}
+				onclick={() => void goto(resolve('/settings?tab=notifications' as '/'))}
+			>
+				<ThemeIcon role="settings" class="size-4" />
+			</Button>
 		</div>
 	{/snippet}
 
@@ -295,7 +290,9 @@
 	{#if inbox.initialized && inbox.items.length === 0}
 		<EmptyState
 			themeIconRole="notification"
-			title={m.common_you_re_all_caught_up()}
+			title={readFilter === 'unread'
+				? m.common_you_re_all_caught_up()
+				: m.notifications_no_results_title()}
 			variant="muted"
 		/>
 	{:else if inbox.items.length > 0}
@@ -368,29 +365,23 @@
 										data-notification-id={notification.id}
 										data-unread={unread}
 									>
-										<Tip label={typeLabel}>
-											{#snippet trigger(tipProps)}
-												<span
-													{...tipProps}
-													tabindex="-1"
-													class={[
-														'relative mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md',
-														tone === 'error'
-															? 'bg-destructive/10 text-destructive'
-															: tone === 'warning'
-																? 'bg-amber-500/10 text-amber-700 dark:text-amber-400'
-																: 'bg-muted text-muted-foreground'
-													]}
-													aria-hidden="true"
-												>
-													{#if typeIcon.kind === 'protected'}
-														<ProtectedIcon icon={typeIcon.role} class="size-4" />
-													{:else}
-														<ThemeIcon role={typeIcon.role} class="size-4" />
-													{/if}
-												</span>
-											{/snippet}
-										</Tip>
+										<span
+											class={[
+												'relative mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md',
+												tone === 'error'
+													? 'bg-destructive/10 text-destructive'
+													: tone === 'warning'
+														? 'bg-amber-500/10 text-amber-700 dark:text-amber-400'
+														: 'bg-muted text-muted-foreground'
+											]}
+											aria-hidden="true"
+										>
+											{#if typeIcon.kind === 'protected'}
+												<ProtectedIcon icon={typeIcon.role} class="size-4" />
+											{:else}
+												<ThemeIcon role={typeIcon.role} class="size-4" />
+											{/if}
+										</span>
 										<div class="min-w-0 flex-1">
 											<div class="flex min-w-0 items-start gap-2">
 												{#if canOpen}
@@ -428,16 +419,10 @@
 													{/snippet}
 												</Tip>
 												{#if unread}
-													<Tip label={m.notifications_status_unread()}>
-														{#snippet trigger(tipProps)}
-															<span
-																{...tipProps}
-																tabindex="-1"
-																class="mt-1.5 size-2 shrink-0 rounded-full bg-primary"
-																aria-hidden="true"
-															></span>
-														{/snippet}
-													</Tip>
+													<span
+														class="mt-1.5 size-2 shrink-0 rounded-full bg-primary"
+														aria-hidden="true"
+													></span>
 												{/if}
 											</div>
 											{#if presentation.body}

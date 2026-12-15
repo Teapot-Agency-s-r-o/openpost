@@ -1,8 +1,8 @@
 <script lang="ts">
 	import type { SocialAccount } from '#lib/api/client.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import * as Dialog from '@openpost/ui/components/dialog';
 	import { m } from '#lib/paraglide/messages.js';
 	import SocialAccountIdentity from '../social-account-identity.svelte';
 	import type { ComposerDestinationAction } from './destination-action.svelte';
@@ -64,7 +64,7 @@
 				disabled={uploadsPending || action.destinationActionTargetIds.length === 0}
 				onclick={action.applyDestinationAction}
 			>
-				{m.media_apply()}
+				{action.destinationAction === 'copy' ? m.common_copy() : m.media_apply()}
 			</Button>
 		</Dialog.Footer>
 	</Dialog.Content>

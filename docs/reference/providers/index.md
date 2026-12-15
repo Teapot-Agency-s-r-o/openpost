@@ -25,6 +25,7 @@ The table below is an implementation and setup inventory. It is not a Hosted ser
 | Google Business | Google OAuth                  | Google-approved provider app                    | Unavailable  | Development and certification paths only; no public Hosted claim.                      |
 | Telegram        | Instance-owned bot            | Bot token, username, and webhook secret         | Unavailable  | Bot mode stays gated until current live certification.                                 |
 | Discord         | OAuth bot or incoming webhook | Bot application for OAuth bot mode              | Built-in     | Users can connect a bot guild or webhook; text and streamed attachments are supported. |
+| Slack           | Bot token and channel ID      | None                                            | Built-in     | Direct setup requires both instance and workspace admin access.                        |
 | dev/null        | SSH private key               | None                                            | Built-in     | Users connect with username + private key; commits are signed on their GitHub account. |
 
 Start with one network. Check that its callback works before you add another. A configured app may still need approval, a valid account grant, current local and live proof, an allowed policy mode, and an enabled runtime control.
@@ -46,6 +47,21 @@ OpenPost loads the effective registry at startup. Restart OpenPost after you cha
 
 If connection or publishing fails, use [Provider Troubleshooting](troubleshooting.md) to collect diagnostics and map common OAuth, permission, media URL, and publishing errors to the right fix.
 
+## Publishing through Zernio
+
+You need a [Zernio account](https://zernio.link/rodrigo-dias) (affiliate link) to create a key.
+
+The tables on this page describe direct connections. On Hosted and self-hosted instances, an instance admin can configure [one Zernio key](../configuration/environment-variables.md#zernio-publishing), a profile and allowed networks for a workspace they administer. Members with connection rights choose **Continue with Zernio** and authorize the destination in their browser. The OpenPost server verifies the sign-in with Zernio. The account keeps its network name and reports `publishing_backend: "zernio"`. Each destination uses the matching connection for delivery. OpenPost records success after Zernio confirms that destination.
+
+- Facebook Pages, Threads, LinkedIn, X, Google Business and Discord support text or a single JPEG or PNG. Existing Bluesky and Telegram connections have the same limits. Use direct connections for new Bluesky and Telegram accounts.
+- Instagram and Pinterest require one image. Pinterest also requires a board ID.
+- YouTube and TikTok require one MP4 and an explicit audience or visibility choice.
+- Slack supports channel text through Zernio or a [direct bot connection](https://openpo.st/docs/self-hosting/integrations/slack).
+- Existing Snapchat connections support Saved Story photos and Spotlight videos on eligible Public Profiles. Snap currently blocks new Zernio connections.
+- WhatsApp Business supports message replies only, within the 24-hour service window.
+
+OpenPost uploads files directly. Analytics, comments, reviews and messages are opt-in per account. Post imports require a supported direct connection and include only posts published after you enable imports. See [Zernio setup and format limits](https://openpo.st/docs/self-hosting/integrations/zernio).
+
 ## Support matrix
 
 This matrix reflects implemented OpenPost code paths, not the full theoretical capability of each provider API and not current Hosted service certification.
@@ -62,14 +78,14 @@ This matrix reflects implemented OpenPost code paths, not the full theoretical c
 | TikTok          | No         | Yes         | No                          | Yes             | One video or 1–35 photos; app review may be required            | Yes              | Requires stats and video-list permissions            |
 | YouTube         | No         | No          | Comment replies             | Yes             | One Short or video with title, description, and privacy options | Yes              | Channel and video numbers                            |
 | Pinterest       | Gated      | Gated       | No                          | Gated           | Gated; no public Hosted claim                                   | Gated            | Gated; no public Hosted claim                        |
-| Google Business | Gated      | Gated       | No                          | Gated           | Gated; no public Hosted claim                                   | Gated            | No per-post insights; location analytics pending     |
+| Google Business | Gated      | Gated       | No                          | Gated           | Gated; no public Hosted claim                                   | Gated            | Location analytics gated. No per-post insights.      |
 | Telegram        | Gated      | Gated       | No                          | Gated           | Gated; no public Hosted claim                                   | Gated            | Gated; no public Hosted claim                        |
 | Discord         | Yes        | Yes         | Reply links between parts   | Yes             | Yes, within the webhook's file-size limit                       | Yes              | No analytics                                         |
 | dev/null        | Yes        | Yes         | Replies                     | Yes             | No                                                              | Yes              | No                                                   |
 
 Direct messages, Comments and replies, Analytics, and Grow are optional and per connected account. Each feature starts off for a newly connected account. Enable supported features after connection or in Account details. Disabling a feature stops future provider reads and writes without deleting stored history or revoking provider authorization. Availability depends on provider support, required scopes, and plan access as distinct facts. Grow never follows automatically. Existing accounts keep their current behavior after upgrade. Use each provider page to see which optional features that provider supports.
 
-Grow discovery and follow are available only for Bluesky and Mastodon. Inbox Direct messages are available for X, Bluesky, Facebook Pages, Instagram Professional accounts, and Mastodon. Engagement Comments and replies are available for X, Mastodon, Bluesky, LinkedIn, Threads, Facebook Pages, Instagram, and YouTube. Analytics is available for X, Mastodon, Bluesky, LinkedIn, Threads, Facebook, Instagram, TikTok, and YouTube. Discord webhooks support none of these optional features; Discord bot analytics is available only where the connected bot account exposes it.
+Grow discovery and follow are available only for Bluesky and Mastodon. Inbox Direct messages are available for X, Bluesky, Facebook Pages, Instagram Professional accounts, and Mastodon. Engagement Comments and replies are available for X, Mastodon, Bluesky, LinkedIn, Threads, Facebook Pages, Instagram, and YouTube. Analytics is available for X, Mastodon, Bluesky, LinkedIn, Threads, Facebook, Instagram, TikTok, and YouTube. Google Business location metrics require separate analytics approval. Discord webhooks support none of these optional features; Discord bot analytics is available only where the connected bot account exposes it.
 
 ## Implementation limits
 
@@ -111,7 +127,7 @@ A platform can offer a feature while OpenPost still marks its implementation mis
 - **LinkedIn:** Permissions and app review can block some posts or replies even when OpenPost supports them.
 - **Threads:** Media must be reachable at a public `OPENPOST_MEDIA_URL`, and Meta fetches those files server-side.
 - **Facebook:** Use provider key `facebook`. OpenPost connects a selected Page and supports text, one image or video, photo posts with 2–10 images, Stories, and Page comment replies. Media must use public HTTPS links.
-- **Instagram:** Use provider key `instagram`. OpenPost connects a selected Business or Creator account linked to a Facebook Page. It supports one image, carousels, Stories, Reels, and comment replies. Account access and live tests still apply.
+- **Instagram:** Use provider key `instagram`. Direct login connects a Business or Creator account through Instagram or a linked Facebook Page. It supports one image, carousels, Stories, Reels, and comment replies. Account access and live tests still apply.
 - **TikTok:** Use provider key `tiktok`. OpenPost supports direct and inbox video uploads plus photo posts through public HTTPS media links. App review and live tests still apply.
 - **YouTube:** Use provider key `youtube`. OpenPost connects a selected channel, uploads one video with privacy, title, description, thumbnail, and playlist settings, and supports comment replies and moderation. Test a live channel before you rely on it.
 - **Pinterest:** The adapter remains publicly unavailable until Standard access and current live certification exist. See the [Pinterest boundary](pinterest.md).

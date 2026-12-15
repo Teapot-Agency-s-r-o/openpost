@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { tick } from 'svelte';
 	import SocialAccountAvatar from '#lib/components/social-account-avatar.svelte';
 	import SocialAccountIdentity from '#lib/components/social-account-identity.svelte';
 	import { composerPreferences } from '#lib/stores/composer-preferences.svelte.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Tabs, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Tabs, TabsList, TabsTrigger } from '@openpost/ui/components/tabs';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
-	import { getPlatformName } from '#lib/utils.ts';
+	import { destinationPlatformName } from './account-presentation';
 	import type { SocialAccount } from '#lib/api/client.ts';
 
 	interface Props {
@@ -44,10 +44,11 @@
 		return new Map(
 			accounts.map((account) => {
 				const label = accountLabel(account);
-				return [
-					account.id,
-					(counts.get(label) ?? 0) > 1 ? `${label} · ${getPlatformName(account.platform)}` : label
-				];
+				// SocialAccountIdentity always renders YouTube attribution beside the name.
+				const showNetwork =
+					account.platform !== 'youtube' &&
+					((counts.get(label) ?? 0) > 1 || account.publishing_backend === 'zernio');
+				return [account.id, showNetwork ? `${label} · ${destinationPlatformName(account)}` : label];
 			})
 		);
 	});
@@ -140,23 +141,16 @@
 				{@const custom = isCustomFor(account)}
 				{@const label = tabLabels.get(account.id) ?? accountLabel(account)}
 				{@const compact = composerPreferences.compactDestinationTabs}
+				<!-- Only what the tab cannot show: the account behind a compact avatar, and problems to fix. -->
 				<Tip
 					label={compact
-						? `${accountLabel(account)} · ${getPlatformName(account.platform)}`
+						? `${accountLabel(account)} · ${destinationPlatformName(account)}`
 						: issues.length === 1
 							? m.compose_destination_issue_count_one()
 							: issues.length > 1
 								? m.common_issues({ count: issues.length })
-								: custom
-									? m.tip_custom_destination()
-									: ''}
-					hint={issues.length > 0
-						? issues.join(' ')
-						: custom
-							? compact
-								? `${m.tip_custom_destination()}. ${m.tip_custom_destination_hint()}`
-								: m.tip_custom_destination_hint()
-							: ''}
+								: ''}
+					hint={issues.join(' ')}
 				>
 					{#snippet trigger(tipProps)}
 						<TabsTrigger
@@ -167,7 +161,7 @@
 							aria-label={[
 								// The network follows as its own part, so the visible disambiguation is not repeated.
 								accountLabel(account),
-								getPlatformName(account.platform),
+								destinationPlatformName(account),
 								custom ? m.compose_custom_state() : '',
 								issues.length === 1
 									? m.compose_destination_issue_count_one()
@@ -190,6 +184,7 @@
 									class="max-w-52"
 									name={label}
 									platform={account.platform}
+									platformLabel={destinationPlatformName(account)}
 									avatarUrl={account.account_avatar_url}
 									size="sm"
 									compactOnMobile

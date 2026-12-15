@@ -7,12 +7,13 @@ import (
 	"time"
 
 	"github.com/openpost/backend/internal/models"
+	"github.com/openpost/backend/internal/testdb"
 	"github.com/stretchr/testify/require"
 )
 
 func TestPublicationListSearchIsWorkspaceScopedAndCursorPaged(t *testing.T) {
 	t.Parallel()
-	db := createHandlerTestDB(t, (*models.Publication)(nil), (*models.Rendition)(nil))
+	db := testdb.New(t)
 	createdAt := time.Date(2026, time.August, 9, 12, 0, 0, 0, time.UTC)
 	seedFKWorkspace(t, db, "workspace-1", "", "user-1")
 	seedFKWorkspace(t, db, "workspace-2", "", "user-1")
@@ -56,7 +57,7 @@ func TestPublicationListSearchIsWorkspaceScopedAndCursorPaged(t *testing.T) {
 
 func TestPublicationListFiltersByBucketReviewStateAndDestination(t *testing.T) {
 	t.Parallel()
-	db := createHandlerTestDB(t, (*models.Publication)(nil), (*models.Rendition)(nil), (*models.SocialAccount)(nil))
+	db := testdb.New(t)
 	createdAt := time.Date(2026, time.August, 9, 12, 0, 0, 0, time.UTC)
 	dismissedAt := createdAt.Add(time.Hour)
 	seedFKWorkspace(t, db, "workspace-1", "", "user-1")
@@ -130,7 +131,7 @@ func TestPublicationListFiltersByBucketReviewStateAndDestination(t *testing.T) {
 
 func TestPublicationCalendarRangeShowsEveryDatedStatusOnlyWhenAsked(t *testing.T) {
 	t.Parallel()
-	db := createHandlerTestDB(t, (*models.Publication)(nil), (*models.Rendition)(nil))
+	db := testdb.New(t)
 	createdAt := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
 	day := time.Date(2026, time.December, 14, 9, 0, 0, 0, time.UTC)
 	seedFKWorkspace(t, db, "workspace-1", "", "user-1")
@@ -172,8 +173,12 @@ func TestPublicationCalendarRangeShowsEveryDatedStatusOnlyWhenAsked(t *testing.T
 	from := day.Add(-24 * time.Hour).Format(time.RFC3339)
 	before := day.Add(24 * time.Hour).Format(time.RFC3339)
 
-	// Without a bucket the calendar keeps its original contract.
-	require.Equal(t, []string{"scheduled", "published"}, ids(ListPublicationsInput{CalendarFrom: from, CalendarBefore: before}))
+	// Without a bucket the calendar follows upstream (v9.13+): dated drafts,
+	// queued and published posts, but no failed ones.
+	require.Equal(t,
+		[]string{"draft-dated", "draft-pending", "draft-approved", "draft-changes", "scheduled", "published"},
+		ids(ListPublicationsInput{CalendarFrom: from, CalendarBefore: before}),
+	)
 	// Asking for every bucket returns each status that has a date, in date order,
 	// without undated posts, posts outside the range or dismissed failures.
 	require.Equal(t,
@@ -210,4 +215,29 @@ func TestPublicationDraftDateKeepsStatusAndQueuesNothing(t *testing.T) {
 	jobs, err := srv.db.NewSelect().Model((*models.Job)(nil)).Where("scope_id = ? OR payload::text LIKE ?", draft.ID, "%"+draft.ID+"%").Count(ctx)
 	require.NoError(t, err)
 	require.Zero(t, jobs, "a dated draft must not create a publish job")
+}
+
+func TestCalendarIncludesOnlyDatedDraftsWithinRangeAndReviewScope(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	seedFKWorkspace(t, db, "studio", "", "author")
+	day := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	for id, at := range map[string]time.Time{"planned": day, "tomorrow": day.AddDate(0, 0, 1), "undated": {}} {
+		_, err := db.NewInsert().Model(&models.Publication{ID: id, WorkspaceID: "studio", CreatedByID: "author", ContentProfile: models.ContentProfileShortText, Status: models.PublicationStatusDraft, ScheduledAt: at, CreatedAt: day, UpdatedAt: day}).Exec(t.Context())
+		require.NoError(t, err)
+	}
+	h := &PublicationHandler{db: db}
+	input := &ListPublicationsInput{WorkspaceID: "studio", CalendarFrom: day.Format(time.RFC3339), CalendarBefore: day.AddDate(0, 0, 1).Format(time.RFC3339)}
+	posts, err := h.listPublicationsPage(t.Context(), input, "")
+	require.NoError(t, err)
+	require.Len(t, posts.Body, 1)
+	require.Equal(t, "planned", posts.Body[0].ID)
+	require.Equal(t, models.PublicationStatusDraft, posts.Body[0].Status)
+	review, err := h.listPublicationsPage(t.Context(), input, "reviewer")
+	require.NoError(t, err)
+	require.Empty(t, review.Body)
+	input.ActivityBucket = "scheduled"
+	queue, err := h.listPublicationsPage(t.Context(), input, "")
+	require.NoError(t, err)
+	require.Empty(t, queue.Body)
 }

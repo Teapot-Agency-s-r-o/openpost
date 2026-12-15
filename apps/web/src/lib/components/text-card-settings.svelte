@@ -8,10 +8,10 @@
 	} from '#lib/text-cards.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import AppSelect from './app-select.svelte';
-	import ColorPicker from './color-picker.svelte';
+	import ColorPicker from '@openpost/ui/components/color-picker';
 	import TextCardPreview from './text-card-preview.svelte';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Label } from '@openpost/ui/components/label';
 	import Disclosure from '#lib/components/disclosure.svelte';
 
 	let {
@@ -74,11 +74,11 @@
 		<Disclosure summary={m.text_card_customize()}>
 			<div class="grid gap-4 pt-2 sm:grid-cols-2">
 				<div class="space-y-2">
-					<Label for="text-card-appearance">{m.text_card_appearance()}</Label>
+					<Label for="text-card-appearance">{m.common_appearance()}</Label>
 					<AppSelect
 						id="text-card-appearance"
 						value={String(values.text_card_appearance ?? 'light')}
-						ariaLabel={m.text_card_appearance()}
+						ariaLabel={m.common_appearance()}
 						options={[
 							{ value: 'light', label: m.sidebar_appearance_light() },
 							{ value: 'dark', label: m.common_dark() }

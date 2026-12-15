@@ -31,6 +31,7 @@
 	import SocialAccountAvatar from './social-account-avatar.svelte';
 	import SocialAccountIdentity from './social-account-identity.svelte';
 	import AccountPickerRow from './account-picker/row.svelte';
+	import { destinationAccountLabel, destinationPlatformName } from './account-presentation';
 	import AccountPickerList from './account-picker/list.svelte';
 	import { matchesAccountSearch } from './account-picker/search';
 	import AccountPickerSelectAll from './account-picker/select-all.svelte';
@@ -40,28 +41,30 @@
 		type TreeAccount,
 		type TreeClient
 	} from './account-picker/client-tree';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as Tabs from '#lib/components/ui/tabs/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
-	import * as Popover from '#lib/components/ui/popover/index.ts';
-	import * as Sheet from '#lib/components/ui/sheet/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
-	import {
-		formatSocialAccountLabel,
-		formatSocialAccountName,
-		getPlatformKey,
-		getPlatformName
-	} from '#lib/utils.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import * as Tabs from '@openpost/ui/components/tabs';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import * as Dialog from '@openpost/ui/components/dialog';
+	import * as Popover from '@openpost/ui/components/popover';
+	import * as Sheet from '@openpost/ui/components/sheet';
+	import { Input } from '@openpost/ui/components/input';
+	import { Label } from '@openpost/ui/components/label';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
+	import { formatSocialAccountName, getPlatformKey } from '#lib/utils.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { accountCountLabel } from '#lib/calendar/account-count.ts';
 	import { supportsTextCards } from '#lib/text-cards.ts';
 
 	type SocialAccount = Pick<
 		ConnectedAccount,
-		'id' | 'platform' | 'account_id' | 'account_username' | 'account_avatar_url' | 'slug' | 'alias'
+		| 'id'
+		| 'platform'
+		| 'publishing_backend'
+		| 'account_id'
+		| 'account_username'
+		| 'account_avatar_url'
+		| 'slug'
+		| 'alias'
 	>;
 	type SocialSet = components['schemas']['SocialSetResponse'];
 	type SocialSetAccountInput = components['schemas']['SocialSetAccountInput'];
@@ -105,7 +108,7 @@
 	let {
 		mode = 'destinations',
 		workspaceId,
-		accounts,
+		accounts: providedAccounts,
 		capabilities = [],
 		selectedAccountIds = [],
 		customAccountIds = [],
@@ -120,6 +123,7 @@
 		onClearAll
 	}: Props = $props();
 
+	const accounts = $derived(providedAccounts.filter((account) => account.platform !== 'whatsapp'));
 	let sets = $state<SocialSet[]>([]);
 	let loading = $state(false);
 	let error = $state('');
@@ -162,7 +166,7 @@
 		});
 	}
 	function accountSearchText(account: SocialAccount): string {
-		return `${accountLabel(account)} ${account.account_username} ${getPlatformName(account.platform)}`;
+		return `${accountLabel(account)} ${account.account_username} ${destinationPlatformName(account)}`;
 	}
 	const visibleSets = $derived(
 		sets.filter(
@@ -273,7 +277,7 @@
 		if (selectedSet) return selectedSet.name;
 		if (selectedAccounts.length === 0) return m.social_set_select();
 		return selectedAccounts
-			.map((account) => `${accountLabel(account)}, ${getPlatformName(account.platform)}`)
+			.map((account) => `${accountLabel(account)}, ${destinationPlatformName(account)}`)
 			.join('; ');
 	});
 
@@ -766,7 +770,7 @@
 			formatSocialAccountName(account.account_username, account.platform, account.alias) ||
 			account.slug ||
 			account.account_id ||
-			getPlatformName(account.platform)
+			destinationPlatformName(account)
 		);
 	}
 
@@ -847,6 +851,7 @@
 	<AccountPickerRow
 		name={accountLabel(account)}
 		platform={account.platform}
+		platformLabel={destinationPlatformName(account)}
 		avatarUrl={account.account_avatar_url}
 		detail={issues.length === 0
 			? ''
@@ -867,7 +872,10 @@
 {/snippet}
 
 {#snippet triggerBody()}
-	<span class="isolate flex shrink-0 items-center -space-x-1" aria-hidden="true">
+	<span
+		class="isolate flex shrink-0 items-center -space-x-1 max-sm:[&>*:not(:first-child)]:hidden"
+		aria-hidden="true"
+	>
 		{#each selectedAccounts.slice(0, 3) as account (account.id)}
 			<SocialAccountAvatar
 				name={accountLabel(account)}
@@ -1251,7 +1259,7 @@
 							{accounts}
 							columns="single"
 							searchText={(account) =>
-								`${accountLabel(account)} ${account.account_username} ${getPlatformName(account.platform)}`}
+								`${accountLabel(account)} ${account.account_username} ${destinationPlatformName(account)}`}
 						>
 							{#snippet children(account)}
 								<div class="rounded-md border px-3 py-2.5">
@@ -1264,10 +1272,11 @@
 											class="min-w-0 flex-1"
 											name={accountLabel(account)}
 											platform={account.platform}
+											platformLabel={destinationPlatformName(account)}
 											avatarUrl={account.account_avatar_url}
 										/>
 									</label>
-									{#if editorAccountIds.includes(account.id)}
+									{#if editorAccountIds.includes(account.id) && account.publishing_backend !== 'zernio'}
 										<div
 											class="mt-2 grid gap-2 border-t pt-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"
 										>
@@ -1379,13 +1388,7 @@
 <DestructiveConfirmDialog
 	bind:open={customAccountConfirmOpen}
 	title={m.compose_remove_custom_account_title({
-		account: pendingCustomAccount
-			? formatSocialAccountLabel(
-					pendingCustomAccount.account_username,
-					pendingCustomAccount.platform,
-					pendingCustomAccount.slug || pendingCustomAccount.account_id
-				)
-			: ''
+		account: pendingCustomAccount ? destinationAccountLabel(pendingCustomAccount) : ''
 	})}
 	description={m.compose_remove_custom_account_body()}
 	confirmLabel={m.compose_remove_custom_account_confirm()}

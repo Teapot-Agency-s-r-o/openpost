@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { previewLabels } from "./labels";
   import { previewEditing } from "./editing";
   import MoreHorizontal from "@lucide/svelte/icons/ellipsis";
   import MoreVertical from "@lucide/svelte/icons/ellipsis-vertical";
@@ -11,10 +12,9 @@
   import VerifiedBadge from "./VerifiedBadge.svelte";
   import VerticalPreview from "./VerticalPreview.svelte";
   import PreviewText from "./PreviewText.svelte";
-  import { previewVideoLabels } from "./video-playback.svelte";
+  const t = previewLabels();
 
   const editing = previewEditing();
-  const labelSet = previewVideoLabels();
 
   interface Props {
     model: PreviewModel;
@@ -50,7 +50,7 @@
           {#if model.identity.verified}<VerifiedBadge {platform} />{/if}
         </div>
         {#if platform === "pixelfed"}
-          <span class="identity-meta">{model.createdAtLabel}{#if model.location} · {model.location}{/if}</span>
+          <span class="identity-meta">{model.createdAtLabel ?? t().now}{#if model.location} · {model.location}{/if}</span>
         {:else if model.location}
           <span>{model.location}</span>
         {/if}
@@ -60,12 +60,12 @@
 
     {#if warning}
       <div class="content-warning">
-        <strong>{warning}</strong><span>Content warning</span><button
+        <strong>{warning}</strong><span>{t().contentWarning}</span><button
           type="button"
           aria-expanded={!warningHidden}
           onclick={() =>
             (revealedWarning = warningHidden ? (warning ?? null) : null)}
-          >{warningHidden ? "Show more" : "Hide"}</button
+          >{warningHidden ? t().showMore : t().hide}</button
         >
       </div>
     {/if}
@@ -75,7 +75,7 @@
       {:else}
         <div class="empty-feed-media">
           <span aria-hidden="true">▧</span>
-          <p>{labelSet().emptyMedia}</p>
+          <p>{t().addMediaHint}</p>
         </div>
       {/if}
 
@@ -94,7 +94,7 @@
               {platform}
               mentions={primary.mentions}
               lines={2}
-              buttonLabel="more"
+              buttonLabel={t().moreLower}
             />
             {/if}
           </div>
@@ -106,7 +106,7 @@
               poll={model.poll}
               {platform}
             />{/if}
-          {#if platform !== "pixelfed"}<small>{model.createdAtLabel}</small>{/if}
+          {#if platform !== "pixelfed"}<small>{model.createdAtLabel ?? t().now}</small>{/if}
         </div>
       {/snippet}
       {#if platform === "pixelfed"}

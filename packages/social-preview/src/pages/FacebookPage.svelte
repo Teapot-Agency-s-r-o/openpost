@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fillLabel, previewLabels } from "../labels";
   import "../brand-accents.css";
   import Home from "@lucide/svelte/icons/house";
   import ImageIcon from "@lucide/svelte/icons/image";
@@ -13,6 +14,7 @@
   import { navIcon, navItem, nativeContextPost, mobileNav, searchBox } from "./PageChrome.svelte";
   import "./page-shell.css";
   import type { PageShellProps } from "./types";
+  const t = previewLabels();
 
   let { model, scheme }: PageShellProps = $props();
 </script>
@@ -28,11 +30,11 @@
   <div class="facebook-brand">
     <PlatformGlyph platform="facebook" label="Facebook" />
   </div>
-  {@render searchBox("Search Facebook")}
+  {@render searchBox(fillLabel(t().searchPlatform, { platform: "Facebook" }))}
   <nav aria-hidden="true" aria-label="Facebook navigation">
-    {@render navItem("home", "Home", true)}
-    {@render navItem("video", "Video")}
-    {@render navItem("users", "Groups")}
+    {@render navItem("home", t().home, true)}
+    {@render navItem("video", t().videoNav)}
+    {@render navItem("users", t().groups)}
   </nav>
   <div class="top-actions">
     {@render navIcon("menu")}{@render navIcon("message")}{@render navIcon("bell")}<PreviewAvatar
@@ -45,16 +47,16 @@
   <aside class="facebook-left">
     <div class="account-row">
       <PreviewAvatar identity={model.identity} size={36} /><span class="identity-name"
-        ><strong>{model.identity.displayName}</strong>{#if model.identity.verified}<VerifiedBadge
+        ><strong>{model.identity.displayName || t().yourName}</strong>{#if model.identity.verified}<VerifiedBadge
             platform={model.platform}
           />{/if}</span
       >
     </div>
-    {@render navItem("users", "Friends")}
-    {@render navItem("video", "Video")}
-    {@render navItem("bookmark", "Saved")}
-    {@render navItem("users", "Groups")}
-    {@render navItem("compass", "Feeds")}
+    {@render navItem("users", t().friends)}
+    {@render navItem("video", t().videoNav)}
+    {@render navItem("bookmark", t().saved)}
+    {@render navItem("users", t().groups)}
+    {@render navItem("compass", t().feeds)}
   </aside>
   <section class="facebook-feed">
     <div class="facebook-stories" aria-hidden="true">
@@ -94,23 +96,6 @@
 </div>
 
 <style>
-  .facebook-page {
-    width: 100%;
-    min-height: 100dvh;
-  }
-
-  .account-row {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 0.65rem;
-  }
-
-  .account-row > span {
-    display: grid;
-    min-width: 0;
-  }
-
   .account-row > .identity-name {
     display: flex;
   }
@@ -119,74 +104,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .contact-row > i {
-    display: grid;
-    width: 2.5rem;
-    height: 2.5rem;
-    flex: 0 0 auto;
-    place-items: center;
-    border-radius: 50%;
-    background: var(--avatar-tone);
-    color: #fff;
-    font-size: 0.78rem;
-    font-style: normal;
-    font-weight: 700;
-  }
-
-  .facebook-topbar {
-    position: sticky;
-    z-index: 20;
-    top: 0;
-    display: flex;
-    align-items: center;
-    background: var(--page-surface);
-  }
-
-  .facebook-composer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.65rem;
-    border: 1px solid var(--page-border);
-    border-radius: 0.5rem;
-    background: var(--page-surface);
-    padding: 0.75rem 1rem;
-  }
-
-  .facebook-composer span {
-    min-height: 2.8rem;
-    display: flex;
-    flex: 1;
-    align-items: center;
-    border: 1px solid var(--page-muted);
-    border-radius: 999px;
-    color: var(--page-muted);
-    padding: 0 1rem;
-    font-size: 0.8rem;
-    font-weight: 600;
-  }
-
-  .facebook-composer footer {
-    display: flex;
-    width: 100%;
-    justify-content: space-around;
-    border-top: 1px solid var(--page-border);
-    padding-top: 0.6rem;
-  }
-
-  .facebook-composer footer b {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    color: var(--page-muted);
-    font-size: 0.68rem;
-  }
-
-  .facebook-composer footer :global(svg) {
-    width: 1.15rem;
-    height: 1.15rem;
   }
 
   .facebook-topbar {

@@ -9,6 +9,32 @@ type QueryTransport = Pick<typeof client, 'GET'>;
 
 export function createAccountCatalogQueryAPI(transport: QueryTransport): AccountCatalogQueryAPI {
 	return {
+		// Read stored grants once per workspace. Resolving a post may refresh tokens or call a provider.
+		async publishingReadiness(workspaceId, signal) {
+			const { data } = await queryGET({
+				signal,
+				fallback: m.accounts_access_failed(),
+				request: (requestSignal) =>
+					transport.GET('/provider-readiness', {
+						params: { query: { workspace_id: workspaceId } },
+						signal: requestSignal
+					})
+			});
+			return data;
+		},
+		async zernioSettings(workspaceId, signal) {
+			const { data } = await queryGET({
+				signal,
+				fallback: m.accounts_zernio_load_failed(),
+				request: (requestSignal) =>
+					transport.GET('/accounts/zernio', {
+						params: { query: { workspace_id: workspaceId } },
+						signal: requestSignal,
+						cache: 'no-store'
+					})
+			});
+			return data;
+		},
 		async listAccountProviders(workspaceId, signal) {
 			const { data } = await queryGET({
 				signal,

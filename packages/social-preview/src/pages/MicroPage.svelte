@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fillLabel, previewLabels } from "../labels";
   import "../brand-accents.css";
   import Heart from "@lucide/svelte/icons/heart";
   import Home from "@lucide/svelte/icons/house";
@@ -19,6 +20,7 @@
   import { navItem, followRow, mobileNav, searchBox } from "./PageChrome.svelte";
   import "./page-shell.css";
   import type { PageShellProps } from "./types";
+  const t = previewLabels();
 
   let { model, scheme }: PageShellProps = $props();
   const platformName = $derived(platformNames[model.platform]);
@@ -48,21 +50,21 @@
       <PlatformGlyph platform={model.platform} label={platformName} />
     </div>
     <nav aria-hidden="true" aria-label={`${platformName} navigation`}>
-      {@render navItem("home", "Home", true)}
-      {@render navItem("search", model.platform === "bluesky" ? "Search" : "Explore")}
-      {@render navItem("bell", "Notifications")}
+      {@render navItem("home", t().home, true)}
+      {@render navItem("search", model.platform === "bluesky" ? t().search : t().explore)}
+      {@render navItem("bell", t().notifications)}
       {@render navItem("message", model.platform === "x" ? "Chat" : "Messages")}
       {#if model.platform === "bluesky"}
-        {@render navItem("hash", "Feeds")}
-        {@render navItem("bookmark", "Saved")}
+        {@render navItem("hash", t().feeds)}
+        {@render navItem("bookmark", t().saved)}
       {:else}
         {@render navItem("compass", "Grok")}
-        {@render navItem("history", "History")}
+        {@render navItem("history", t().history)}
         {@render navItem("news", "Creator Studio")}
         {@render navItem("at", "Premium")}
       {/if}
-      {@render navItem("user", "Profile")}
-      {@render navItem("settings", model.platform === "x" ? "More" : "Settings")}
+      {@render navItem("user", t().profile)}
+      {@render navItem("settings", model.platform === "x" ? t().more : t().settings)}
     </nav>
     <div class="compose-button">
       <Plus aria-hidden="true" /><span>{model.platform === "x" ? "Post" : "New post"}</span>
@@ -71,7 +73,7 @@
       <PreviewAvatar identity={model.identity} size={40} />
       <span
         ><span class="identity-name"
-          ><strong>{model.identity.displayName}</strong>{#if model.identity.verified}<VerifiedBadge
+          ><strong>{model.identity.displayName || t().yourName}</strong>{#if model.identity.verified}<VerifiedBadge
               platform={model.platform}
             />{/if}</span
         ><small>@{handle}</small></span
@@ -133,7 +135,7 @@
   </section>
 
   <aside class="micro-right">
-    {@render searchBox(`Search ${platformName}`)}
+    {@render searchBox(fillLabel(t().searchPlatform, { platform: platformName }))}
     <section class="side-card">
       <h2>
         {model.platform === "bluesky" ? "Discover new feeds" : "What’s happening"}
@@ -167,11 +169,6 @@
 <style>
   .micro-mobile-header {
     display: none;
-  }
-
-  .micro-page {
-    width: 100%;
-    min-height: 100dvh;
   }
 
   .micro-page {
@@ -412,20 +409,6 @@
     padding: 0.8rem 1rem 1rem;
     font-size: 0.75rem;
     text-decoration: none;
-  }
-
-  .context-post > i {
-    display: grid;
-    width: 2.5rem;
-    height: 2.5rem;
-    flex: 0 0 auto;
-    place-items: center;
-    border-radius: 50%;
-    background: var(--avatar-tone);
-    color: #fff;
-    font-size: 0.78rem;
-    font-style: normal;
-    font-weight: 700;
   }
 
   .context-post > div {

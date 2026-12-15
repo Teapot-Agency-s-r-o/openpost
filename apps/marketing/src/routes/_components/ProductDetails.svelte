@@ -2,6 +2,7 @@
 	import { ditherSurface } from '@openpost/dither';
 	import { Button } from '@openpost/ui/components/button';
 	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
+	import { screenshotSources } from '../_captures';
 	import ThemeImage from './ThemeImage.svelte';
 	import { reveal, STAGGER_MS } from './motion/reveal';
 
@@ -10,11 +11,9 @@
 			key: 'image-editor',
 			name: 'Image Editor',
 			tone: 'lilac',
-			title: 'Design an image you can keep editing.',
-			description: 'Make one graphic or a whole carousel, then export it or attach it to a post.',
+			title: 'Design images and carousels.',
+			description: 'Keep each layer editable. Export the result or attach it to a post.',
 			href: '/tools/social-media-image-editor',
-			light: '/assets/screenshots/image-editor-light.webp',
-			dark: '/assets/screenshots/image-editor-dark.webp',
 			alt: 'The OpenPost Image Editor with a tram photo on the canvas and its tone controls',
 			beta: false
 		},
@@ -22,15 +21,14 @@
 			key: 'video-editor',
 			name: 'Video Editor',
 			tone: 'blue',
-			title: 'Record, cut and caption a video.',
-			description: 'Capture your screen, camera and mic, then edit it on a multitrack timeline.',
+			title: 'Record and edit video.',
+			description:
+				'Capture your screen, camera, and mic. Cut clips and add captions on a multitrack timeline.',
 			href: '/tools/social-media-video-editor',
-			light: '/assets/screenshots/video-editor-light.webp',
-			dark: '/assets/screenshots/video-editor-dark.webp',
 			alt: 'The OpenPost Video Editor with a screen recording, a camera overlay and the timeline',
 			beta: true
 		}
-	];
+	] as const;
 </script>
 
 <section
@@ -39,8 +37,8 @@
 	aria-labelledby="studio-title"
 >
 	<div class="section-head" use:reveal>
-		<h2 id="studio-title" class="section-heading">Make the media right here.</h2>
-		<p class="section-lead">Free in your browser. No account, no watermark.</p>
+		<h2 id="studio-title" class="section-heading">Free image and video editors.</h2>
+		<p class="section-lead">Edit in your browser. No account, no watermark.</p>
 	</div>
 	<div class="editors">
 		{#each editors as editor, index (editor.key)}
@@ -52,9 +50,12 @@
 				use:reveal={{ delay: index * STAGGER_MS, kind: 'rise' }}
 			>
 				<div class="capture">
+					<!-- Size the whole image, including the part cropped out of the card. -->
 					<ThemeImage
-						lightSrc={editor.light}
-						darkSrc={editor.dark}
+						{...screenshotSources(
+							editor.key,
+							'auto, (max-width: 560px) calc((100vw - 4rem) / 0.3), (max-width: 860px) calc(200vw - 8rem), min(100vw, 72rem)'
+						)}
 						alt={editor.alt}
 						loading="lazy"
 						width={2880}
@@ -78,6 +79,9 @@
 </section>
 
 <style>
+	.product-details {
+		scroll-margin-top: 4rem;
+	}
 	.editors {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -4,6 +4,7 @@ import { showToast } from '#lib/toast.ts';
 import { resolveAppPath } from '#lib/app-path.ts';
 import { m } from '#lib/paraglide/messages.js';
 import { ui } from '#lib/stores/ui.svelte.ts';
+import { FEEDBACK_SHORTCUT } from '#lib/shortcuts.ts';
 import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 import { publicationView } from '#lib/stores/publication-view.svelte.ts';
 import {
@@ -66,6 +67,7 @@ export function createAppCommandProvider(context: AppCommandContext): CommandPro
 		const canEdit = Boolean(workspace?.can_edit);
 		const settingsLabel = m.common_settings();
 		const studioLabel = m.nav_studio();
+		const linksLabel = m.compose_ai_context_links();
 
 		const navigation: CommandPaletteItem[] = [
 			{
@@ -112,17 +114,41 @@ export function createAppCommandProvider(context: AppCommandContext): CommandPro
 				icon: 'analytics',
 				run: open('/analytics')
 			},
+			{
+				id: 'nav:links',
+				label: linksLabel,
+				icon: 'link',
+				run: open('/analytics/links')
+			},
+			{
+				id: 'nav:link-clicks',
+				label: m.common_clicks(),
+				icon: 'analytics',
+				context: linksLabel,
+				run: open('/analytics/links/clicks')
+			},
 			...(canEdit
 				? [
 						{
 							id: 'nav:ideas',
-							label: m.common_ideas(),
+							label: m.common_create(),
+							keywords: [
+								m.scratchpad_title(),
+								m.common_ideas(),
+								m.common_drafts(),
+								m.scratchpad_inspire()
+							],
 							icon: 'sparkles',
 							run: open('/ideate')
 						} satisfies CommandPaletteItem
 					]
 				: []),
-			{ id: 'nav:studio', label: studioLabel, icon: 'editors', run: open('/studio') },
+			{
+				id: 'nav:studio',
+				label: studioLabel,
+				icon: 'editors',
+				run: open('/studio')
+			},
 			{
 				id: 'nav:video-editor',
 				label: m.editor_start_video_title(),
@@ -165,7 +191,12 @@ export function createAppCommandProvider(context: AppCommandContext): CommandPro
 				context: studioLabel,
 				run: open('/prompts')
 			},
-			{ id: 'nav:media', label: m.common_media(), icon: 'media', run: open('/media') },
+			{
+				id: 'nav:media',
+				label: m.common_media(),
+				icon: 'media',
+				run: open('/media')
+			},
 			{
 				id: 'nav:automations',
 				label: m.nav_automations(),
@@ -178,7 +209,12 @@ export function createAppCommandProvider(context: AppCommandContext): CommandPro
 				icon: 'organization',
 				run: open('/accounts')
 			},
-			{ id: 'nav:settings', label: settingsLabel, icon: 'settings', run: open('/settings') },
+			{
+				id: 'nav:settings',
+				label: settingsLabel,
+				icon: 'settings',
+				run: open('/settings')
+			},
 			...getSettingsDestinations({
 				instanceAdmin: context.isInstanceAdmin(),
 				hostedBilling: context.showHostedBilling,
@@ -199,7 +235,12 @@ export function createAppCommandProvider(context: AppCommandContext): CommandPro
 
 		const create: CommandPaletteItem[] = canEdit
 			? [
-					{ id: 'create:post', label: m.common_new_post(), icon: 'compose', run: newPost },
+					{
+						id: 'create:post',
+						label: m.common_new_post(),
+						icon: 'compose',
+						run: newPost
+					},
 					{
 						id: 'create:video',
 						label: m.common_new_video(),
@@ -280,6 +321,7 @@ export function createAppCommandProvider(context: AppCommandContext): CommandPro
 							id: 'preferences:feedback',
 							label: m.feedback_open(),
 							icon: 'feedback',
+							shortcut: FEEDBACK_SHORTCUT,
 							run: () => ui.openFeedback()
 						}
 					] satisfies CommandPaletteItem[])
@@ -287,10 +329,18 @@ export function createAppCommandProvider(context: AppCommandContext): CommandPro
 		];
 
 		const groups: CommandPaletteGroup[] = [
-			{ id: 'navigation', heading: m.command_palette_group_navigation(), items: navigation },
+			{
+				id: 'navigation',
+				heading: m.command_palette_group_navigation(),
+				items: navigation
+			},
 			{ id: 'create', heading: m.common_create(), items: create },
 			{ id: 'workspace', heading: m.settings_workspace(), items: workspaces },
-			{ id: 'preferences', heading: m.common_preferences(), items: preferences }
+			{
+				id: 'preferences',
+				heading: m.common_preferences(),
+				items: preferences
+			}
 		];
 		return groups.filter((group) => group.items.length > 0);
 	};

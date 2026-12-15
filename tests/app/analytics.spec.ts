@@ -1,3 +1,4 @@
+import { execute } from "./database";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { authenticatePage, createWorkspace, registerUser } from "./helpers";
@@ -159,4 +160,75 @@ test.describe("analytics layout", () => {
     expect(reads).toContain(target.id);
     expect(page.url()).not.toContain("repurpose_type");
   });
+});
+
+test("repurpose opens the composer even when Posts is the default landing page", async ({
+  page,
+  request,
+}) => {
+  const { token } = await registerUser(request, `repurpose-posts-${randomUUID()}@example.com`);
+  const workspace = await createWorkspace(request, token, "Launch studio");
+  await page.context().addCookies([
+    {
+      name: "openpost_session",
+      value: token,
+      domain: "127.0.0.1",
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  const source = "A guide to our launch in Lisbon";
+  await page.route("**/api/v1/analytics/repurpose", (route) =>
+    route.fulfill({
+      json: {
+        handoff_id: randomUUID(),
+        workspace_id: workspace.id,
+        source_text: source,
+        destination_account_ids: [],
+        provenance: {
+          origin: "openpost",
+          platform: "bluesky",
+          published_at: "2026-12-01T10:00:00Z",
+        },
+        evidence: [],
+      },
+    }),
+  );
+  const query = new URLSearchParams({
+    workspace: workspace.id,
+    repurpose_type: "openpost",
+    repurpose_publication_id: randomUUID(),
+    repurpose_rendition_id: randomUUID(),
+  });
+  await page.goto(`/analytics?${query}`);
+  await expect(page.getByRole("textbox", { name: "Post text", exact: true }).first()).toContainText(
+    source,
+  );
+});
+
+test("all accounts shows the full count in the phone filter", async ({ page, request }) => {
+  const { token } = await registerUser(request, `analytics-selection-${randomUUID()}@example.com`);
+  const workspace = await createWorkspace(request, token, "Analytics selection");
+  for (const handle of ["launch", "studio"]) {
+    const id = randomUUID();
+    execute(`INSERT INTO social_accounts (id,workspace_id,slug,platform,account_id,account_username,access_token_encrypted,is_active)
+      VALUES ('${id}','${workspace.id}','${handle}','bluesky','${id}','${handle}.bsky.social','\\x00',true)`);
+  }
+  await authenticatePage(page, token);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/analytics");
+  await page.getByRole("button", { name: "Account filter: All accounts" }).click();
+  await expect(page.getByText("2 of 2 selected", { exact: true })).toBeVisible();
+  await page
+    .getByText("studio.bsky.social", { exact: false })
+    .filter({ visible: true })
+    .last()
+    .click();
+  await expect(page.getByText("1 of 2 selected", { exact: true })).toBeVisible();
+  if (process.env.OPENPOST_CAPTURE_LINKS)
+    await page.screenshot({
+      path: "tmp/ux-review/analytics-selection.png",
+      animations: "disabled",
+    });
 });

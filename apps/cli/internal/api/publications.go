@@ -193,23 +193,28 @@ type MediaSummary struct {
 	PublicURLError       string         `json:"public_url_error,omitempty"`
 }
 
-// ProviderDelivery mirrors ProviderDeliveryResponse: the per-destination
-// delivery attempt state the server reconciles.
+type ProviderMediaFailure struct {
+	Operation string `json:"operation"`
+	Item      int    `json:"item,omitempty"`
+	TraceID   string `json:"trace_id,omitempty"`
+}
+
 type ProviderDelivery struct {
-	TargetKey               string `json:"target_key"`
-	State                   string `json:"state"`
-	CurrentAttemptID        string `json:"current_attempt_id"`
-	CurrentAttemptNumber    int    `json:"current_attempt_number"`
-	CurrentAttemptCreatedAt string `json:"current_attempt_created_at"`
-	RecoveryAction          string `json:"recovery_action"`
-	ErrorKind               string `json:"error_kind,omitempty"`
-	ErrorCode               string `json:"error_code,omitempty"`
-	ErrorHTTPStatus         int    `json:"error_http_status,omitempty"`
-	ExternalID              string `json:"external_id,omitempty"`
-	ExternalURL             string `json:"external_url,omitempty"`
-	LastReconciledAt        string `json:"last_reconciled_at,omitempty"`
-	NextReconciliationAt    string `json:"next_reconciliation_at,omitempty"`
-	TerminalReason          string `json:"terminal_reason,omitempty"`
+	TargetKey               string                `json:"target_key"`
+	State                   string                `json:"state"`
+	CurrentAttemptID        string                `json:"current_attempt_id"`
+	CurrentAttemptNumber    int                   `json:"current_attempt_number"`
+	CurrentAttemptCreatedAt string                `json:"current_attempt_created_at"`
+	RecoveryAction          string                `json:"recovery_action"`
+	ErrorKind               string                `json:"error_kind,omitempty"`
+	ErrorCode               string                `json:"error_code,omitempty"`
+	ErrorHTTPStatus         int                   `json:"error_http_status,omitempty"`
+	MediaFailure            *ProviderMediaFailure `json:"media_failure,omitempty"`
+	ExternalID              string                `json:"external_id,omitempty"`
+	ExternalURL             string                `json:"external_url,omitempty"`
+	LastReconciledAt        string                `json:"last_reconciled_at,omitempty"`
+	NextReconciliationAt    string                `json:"next_reconciliation_at,omitempty"`
+	TerminalReason          string                `json:"terminal_reason,omitempty"`
 }
 
 // RenditionSourceOverride is one caller-authored per-source decision
@@ -256,6 +261,7 @@ type RenditionSegment struct {
 type RenditionAccountIdentity struct {
 	Platform    string `json:"platform"`
 	DisplayName string `json:"display_name"`
+	Username    string `json:"username,omitempty"`
 	AvatarURL   string `json:"avatar_url,omitempty"`
 }
 
@@ -347,39 +353,15 @@ func (c *Client) CreatePublication(ctx context.Context, in CreatePublicationInpu
 }
 
 func (c *Client) ListPublications(ctx context.Context, in ListPublicationsInput) ([]Publication, error) {
-	v := url.Values{}
-	if in.WorkspaceID != "" {
-		v.Set("workspace_id", in.WorkspaceID)
-	}
-	if in.Status != "" {
-		v.Set("status", in.Status)
-	}
-	if in.ActivityBucket != "" {
-		v.Set("activity_bucket", in.ActivityBucket)
-	}
-	if in.ContentProfile != "" {
-		v.Set("content_profile", in.ContentProfile)
-	}
-	if in.Platform != "" {
-		v.Set("platform", in.Platform)
-	}
-	if in.CalendarFrom != "" {
-		v.Set("calendar_from", in.CalendarFrom)
-	}
-	if in.CalendarBefore != "" {
-		v.Set("calendar_before", in.CalendarBefore)
-	}
-	if in.Limit > 0 {
-		v.Set("limit", strconv.Itoa(in.Limit))
-	}
-	if in.Offset > 0 {
-		v.Set("offset", strconv.Itoa(in.Offset))
-	}
-	path := "/api/v1/publications"
-	if encoded := v.Encode(); encoded != "" {
-		path += "?" + encoded
-	}
-	return doJSONSlice[Publication](ctx, c, http.MethodGet, path, nil)
+	return getList[Publication](ctx, c, "/api/v1/publications", listQuery(in.Limit, in.Offset, map[string]string{
+		"workspace_id":    in.WorkspaceID,
+		"status":          in.Status,
+		"activity_bucket": in.ActivityBucket,
+		"content_profile": in.ContentProfile,
+		"platform":        in.Platform,
+		"calendar_from":   in.CalendarFrom,
+		"calendar_before": in.CalendarBefore,
+	}))
 }
 
 func (c *Client) GetPublication(ctx context.Context, id string) (*Publication, error) {
@@ -391,14 +373,10 @@ func (c *Client) UpdatePublication(ctx context.Context, id string, in UpdatePubl
 }
 
 func (c *Client) UpsertPublicationRenditions(ctx context.Context, id string, expectedRevision int, renditions []RenditionInput) (*Publication, error) {
-	var out Publication
-	if err := c.PutJSON(ctx, "/api/v1/publications/"+url.PathEscape(id)+"/renditions", map[string]any{
+	return doJSON[Publication](ctx, c, http.MethodPut, "/api/v1/publications/"+url.PathEscape(id)+"/renditions", map[string]any{
 		"expected_revision": expectedRevision,
 		"renditions":        renditions,
-	}, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	})
 }
 
 func (c *Client) ReplyToRendition(ctx context.Context, id string, in RenditionReplyInput) (*PublicationActionOutput, error) {
@@ -423,14 +401,15 @@ func (c *Client) CancelPublication(ctx context.Context, id string, expectedRevis
 
 func (c *Client) DeletePublication(ctx context.Context, id string, expectedRevision int) (*PublicationActionOutput, error) {
 	path := "/api/v1/publications/" + url.PathEscape(id)
-	query := url.Values{}
-	query.Set("confirm", "true")
-	query.Set("expected_revision", strconv.Itoa(expectedRevision))
-	return doJSON[PublicationActionOutput](ctx, c, http.MethodDelete, path+"?"+query.Encode(), nil)
+	return c.deletePublicationTarget(ctx, path, expectedRevision)
 }
 
 func (c *Client) DeletePublicationRendition(ctx context.Context, id, accountID string, expectedRevision int) (*PublicationActionOutput, error) {
 	path := "/api/v1/publications/" + url.PathEscape(id) + "/renditions/" + url.PathEscape(accountID)
+	return c.deletePublicationTarget(ctx, path, expectedRevision)
+}
+
+func (c *Client) deletePublicationTarget(ctx context.Context, path string, expectedRevision int) (*PublicationActionOutput, error) {
 	query := url.Values{}
 	query.Set("confirm", "true")
 	query.Set("expected_revision", strconv.Itoa(expectedRevision))
@@ -438,20 +417,11 @@ func (c *Client) DeletePublicationRendition(ctx context.Context, id, accountID s
 }
 
 func (c *Client) RetryPublicationRendition(ctx context.Context, id, accountID string) (*PublicationActionOutput, error) {
-	var out PublicationActionOutput
 	path := "/api/v1/publications/" + url.PathEscape(id) + "/renditions/" + url.PathEscape(accountID) + "/retry"
-	if err := c.PostJSON(ctx, path, map[string]any{}, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return doJSON[PublicationActionOutput](ctx, c, http.MethodPost, path, map[string]any{})
 }
 
 func (c *Client) ListPublicationEvents(ctx context.Context, id string, limit int) ([]PublicationLifecycleEvent, error) {
 	path := "/api/v1/publications/" + url.PathEscape(id) + "/events"
-	if limit > 0 {
-		v := url.Values{}
-		v.Set("limit", strconv.Itoa(limit))
-		path += "?" + v.Encode()
-	}
-	return doJSONSlice[PublicationLifecycleEvent](ctx, c, http.MethodGet, path, nil)
+	return getList[PublicationLifecycleEvent](ctx, c, path, listQuery(limit, 0, nil))
 }

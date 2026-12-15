@@ -19,6 +19,7 @@ import (
 	"github.com/openpost/backend/internal/models"
 	"github.com/openpost/backend/internal/platform"
 	"github.com/openpost/backend/internal/providerpolicy"
+	"github.com/openpost/backend/internal/services/publicationtracking"
 	"github.com/uptrace/bun"
 )
 
@@ -40,6 +41,8 @@ type contentFingerprint struct {
 	Profile       string                      `json:"profile"`
 	OutputProfile string                      `json:"output_profile"`
 	Segments      []contentSegmentFingerprint `json:"segments"`
+	// Omitted without tracking, so earlier receipts and approvals stay valid.
+	TrackedLinks []publicationtracking.Route `json:"tracked_links,omitempty"`
 }
 
 type contentSegmentFingerprint struct {
@@ -51,9 +54,11 @@ type contentSegmentFingerprint struct {
 }
 
 type settingsFingerprint struct {
-	Version     int                   `json:"version"`
-	Destination json.RawMessage       `json:"destination"`
-	Segments    []segmentSettingsHash `json:"segments"`
+	PublishingConnectionID string                `json:"publishing_connection_id,omitempty"`
+	BackendAccountID       string                `json:"backend_account_id,omitempty"`
+	Version                int                   `json:"version"`
+	Destination            json.RawMessage       `json:"destination"`
+	Segments               []segmentSettingsHash `json:"segments"`
 }
 
 type segmentSettingsHash struct {
@@ -108,6 +113,7 @@ type snapshotInputs struct {
 	segmentMedia   map[string][]renditionMediaRow
 	renditionMedia map[string][]renditionMediaRow
 	settingMedia   map[string]models.MediaAttachment
+	trackedLinks   map[string][]publicationtracking.Route
 }
 
 func SnapshotForRendition(ctx context.Context, db bun.IDB, publicationID, renditionID string) (Snapshot, error) {
@@ -212,6 +218,10 @@ func loadSnapshotInputs(ctx context.Context, db bun.IDB, publicationID string, r
 		return nil, err
 	}
 
+	if inputs.trackedLinks, err = publicationtracking.Routes(ctx, db, inputs.publication.WorkspaceID, inputs.publication.ID); err != nil {
+		return nil, fmt.Errorf("load authorization tracked links: %w", err)
+	}
+
 	settingMediaIDs := []string{}
 	for _, rendition := range renditions {
 		settings, err := decodeSettingMedia(rendition.SettingsJSON)
@@ -285,6 +295,9 @@ func (inputs *snapshotInputs) snapshot(renditionID string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
+	// Pin the route, but permit credential rotation for the same destination.
+	settings.PublishingConnectionID = account.PublishingConnectionID
+	settings.BackendAccountID = account.BackendAccountID
 	settingsHash, err := hashCanonical("publication-settings-v1", settings)
 	if err != nil {
 		return Snapshot{}, err
@@ -326,7 +339,7 @@ func (inputs *snapshotInputs) fingerprintParts(
 	if err != nil {
 		return contentFingerprint{}, settingsFingerprint{}, mediaFingerprint{}, fmt.Errorf("canonicalize destination settings: %w", err)
 	}
-	content := contentFingerprint{Version: 1, Profile: rendition.Profile, OutputProfile: rendition.OutputProfile, Segments: []contentSegmentFingerprint{}}
+	content := contentFingerprint{Version: 1, Profile: rendition.Profile, OutputProfile: rendition.OutputProfile, Segments: []contentSegmentFingerprint{}, TrackedLinks: inputs.trackedLinks[rendition.SocialAccountID]}
 	settings := settingsFingerprint{Version: 1, Destination: destinationSettings, Segments: []segmentSettingsHash{}}
 	media := mediaFingerprint{Version: 1, Items: []mediaItemFingerprint{}}
 

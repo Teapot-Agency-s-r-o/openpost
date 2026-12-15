@@ -13,6 +13,9 @@ import {
 } from "./release-surfaces.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// Also an input to the web Turbo tests and the marketing social preview suite.
+export const sharedVideoFixture = "tests/app/fixtures/product-screenshots/study-sos-demo.mp4";
+export const openApiPath = "apps/web/openapi.json";
 
 export function planCI(
   files,
@@ -145,13 +148,13 @@ function planFiltered(files, manifest, { full = false, repositoryRoot = root } =
       web ||
       matches(
         ["apps/web/", ...sharedAssets],
-        ["package.json", "bun.lock", "bunfig.toml", "turbo.json"],
+        ["package.json", "bun.lock", "bunfig.toml", "turbo.json", sharedVideoFixture],
       ),
     marketing:
       full ||
       delivery ||
       consumers.has("marketing") ||
-      files.some((file) => file.startsWith("apps/web/src/lib/")) ||
+      files.some((file) => file.startsWith("apps/web/src/lib/") || file === sharedVideoFixture) ||
       touched.has("marketing") ||
       touched.has("shared-assets"),
     documentation:
@@ -160,7 +163,7 @@ function planFiltered(files, manifest, { full = false, repositoryRoot = root } =
       consumers.has("docs") ||
       touched.has("documentation") ||
       touched.has("shared-assets"),
-    cli: matches(["apps/cli/"], ["go.work", "go.work.sum"]),
+    cli: matches(["apps/cli/"], ["go.work", "go.work.sum", openApiPath]),
     n8n: matches(
       ["packages/n8n-nodes-openpost/"],
       [
@@ -213,7 +216,7 @@ function planFiltered(files, manifest, { full = false, repositoryRoot = root } =
         (file) =>
           file.startsWith("apps/mobile/") ||
           /^scripts\/(?:mobile-release|android[-/])/.test(file) ||
-          ["apps/web/openapi.json", "bunfig.toml"].includes(file),
+          [openApiPath, "bunfig.toml"].includes(file),
       ),
     cache_contract: files.some(
       (file) =>

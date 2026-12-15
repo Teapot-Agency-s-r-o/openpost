@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { page } from '$app/state';
 	import {
 		SocialPreviewPage,
@@ -9,8 +9,9 @@
 		type PreviewModel,
 		type PreviewScheme
 	} from '@openpost/social-preview';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Button } from '@openpost/ui/components/button';
 	import StandaloneShell from '#lib/components/standalone-shell.svelte';
+	import { previewLabels } from '#lib/preview-labels.ts';
 	import { channelName } from '#lib/preview-window.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
@@ -103,21 +104,7 @@
 
 	<div class="preview-stage" tabindex="0" role="region" aria-label={m.compose_preview()}>
 		<div class="preview-frame" style:width={previewWidth ? `${previewWidth}px` : '100%'}>
-			<SocialPreviewPage
-				{model}
-				{scheme}
-				videoLabels={{
-					play: m.preview_video_play(),
-					pause: m.preview_video_pause(),
-					error: m.preview_video_error(),
-					like: m.engagement_like(),
-					comment: m.preview_action_comment(),
-					share: m.preview_action_share(),
-					save: m.common_save(),
-					emptyMedia: m.preview_empty_media(),
-					facebookEngagement: m.preview_facebook_engagement()
-				}}
-			/>
+			<SocialPreviewPage {model} {scheme} labels={previewLabels()} />
 		</div>
 	</div>
 	{#if !connected}

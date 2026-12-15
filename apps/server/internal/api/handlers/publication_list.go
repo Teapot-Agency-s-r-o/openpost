@@ -12,7 +12,7 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// Matches the expression index in 160_publication_calendar_lookup.sql.
+// Matches the expression index in 0087_calendar_drafts.sql.
 const publicationCalendarOccurrenceSQL = `CASE
 	WHEN publication.status = 'published' THEN COALESCE(publication.actual_run_at, publication.scheduled_at, publication.updated_at, publication.created_at)
 	ELSE publication.scheduled_at
@@ -218,18 +218,20 @@ func publicationListQuery(
 		query = query.Where("publication.created_at < ?", ranges.createdBefore)
 	}
 	if !ranges.calendarFrom.IsZero() {
-		// Without a bucket the calendar keeps its original contract: queued and
-		// published posts only. activity_bucket=all asks for every status that
-		// has a date, so drafts, posts in review and failed posts show too; a
-		// draft's date is its scheduled_at, which never queues it for delivery.
+		// Upstream: dated drafts plus queued and published posts. Teapot:
+		// activity_bucket=all asks for every status that has a date, so failed
+		// posts show too; a draft's date is its scheduled_at, which never
+		// queues it for delivery.
 		if input.ActivityBucket != "all" {
 			query = query.Where("publication.status IN (?)", bun.List([]string{
+				models.PublicationStatusDraft,
 				models.PublicationStatusScheduled,
 				models.PublicationStatusPublishing,
 				models.PublicationStatusPublished,
 			}))
 		}
 		query = query.
+			Where("(publication.status <> ? OR publication.scheduled_at IS NOT NULL)", models.PublicationStatusDraft).
 			Where(publicationCalendarOccurrenceSQL+" >= ?", ranges.calendarFrom).
 			Where(publicationCalendarOccurrenceSQL+" < ?", ranges.calendarBefore)
 	}

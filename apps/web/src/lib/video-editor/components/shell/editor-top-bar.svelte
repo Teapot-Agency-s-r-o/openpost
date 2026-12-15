@@ -7,14 +7,14 @@
 <script lang="ts">
 	import { MediaQuery } from 'svelte/reactivity';
 	import { m } from '#lib/paraglide/messages.js';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
-	import * as Menubar from '#lib/components/ui/menubar/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Tip } from '@openpost/ui/components/tooltip';
+	import * as Menubar from '@openpost/ui/components/menubar';
 	import EditorHeader from '#lib/components/editor-header.svelte';
 	import EditorMenubar from '#lib/components/editor-menubar.svelte';
 	import EditorTitleMenu from '#lib/components/editor-title-menu.svelte';
 	import EditorWorkspaceTabs from '#lib/components/editor-workspace-tabs.svelte';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { formatShortcutBinding, type EditorShortcutId } from '@openpost/editor-shared/settings';
 	import { editorSession } from '#lib/video-editor/editor.svelte.ts';
 	import { editorCommands } from '#lib/video-editor/commands/registry.ts';
@@ -323,38 +323,28 @@
 		{#if project || editorSession.saveError}
 			<EditorStatusChip />
 		{/if}
-		<Tip label={m.common_undo()} shortcut={shortcut('UNDO')}>
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					type="button"
-					variant="ghost"
-					size="icon-sm"
-					class="hidden sm:inline-flex"
-					disabled={!commandHistory.canUndo}
-					aria-label={m.common_undo()}
-					onclick={() => shell.run('history.undo')}
-				>
-					<ThemeIcon role="undo" />
-				</Button>
-			{/snippet}
-		</Tip>
-		<Tip label={m.common_redo()} shortcut={shortcut('REDO')}>
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					type="button"
-					variant="ghost"
-					size="icon-sm"
-					class="hidden sm:inline-flex"
-					disabled={!commandHistory.canRedo}
-					aria-label={m.common_redo()}
-					onclick={() => shell.run('history.redo')}
-				>
-					<ThemeIcon role="redo" />
-				</Button>
-			{/snippet}
-		</Tip>
+		<Button
+			type="button"
+			variant="ghost"
+			size="icon-sm"
+			class="hidden sm:inline-flex"
+			disabled={!commandHistory.canUndo}
+			aria-label={m.common_undo()}
+			onclick={() => shell.run('history.undo')}
+		>
+			<ThemeIcon role="undo" />
+		</Button>
+		<Button
+			type="button"
+			variant="ghost"
+			size="icon-sm"
+			class="hidden sm:inline-flex"
+			disabled={!commandHistory.canRedo}
+			aria-label={m.common_redo()}
+			onclick={() => shell.run('history.redo')}
+		>
+			<ThemeIcon role="redo" />
+		</Button>
 		<!--
 			Export slot: the one filled header action, with the running-export pill
 			and the queue and previous exports popover.

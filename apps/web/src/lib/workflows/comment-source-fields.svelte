@@ -8,10 +8,10 @@
 	import { queryAPI } from '#lib/query/api.ts';
 	import { postImportQueryAPI } from '#lib/query/post-imports.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Input } from '@openpost/ui/components/input';
+	import { Label } from '@openpost/ui/components/label';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Button } from '@openpost/ui/components/button';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import Choice from './choice.svelte';
 	import type { Source } from './api';
@@ -55,7 +55,7 @@
 	}));
 	const nativePosts = $derived(imported.data?.posts ?? []);
 	const options = $derived([
-		{ value: '', label: m.common_this_field_is_required() },
+		{ value: '', label: m.batch_select_post() },
 		...[...(posts.data?.items ?? []), ...(scheduled.data?.items ?? [])].flatMap((post) =>
 			(post.renditions ?? [])
 				.filter(
@@ -87,11 +87,11 @@
 
 <div class="space-y-4">
 	<div class="space-y-2">
-		<Label for="comment-account">{m.accounts_heading()}</Label><Choice
+		<Label for="comment-account">{m.common_account()}</Label><Choice
 			id="comment-account"
 			value={accountID}
 			options={[
-				{ value: '', label: m.common_this_field_is_required() },
+				{ value: '', label: m.grow_account_placeholder() },
 				...eligible.map((account) => ({
 					value: account.id,
 					label: `${account.account_username || account.platform} · ${account.platform}`
@@ -144,7 +144,9 @@
 						post_ids: value.startsWith('p:') ? [value.slice(2)] : []
 					})}
 			/>
-			<p class="text-xs text-muted-foreground">{m.workflows_comment_posts_help()}</p>
+			{#if selected?.platform === 'instagram'}
+				<p class="text-xs text-muted-foreground">{m.workflows_instagram_post_choices()}</p>
+			{/if}
 		</div>
 		{#if imported.data?.next_cursor || previous.length}<div class="flex flex-wrap gap-2">
 				<Button

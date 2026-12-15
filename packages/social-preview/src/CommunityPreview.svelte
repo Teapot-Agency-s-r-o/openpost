@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { previewLabels } from "./labels";
   import "./brand-accents.css";
   import { previewEditing } from "./editing";
   import MoreHorizontal from "@lucide/svelte/icons/ellipsis";
@@ -8,6 +9,7 @@
   import PreviewAvatar from "./PreviewAvatar.svelte";
   import RichText from "./RichText.svelte";
   import PreviewMedia from "./PreviewMedia.svelte";
+  const t = previewLabels();
 
   const editing = previewEditing();
 
@@ -20,22 +22,30 @@
   let { model, platform, compact = false }: Props = $props();
   const primary = $derived(model.segments[0] ?? { id: "primary", text: "" });
   const media = $derived(primary.media ?? model.media);
-  const title = $derived(model.title || primary.text || "Untitled post");
+  const title = $derived(model.title || primary.text || t().untitledPost);
   const body = $derived(model.title ? primary.text : "");
   const communityLabel = $derived.by(() => {
     const raw = model.subtitle?.trim();
     if (!raw) return "";
     const bare = raw.replace(/^[r!]?\/?/u, "");
-    if (platform === "reddit") return `r/${bare}`;
-    if (platform === "lemmy" || platform === "piefed") return `!${bare}`;
-    return raw;
+    return (platform === "reddit" ? "r/" : "!") + bare;
   });
   const authorLabel = $derived(
     platform === "reddit"
-      ? `u/${model.identity.displayName.replace(/^u?\//u, "")}`
-      : model.identity.displayName,
+      ? `u/${(model.identity.displayName || t().yourName).replace(/^u?\//u, "")}`
+      : (model.identity.displayName || t().yourName),
   );
 </script>
+
+{#snippet byline(size: number)}
+  <PreviewAvatar identity={model.identity} {size} />
+  {#if communityLabel}
+    <span class="community-name" dir="auto">{communityLabel}</span>
+  {/if}
+  <span class="created-by">{t().by}</span>
+  <bdi class="author-name">{authorLabel}</bdi>
+  <span class="published-time">{model.createdAtLabel ?? t().now}</span>
+{/snippet}
 
 <article
   class={["community-preview", `platform-${platform}`, compact && "compact"]}
@@ -48,7 +58,7 @@
           <strong class="community-name">{communityLabel}</strong>
         {/if}
         <span class="author-line">
-          {authorLabel} · {model.createdAtLabel}
+          {authorLabel} · {model.createdAtLabel ?? t().now}
         </span>
       </div>
       <span class="header-more" aria-hidden="true"
@@ -56,32 +66,16 @@
       >
     </header>
   {:else if platform === "lemmy"}
-    <!-- Lemmy: one small created line with the community, creator, and the
-         published time pushed to the right end of the row. -->
     <header class="created-line">
-      <PreviewAvatar identity={model.identity} size={21} />
-      {#if communityLabel}
-        <span class="community-name" dir="auto">{communityLabel}</span>
-      {/if}
-      <span class="created-by">by</span>
-      <bdi class="author-name">{authorLabel}</bdi>
-      <span class="published-time">{model.createdAtLabel}</span>
+      {@render byline(21)}
     </header>
   {/if}
 
   <h2 dir="auto">{#if editing()?.title}{@render editing()!.title!(title, primary)}{:else}{title}{/if}</h2>
 
   {#if platform === "piefed"}
-    <!-- PieFed: the title comes first, then the small author line with the
-         community, creator, and inline published time. -->
     <div class="created-line">
-      <PreviewAvatar identity={model.identity} size={20} />
-      {#if communityLabel}
-        <span class="community-name" dir="auto">{communityLabel}</span>
-      {/if}
-      <span class="created-by">by</span>
-      <bdi class="author-name">{authorLabel}</bdi>
-      <span class="published-time">{model.createdAtLabel}</span>
+      {@render byline(20)}
     </div>
   {/if}
 

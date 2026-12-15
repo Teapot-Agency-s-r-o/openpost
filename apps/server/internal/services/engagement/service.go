@@ -59,6 +59,7 @@ type FeatureGate interface {
 }
 
 type Service struct {
+	ConnectionFeatures   platform.FeatureResolver
 	automationRunStopper func(context.Context, bun.Tx, string, []string) error
 	db                   *bun.DB
 	tokenSource          TokenSource
@@ -278,7 +279,7 @@ func (s *Service) refreshWorkspace(ctx context.Context, workspaceID string, forc
 		if !force && state != nil && state.NextSyncAt.After(now) {
 			continue
 		}
-		if account.Platform == "x" {
+		if account.Platform == "x" && account.PublishingConnectionID == "" {
 			if force && xProviderBackoffActive(state, now) {
 				continue
 			}
@@ -293,7 +294,7 @@ func (s *Service) refreshWorkspace(ctx context.Context, workspaceID string, forc
 		}
 		payload, _ := json.Marshal(subjectJob{ID: rendition.ID})
 		runAt := now
-		if account.Platform == "x" {
+		if account.Platform == "x" && account.PublishingConnectionID == "" {
 			runAt = runAt.Add(time.Duration(queued) * time.Millisecond)
 		}
 		inserted, enqueueErr := s.enqueue(ctx, workspaceID, JobTypeEngagementSync, string(payload), runAt)
@@ -335,12 +336,12 @@ func (s *Service) syncEngagement(ctx context.Context, renditionID string) error 
 	if missing := platform.MissingAnalyticsScopes(account.GrantedScopes, support.RequiredScopes); len(missing) > 0 {
 		return s.recordState(ctx, rendition.ID, account, "permission_required", "missing_scope", "Reconnect this account and grant engagement access.", false, 24*time.Hour, 0)
 	}
-	token, err := s.tokenSource.GetValidAccessToken(ctx, account.ID)
+	token, err := s.engagementToken(ctx, account)
 	if err != nil {
 		return s.recordState(ctx, rendition.ID, account, "permission_required", "authentication", "Reconnect this account to resume engagement collection.", true, 24*time.Hour, 0)
 	}
 	s.resolveAndStoreContentURL(ctx, commenter, token, account, &rendition)
-	if account.Platform == "x" {
+	if account.Platform == "x" && account.PublishingConnectionID == "" {
 		if incremental, ok := commenter.(platform.IncrementalCommentAdapter); ok {
 			return s.syncXEngagement(ctx, incremental, token, rendition, account)
 		}
@@ -367,7 +368,7 @@ func (s *Service) syncEngagement(ctx context.Context, renditionID string) error 
 		publishedAt = firstNonZeroTime(publication.UpdatedAt, publication.CreatedAt)
 	}
 	cadence := engagementCadence(publishedAt, now, len(comments) == 0)
-	if account.Platform == "x" {
+	if account.Platform == "x" && account.PublishingConnectionID == "" {
 		cadence = xEngagementCadence(publishedAt, now, len(comments) == 0)
 	}
 	return s.recordState(ctx, rendition.ID, account, "ok", "", "", true, cadence, boolToInt(len(comments) == 0))
@@ -585,22 +586,9 @@ func normalizeEngagementBatch(
 	account models.SocialAccount,
 	comments []platform.Comment,
 ) ([]platform.Comment, error) {
-	merged := make([]platform.Comment, 0, len(comments))
-	indexByKey := make(map[string]int, len(comments))
-	for _, comment := range comments {
-		id := strings.TrimSpace(comment.ID)
-		if id == "" {
-			continue
-		}
-		comment.ID = id
-		key := textutil.FirstNonEmpty(inboxactivity.NativeIdentity(account.Platform, id), id)
-		if idx, exists := indexByKey[key]; exists {
-			merged[idx] = mergeEngagementComment(merged[idx], comment)
-			continue
-		}
-		indexByKey[key] = len(merged)
-		merged = append(merged, comment)
-	}
+	merged := platform.MergeDuplicateComments(comments, func(id string) string {
+		return textutil.FirstNonEmpty(inboxactivity.NativeIdentity(account.Platform, id), id)
+	})
 	ownReplies, err := loadOwnReplyIDs(ctx, tx, account, merged)
 	if err != nil {
 		return nil, err
@@ -611,34 +599,6 @@ func normalizeEngagementBatch(
 		}
 	}
 	return merged, nil
-}
-
-func mergeEngagementComment(existing, candidate platform.Comment) platform.Comment {
-	existing.ParentID = textutil.FirstNonEmpty(existing.ParentID, candidate.ParentID)
-	existing.ConversationID = textutil.FirstNonEmpty(existing.ConversationID, candidate.ConversationID)
-	existing.AuthorID = textutil.FirstNonEmpty(existing.AuthorID, candidate.AuthorID)
-	existing.AuthorName = textutil.FirstNonEmpty(existing.AuthorName, candidate.AuthorName)
-	existing.AuthorHandle = textutil.FirstNonEmpty(existing.AuthorHandle, candidate.AuthorHandle)
-	existing.AuthorAvatarURL = textutil.FirstNonEmpty(existing.AuthorAvatarURL, candidate.AuthorAvatarURL)
-	existing.Text = textutil.FirstNonEmpty(existing.Text, candidate.Text)
-	existing.CreatedAt = textutil.FirstNonEmpty(existing.CreatedAt, candidate.CreatedAt)
-	existing.UpdatedAt = textutil.FirstNonEmpty(existing.UpdatedAt, candidate.UpdatedAt)
-	existing.IsOurs = existing.IsOurs || candidate.IsOurs
-	existing.Hidden = existing.Hidden || candidate.Hidden
-	existing.Deleted = existing.Deleted || candidate.Deleted
-	existing.CanReply = existing.CanReply || candidate.CanReply
-	existing.CanHide = existing.CanHide || candidate.CanHide
-	existing.CanDelete = existing.CanDelete || candidate.CanDelete
-	existing.CanLike = existing.CanLike || candidate.CanLike
-	existing.CanUnlike = existing.CanUnlike || candidate.CanUnlike
-	if !existing.LikeStateKnown && candidate.LikeStateKnown {
-		existing.LikeStateKnown = true
-		existing.Liked = candidate.Liked
-	}
-	if len(existing.Attachments) == 0 && len(candidate.Attachments) > 0 {
-		existing.Attachments = candidate.Attachments
-	}
-	return existing
 }
 
 func loadOwnReplyIDs(ctx context.Context, tx bun.Tx, account models.SocialAccount, comments []platform.Comment) (map[string]bool, error) {
@@ -1101,7 +1061,7 @@ func (s *Service) performEngagementAction(ctx context.Context, input engagementA
 		authority = &current
 		account = current.Account
 	}
-	token, err := s.tokenSource.GetValidAccessToken(ctx, account.ID)
+	token, err := s.engagementToken(ctx, account)
 	if err != nil {
 		return err
 	}
@@ -1246,10 +1206,7 @@ func (s *Service) performProviderCommentAction(ctx context.Context, input engage
 	if !ok || commenter == nil {
 		return fmt.Errorf("provider comment actions are unsupported")
 	}
-	if s.tokenSource == nil {
-		return fmt.Errorf("provider comment token source is unavailable")
-	}
-	token, err := s.tokenSource.GetValidAccessToken(ctx, account.ID)
+	token, err := s.engagementToken(ctx, account)
 	if err != nil {
 		return fmt.Errorf("load provider comment token: %w", err)
 	}
@@ -1446,10 +1403,12 @@ type Query struct {
 	// Search matches the item text, author name or handle, ignoring case.
 	Search     string
 	UnreadOnly bool
-	Archived   bool
-	Limit      int
-	Offset     int
-	Cursor     *Cursor
+	// FollowUpOnly keeps items flagged for follow-up; Archived still applies.
+	FollowUpOnly bool
+	Archived     bool
+	Limit        int
+	Offset       int
+	Cursor       *Cursor
 }
 
 type Page struct {
@@ -1644,12 +1603,15 @@ func (s *Service) resolveRenditionAccount(ctx context.Context, accountID string)
 	if original.IsActive {
 		return original, nil
 	}
+	if original.PublishingConnectionID != "" {
+		return models.SocialAccount{}, nil
+	}
 
 	query := s.db.NewSelect().
 		Model((*models.SocialAccount)(nil)).
 		Where("workspace_id = ?", original.WorkspaceID).
 		Where("platform = ?", original.Platform).
-		Where("account_id = ?", original.AccountID).
+		Where("account_id = ?", original.AccountID).Where("publishing_connection_id IS NULL").
 		Where("is_active = ?", true).
 		Order("created_at DESC").
 		Limit(1)
@@ -1687,6 +1649,9 @@ func engagementFilters(query *bun.SelectQuery, input Query) *bun.SelectQuery {
 	if input.UnreadOnly {
 		query = query.Where("read_at IS NULL")
 	}
+	if input.FollowUpOnly {
+		query = query.Where("follow_up_at IS NOT NULL")
+	}
 	if input.Archived {
 		query = query.Where("archived_at IS NOT NULL")
 	} else {
@@ -1720,7 +1685,15 @@ func (s *Service) ListEngagementSyncStates(ctx context.Context, actor Actor, wor
 	return states, nil
 }
 
-func (s *Service) SetEngagementState(ctx context.Context, actor Actor, workspaceID string, ids []string, read, archived *bool) error {
+// StateChange sets the Workspace-shared inbox state of items. Nil fields keep
+// their value, so read, archive and follow-up change independently.
+type StateChange struct {
+	Read     *bool
+	Archived *bool
+	FollowUp *bool
+}
+
+func (s *Service) SetEngagementState(ctx context.Context, actor Actor, workspaceID string, ids []string, change StateChange) error {
 	if err := s.authorize(ctx, workspaceID, actor, workspaceaccess.LevelEdit); err != nil {
 		return err
 	}
@@ -1740,6 +1713,7 @@ func (s *Service) SetEngagementState(ctx context.Context, actor Actor, workspace
 		}
 		query := tx.NewUpdate().Model((*models.EngagementItem)(nil)).
 			Where("workspace_id = ? AND id IN (?)", workspaceID, bun.List(ids))
+		read, archived := change.Read, change.Archived
 		if read != nil {
 			if *read {
 				query = query.Set("read_at = ?", s.now())
@@ -1754,24 +1728,35 @@ func (s *Service) SetEngagementState(ctx context.Context, actor Actor, workspace
 				query = query.Set("archived_at = NULL")
 			}
 		}
-		_, err = query.Exec(txCtx)
-		if err != nil {
-			return err
-		}
-		var items []models.EngagementItem
-		if err = tx.NewSelect().Model(&items).Where("workspace_id=? AND id IN (?)", workspaceID, bun.List(ids)).Scan(txCtx); err != nil {
-			return err
-		}
-		for _, item := range items {
-			if err = appendEngagementChange(txCtx, tx, item); err != nil {
-				return err
+		if change.FollowUp != nil {
+			if *change.FollowUp {
+				query = query.Set("follow_up_at = COALESCE(follow_up_at, ?)", s.now())
+			} else {
+				query = query.Set("follow_up_at = NULL")
 			}
 		}
-		return nil
+		var items []models.EngagementItem
+		if err = query.Returning("id, deleted_at").Scan(txCtx, &items); err != nil {
+			return err
+		}
+		return recordEngagementStateChanges(txCtx, tx, actor, workspaceID, items, read != nil && *read)
 	})
 }
 
+func (s *Service) engagementToken(ctx context.Context, account models.SocialAccount) (string, error) {
+	if account.PublishingConnectionID != "" {
+		return "", nil
+	}
+	if s.tokenSource == nil {
+		return "", errors.New("account token source unavailable")
+	}
+	return s.tokenSource.GetValidAccessToken(ctx, account.ID)
+}
+
 func (s *Service) adapter(account models.SocialAccount) platform.EngagementAdapter {
+	if account.PublishingConnectionID != "" {
+		return s.ConnectionFeatures.For(account)
+	}
 	key := engagementProviderKey(account)
 	s.providersMu.RLock()
 	defer s.providersMu.RUnlock()
@@ -1779,6 +1764,9 @@ func (s *Service) adapter(account models.SocialAccount) platform.EngagementAdapt
 }
 
 func engagementProviderKey(account models.SocialAccount) string {
+	if account.PublishingConnectionID != "" {
+		return account.PublishingBackend + ":" + account.Platform
+	}
 	return platform.AccountProviderKey(account.Platform, account.InstanceURL, account.CapabilityState)
 }
 
@@ -1957,7 +1945,7 @@ type readFailureOptions struct {
 // policy. Log the persisted failure separately from successful job handling.
 func (s *Service) recordReadFailure(ctx context.Context, renditionID string, account models.SocialAccount, readErr error, options readFailureOptions) error {
 	status, code, message, cadence := classifyEngagementReadError(readErr)
-	if account.Platform == "x" {
+	if account.Platform == "x" && account.PublishingConnectionID == "" {
 		if err := s.blockXReadsForError(ctx, account, readErr, cadence); err != nil {
 			return err
 		}

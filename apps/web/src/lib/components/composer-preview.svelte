@@ -4,20 +4,11 @@
 
 	import { previewCardURLs, withLinkMetadata, type LinkMetadata } from '#lib/compose-preview.ts';
 	import { m } from '#lib/paraglide/messages.js';
+	import { previewLabels } from '#lib/preview-labels.ts';
 	import { linkPreviewQuery } from '#lib/query/link-previews.ts';
 
 	let { model, editor }: { model: PreviewModel; editor?: PreviewEditing } = $props();
-	const videoLabels = $derived({
-		play: m.preview_video_play(),
-		pause: m.preview_video_pause(),
-		error: m.preview_video_error(),
-		like: m.engagement_like(),
-		comment: m.preview_action_comment(),
-		share: m.preview_action_share(),
-		save: m.common_save(),
-		emptyMedia: m.preview_empty_media(),
-		facebookEngagement: m.preview_facebook_engagement()
-	});
+	const labels = $derived(previewLabels());
 	// Link cards show the linked page's own title and image, as the network scrapes them.
 	// Settle on a URL before reading it, so typing one does not fetch every prefix.
 	const nextCardURLs = $derived(previewCardURLs(model));
@@ -42,7 +33,7 @@
 	{#await import('@openpost/social-preview')}
 		<p class="py-8 text-center text-sm text-muted-foreground" role="status">{m.common_loading()}</p>
 	{:then module}
-		<module.SocialPreview model={previewModel} {editor} {videoLabels} />
+		<module.SocialPreview model={previewModel} {editor} {labels} />
 	{:catch}
 		<p class="text-sm text-muted-foreground" role="status">{m.preview_load_failed()}</p>
 	{/await}

@@ -95,6 +95,7 @@ import (
 	"github.com/openpost/backend/internal/services/publicationdiscovery"
 	"github.com/openpost/backend/internal/services/publicurl"
 	"github.com/openpost/backend/internal/services/publisher"
+	"github.com/openpost/backend/internal/services/publishingconnections"
 	"github.com/openpost/backend/internal/services/ratelimit"
 	repostservice "github.com/openpost/backend/internal/services/reposts"
 	"github.com/openpost/backend/internal/services/repurpose"
@@ -102,6 +103,7 @@ import (
 	"github.com/openpost/backend/internal/services/sourcecontext"
 	telegramservice "github.com/openpost/backend/internal/services/telegram"
 	"github.com/openpost/backend/internal/services/tokenmanager"
+	"github.com/openpost/backend/internal/services/trackedlinks"
 	"github.com/openpost/backend/internal/services/updatestatus"
 	"github.com/openpost/backend/internal/services/usage"
 	"github.com/openpost/backend/internal/services/videoprocessing"
@@ -257,6 +259,14 @@ func main() {
 	readiness := apiroutes.NewReadiness()
 	e := echo.New()
 	apimiddleware.UseTrustedProxies(e, cfg.TrustedProxyCIDRs)
+	linkConfig := trackedlinks.Config{SharedHost: cfg.LinkSharedHost, CNAME: cfg.LinkCNAME, Hosted: cfg.Edition == config.EditionCloud}
+	if command.role.runsWeb() {
+		closeLinks, linkErr := trackedlinks.RegisterRedirects(e, db, linkConfig, cfg.LinkCountryDB, cfg.PublicURL, cfg.FrontendURL, cfg.UploadURL, cfg.MediaURL)
+		if linkErr != nil {
+			fatalWithDiagnostics(diagnosticsReporter, linkErr)
+		}
+		defer closeLinks()
+	}
 	e.Server.ReadHeaderTimeout = 15 * time.Second
 	e.Server.IdleTimeout = 60 * time.Second
 	e.Use(echo.WrapMiddleware(telemetryRecorder.WrapHTTP))
@@ -426,6 +436,7 @@ func main() {
 	xMessagingConfig := config.LoadXMessaging()
 	publishSvc := publisher.NewService(db, tokenManager)
 	publishSvc.SetMediaStateEncryptor(tokenEncryptor)
+	publishSvc.SetConnectionPublisher(publishingconnections.NewPublisherResolver(db, tokenEncryptor, cfg.Zernio))
 	publishSvc.SetUsage(usageService)
 	publishSvc.SetEntitlement(entitlementService)
 	publishSvc.SetDisableLinkedInThreadReplies(cfg.DisableLinkedInThreadReplies)
@@ -499,6 +510,7 @@ func main() {
 	providerReadinessService := providerreadiness.NewService(
 		providerreadiness.NewRepository(db),
 		providerreadiness.ServiceOptions{
+			ZernioKeyFingerprint:         cfg.Zernio.Fingerprint(),
 			Configurations:               providerConfigurationCatalog,
 			ManagedProduction:            managedProviderProduction,
 			EnforceCertification:         enforceProviderCertification,
@@ -853,13 +865,21 @@ func main() {
 	if telegramConnectionService != nil {
 		features.SetAnalyticsSource(capabilities.ProviderTelegram, telegramConnectionService)
 	}
+	connectionFeatures := publishingconnections.NewFeatureResolver(db, tokenEncryptor, cfg.Zernio)
+	features.ConnectionFeatures = connectionFeatures
+	analyticsService.ConnectionFeatures = connectionFeatures
+	engagementService.ConnectionFeatures = connectionFeatures
+	messagingService.ConnectionFeatures = connectionFeatures
 	analyticsService.SetFeatureGate(features)
 	messagingService.SetFeatureGate(features)
 	engagementService.SetFeatureGate(features)
 	growthService.SetFeatureGate(features)
 
+	linkConfig.Plans = entitlementService
+	linkConfig.StopSharedIssuance = cfg.LinkStopIssuance
 	publicationDeps := apiroutes.RouteDeps{
-		DB: db, Authenticator: authenticator, Entitlement: entitlementService,
+		TrackedLinks: linkConfig,
+		DB:           db, Authenticator: authenticator, Entitlement: entitlementService,
 		MediaStorage: storage, Providers: providers, TokenSource: tokenManager,
 		PublicMediaVerifier: publicMediaVerifier, ConnectorRegistry: connectorRegistry, ConnectorStore: connectorStore,
 		RepostService: repostService, ProviderReadinessService: providerReadinessService,
@@ -887,58 +907,45 @@ func main() {
 			}
 			break
 		}
-		worker = queue.NewWorker(db, newWorkerID(), queue.IdleSafetyPoll, publishSvc, tokenManager, storage)
-		worker.SetWorkflowService(workflowService)
-		worker.SetFeedbackService(feedbackService)
-		worker.SetAnalyticsService(analyticsService)
-		worker.SetYouTubeProfileService(youtubeProfileService)
-		worker.SetBillingService(billingService)
-		worker.SetWaitlistService(waitlistService)
-		worker.SetBotIngressService(botIngressService)
-		worker.SetEngagementService(engagementService)
-		worker.SetMessagingService(messagingService)
+		workerServices := queue.Services{
+			TrackedLinks: linkConfig,
+			Publisher:    publishSvc, Tokens: tokenManager, Storage: storage,
+			Workflows: workflowService, Feedback: feedbackService, Analytics: analyticsService,
+			YouTubeProfile: youtubeProfileService, Billing: billingService, Waitlist: waitlistService,
+			BotIngress: botIngressService, Engagement: engagementService, Messaging: messagingService,
+			Notifications: notificationService, OrganizationOwnership: organizationOwnershipService,
+			Reposts: repostService, Video: videoProcessingService, Growth: growthService,
+			PublicationBuilder: publicationBuilderApplication, RepurposeSuggestions: repurposeSuggestions,
+			PlanningRuns: planningRuns, ImageGeneration: imageGeneration, PostImports: postImportService,
+			AccountPreflight: accountPreflightService, ExternalWebhooks: externalWebhookService,
+			Telemetry: telemetryRecorder, Diagnostics: diagnosticsReporter,
+		}
 		// Each lane claims its registered job kinds one at a time, so scheduled
 		// posts and inbox replies never wait behind builds, probes or sweeps.
-		worker.SetLane(jobregistry.LaneGeneral)
-		publishWorker := queue.NewWorker(db, newWorkerID(), queue.IdleSafetyPoll, publishSvc, tokenManager, storage)
-		publishWorker.SetLane(jobregistry.LanePublish)
-		publishWorker.SetTelemetry(telemetryRecorder)
-		publishWorker.SetDiagnosticsReporter(diagnosticsReporter)
-		collectionWorker := queue.NewWorker(db, newWorkerID(), queue.IdleSafetyPoll, nil, tokenManager, storage)
-		collectionWorker.SetLane(jobregistry.LaneInboxCollection)
-		collectionWorker.SetMessagingService(messagingService)
-		sendWorker := queue.NewWorker(db, newWorkerID(), queue.IdleSafetyPoll, nil, tokenManager, storage)
-		sendWorker.SetLane(jobregistry.LaneInboxSend)
-		sendWorker.SetMessagingService(messagingService)
-		sendWorker.SetEngagementService(engagementService)
-		planningWorker := queue.NewWorker(db, newWorkerID(), queue.IdleSafetyPoll, nil, tokenManager, storage)
-		planningWorker.SetLane(jobregistry.LanePlanning)
-		planningWorker.SetPlanningRunsService(planningRuns)
-		planningWorker.SetTelemetry(telemetryRecorder)
-		planningWorker.SetDiagnosticsReporter(diagnosticsReporter)
-		mediaVerifyWorker := queue.NewWorker(db, newWorkerID(), queue.IdleSafetyPoll, nil, tokenManager, storage)
-		mediaVerifyWorker.SetLane(jobregistry.LaneMediaVerify)
-		mediaVerifyWorker.SetTelemetry(telemetryRecorder)
-		mediaVerifyWorker.SetDiagnosticsReporter(diagnosticsReporter)
-		laneWorkers = inboxWorkers{publishWorker, collectionWorker, sendWorker, planningWorker, mediaVerifyWorker}
-
-		worker.SetNotificationService(notificationService)
-		worker.SetOrganizationOwnershipService(organizationOwnershipService)
-		worker.SetRepostService(repostService)
-		worker.SetVideoProcessingService(videoProcessingService)
-		worker.SetGrowthService(growthService)
-		worker.SetPostImportService(postImportService)
-		worker.SetPublicationBuilderService(publicationBuilderApplication)
-		worker.SetRepurposeSuggestionsService(repurposeSuggestions)
-		worker.SetImageGenerationService(imageGeneration)
-		worker.SetAccountPreflightService(accountPreflightService)
-		worker.SetExternalWebhookService(externalWebhookService)
-		worker.SetTelemetry(telemetryRecorder)
-		worker.SetDiagnosticsReporter(diagnosticsReporter)
+		newLaneWorker := func(lane jobregistry.Lane) *queue.BackgroundWorker {
+			services := workerServices
+			if lane == jobregistry.LaneInboxCollection || lane == jobregistry.LaneInboxSend {
+				services.Telemetry, services.Diagnostics = nil, nil
+			}
+			laneWorker := queue.NewWorker(db, newWorkerID(), queue.IdleSafetyPoll, services)
+			laneWorker.SetLane(lane)
+			return laneWorker
+		}
+		worker = newLaneWorker(jobregistry.LaneGeneral)
+		laneWorkers = inboxWorkers{
+			newLaneWorker(jobregistry.LanePublish),
+			newLaneWorker(jobregistry.LaneInboxCollection),
+			newLaneWorker(jobregistry.LaneInboxSend),
+			newLaneWorker(jobregistry.LanePlanning),
+			newLaneWorker(jobregistry.LaneMediaVerify),
+		}
 		for _, laneWorker := range append(inboxWorkers{worker}, laneWorkers...) {
 			if err := laneWorker.ValidateExecutors(); err != nil {
 				fatalWithDiagnostics(diagnosticsReporter, err)
 			}
+		}
+		if err := trackedlinks.Schedule(context.Background(), db); err != nil {
+			fatalfWithDiagnostics(diagnosticsReporter, "failed to schedule link analytics: %v", err)
 		}
 		if err := workflowService.ScheduleSweep(context.Background(), time.Now().UTC()); err != nil {
 			fatalfWithDiagnostics(diagnosticsReporter, "failed to schedule workflows: %v", err)
@@ -1114,6 +1121,7 @@ func main() {
 			ConnectorStore:               connectorStore,
 			ProviderRegistrars:           []func(string, platform.Adapter){registerRuntimeProvider},
 			MastodonAppService:           mastodonAppService,
+			TrackedLinks:                 linkConfig,
 			FrontendURL:                  cfg.FrontendURL,
 			PublicURL:                    cfg.PublicURL,
 			DisableRegistrations:         cfg.DisableRegistrations,
@@ -1142,6 +1150,7 @@ func main() {
 			AppVersion:                   version,
 			AppRevision:                  runningBuildRevision(),
 			Edition:                      cfg.Edition,
+			Zernio:                       cfg.Zernio,
 			Telemetry:                    telemetryRecorder,
 			DiagnosticsReporter:          diagnosticsReporter,
 			DiagnosticsIngester:          newDiagnosticsIngester(cfg),
@@ -1177,12 +1186,13 @@ func main() {
 
 	var serverErrCh <-chan error
 	if command.role.runsWeb() {
-		log.Println("Starting OpenPost on :" + cfg.Port)
+		address := listenAddress(cfg.Port)
+		log.Println("Starting OpenPost on " + address)
 		log.Println("OpenAPI spec available at http://localhost:" + cfg.Port + "/openapi.json")
 		serverErrors := make(chan error, 1)
 		serverErrCh = serverErrors
 		go func() {
-			serverErrors <- serveHTTP(e, ":"+cfg.Port)
+			serverErrors <- serveHTTP(e, address)
 		}()
 	}
 

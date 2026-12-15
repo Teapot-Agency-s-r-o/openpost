@@ -88,6 +88,7 @@ func providerDeliveryResponse(delivery models.ProviderDelivery) *ProviderDeliver
 		ExternalURL:             delivery.ExternalURL,
 		ErrorKind:               delivery.SafeErrorClass,
 		ErrorCode:               delivery.SafeErrorCode,
+		MediaFailure:            delivery.MediaFailure,
 		ErrorHTTPStatus:         delivery.ErrorHTTPStatus,
 		RecoveryAction:          providerwrite.DeliveryRecoveryAction(delivery),
 		LastReconciledAt:        formatOptionalTime(delivery.LastReconciledAt),
@@ -204,14 +205,6 @@ func compatibilityProfileForIntent(intent string) string {
 	default:
 		return models.ContentProfileShortText
 	}
-}
-
-func renditionIDs(renditions []models.Rendition) []string {
-	out := make([]string, 0, len(renditions))
-	for _, rendition := range renditions {
-		out = append(out, rendition.ID)
-	}
-	return out
 }
 
 func renditionAccountIDsFromModels(renditions []models.Rendition) []string {

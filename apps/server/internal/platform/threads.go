@@ -20,6 +20,8 @@ import (
 
 const threadsReadRepliesScope = "threads_read_replies"
 
+var errThreadsMediaURL = errors.New("threads requires a publicly-accessible HTTPS URL for media. Set OPENPOST_MEDIA_URL to your server's public HTTPS URL")
+
 type ThreadsAdapter struct {
 	config     *oauth2.Config
 	stateStore sync.Map
@@ -211,13 +213,30 @@ func (t *ThreadsAdapter) UploadMedia(_ context.Context, _ string, _ string, _ st
 }
 
 func (t *ThreadsAdapter) Publish(ctx context.Context, accessToken, userID string, req *PublishRequest) (PublishResult, error) {
-	result, err := executePublishWrite(req, "publish_container", func() (string, error) {
-		return t.publish(ctx, accessToken, userID, req)
+	// Only threads_publish can make this part public. A failed or interrupted
+	// container preparation must leave the write fence unentered.
+	containerID, err := t.prepareContainer(ctx, accessToken, userID, req)
+	if err != nil {
+		return PublishResult{SubmissionState: PublishSubmissionRejected, RetrySafety: PublishRetrySafe}, normalizeMetaPublishError(err)
+	}
+	return executePublishWrite(req, MediaItemPublishContainer, func() (string, error) {
+		id, err := t.publishContainer(ctx, accessToken, userID, containerID)
+		return id, normalizeThreadsPublishError(err)
 	})
-	return result, normalizeMetaPublishError(err)
 }
 
-func (t *ThreadsAdapter) publish(ctx context.Context, accessToken, userID string, req *PublishRequest) (string, error) {
+func (t *ThreadsAdapter) prepareContainer(ctx context.Context, accessToken, userID string, req *PublishRequest) (string, error) {
+	containerID, err := t.createPostContainer(ctx, accessToken, userID, req)
+	if err != nil {
+		return "", err
+	}
+	if err := t.waitForContainerReady(ctx, accessToken, containerID); err != nil {
+		return "", &MediaItemError{Operation: MediaItemContainerStatus, Err: err}
+	}
+	return containerID, nil
+}
+
+func (t *ThreadsAdapter) createPostContainer(ctx context.Context, accessToken, userID string, req *PublishRequest) (string, error) {
 	if len(req.PlatformMediaIDs) != len(req.Media) {
 		return "", fmt.Errorf("threads media publishing requires media metadata")
 	}
@@ -225,14 +244,7 @@ func (t *ThreadsAdapter) publish(ctx context.Context, accessToken, userID string
 		if len(req.PlatformMediaIDs) > 20 {
 			return "", fmt.Errorf("threads carousel requires 2-20 media items")
 		}
-		containerID, err := t.createCarouselContainer(ctx, accessToken, userID, req)
-		if err != nil {
-			return "", err
-		}
-		if err := t.waitForContainerReady(ctx, accessToken, containerID); err != nil {
-			return "", err
-		}
-		return t.publishContainer(ctx, accessToken, userID, containerID)
+		return t.createCarouselContainer(ctx, accessToken, userID, req)
 	}
 
 	isVideo := false
@@ -245,23 +257,14 @@ func (t *ThreadsAdapter) publish(ctx context.Context, accessToken, userID string
 		}
 	}
 
-	containerID, err := t.createContainer(ctx, accessToken, userID, req.Content, mediaURL, isVideo, req)
-	if err != nil {
-		return "", err
-	}
-
-	if err := t.waitForContainerReady(ctx, accessToken, containerID); err != nil {
-		return "", err
-	}
-
-	return t.publishContainer(ctx, accessToken, userID, containerID)
+	return t.createContainer(ctx, accessToken, userID, req.Content, mediaURL, isVideo, req)
 }
 
 func (t *ThreadsAdapter) createCarouselContainer(ctx context.Context, accessToken, userID string, req *PublishRequest) (string, error) {
 	childIDs := make([]string, 0, len(req.PlatformMediaIDs))
 	for index, mediaURL := range req.PlatformMediaIDs {
 		if !strings.HasPrefix(mediaURL, "https://") {
-			return "", fmt.Errorf("threads requires a publicly-accessible HTTPS URL for media. Set OPENPOST_MEDIA_URL to your server's public HTTPS URL. Current url: %s", mediaURL)
+			return "", fmt.Errorf("carousel item %d: %w", index+1, errThreadsMediaURL)
 		}
 		payload := map[string]string{
 			oauthParamAccessToken: accessToken,
@@ -304,7 +307,7 @@ func (t *ThreadsAdapter) createCarouselContainer(ctx context.Context, accessToke
 	}
 	containerID, err := t.postContainer(ctx, userID, payload)
 	if err != nil {
-		return "", fmt.Errorf("threads carousel container: %w", err)
+		return "", &MediaItemError{Operation: MediaItemCreateContainer, Err: err}
 	}
 	return containerID, nil
 }
@@ -407,11 +410,8 @@ func (t *ThreadsAdapter) ResolveContentURL(ctx context.Context, accessToken, _ s
 
 func (t *ThreadsAdapter) ReplyToComment(ctx context.Context, accessToken, userID, commentID, message string) (string, error) {
 	req := &PublishRequest{Content: strings.TrimSpace(message), ReplyToID: commentID}
-	containerID, err := t.createContainer(ctx, accessToken, userID, req.Content, "", false, req)
+	containerID, err := t.prepareContainer(ctx, accessToken, userID, req)
 	if err != nil {
-		return "", err
-	}
-	if err := t.waitForContainerReady(ctx, accessToken, containerID); err != nil {
 		return "", err
 	}
 	return t.publishContainer(ctx, accessToken, userID, containerID)
@@ -439,7 +439,7 @@ func (t *ThreadsAdapter) waitForContainerReady(ctx context.Context, accessToken,
 	)
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		statusURL := "https://graph.threads.net/v1.0/" + containerID + "?fields=status,error_message"
+		statusURL := "https://graph.threads.net/v1.0/" + containerID + "?fields=status"
 
 		respBody, err := DoRequest(ctx, "GET", statusURL, nil, map[string]string{
 			headerAuthorization: bearerPrefix + accessToken,
@@ -450,8 +450,7 @@ func (t *ThreadsAdapter) waitForContainerReady(ctx context.Context, accessToken,
 			}
 		} else {
 			var statusResp struct {
-				Status       string `json:"status"`
-				ErrorMessage string `json:"error_message"`
+				Status string `json:"status"`
 			}
 			if unmarshalErr := json.Unmarshal(respBody, &statusResp); unmarshalErr == nil {
 				switch statusResp.Status {
@@ -485,9 +484,7 @@ func (t *ThreadsAdapter) createContainer(ctx context.Context, accessToken, userI
 
 	if mediaURL != "" {
 		if !strings.HasPrefix(mediaURL, "https://") {
-			return "", fmt.Errorf("threads requires a publicly-accessible HTTPS URL for media. "+
-				"Set OPENPOST_MEDIA_URL to your server's public HTTPS URL (e.g. https://yourdomain.com/media). "+
-				"Current url: %s", mediaURL)
+			return "", errThreadsMediaURL
 		}
 		if isVideo {
 			payload["media_type"] = "VIDEO"
@@ -516,6 +513,7 @@ func (t *ThreadsAdapter) createContainer(ctx context.Context, accessToken, userI
 
 	containerID, err := t.postContainer(ctx, userID, payload)
 	if err != nil {
+		err = &MediaItemError{Operation: MediaItemCreateContainer, Err: err}
 		if req.ReplyToID != "" && strings.Contains(err.Error(), `"code":10`) {
 			return "", fmt.Errorf("threads container creation (reply permission/check root ownership): %w", err)
 		}
@@ -769,14 +767,17 @@ func (t *ThreadsAdapter) publishContainer(ctx context.Context, accessToken, user
 
 	respBody, err := doMetaPropagationForm(ctx, publishURL, payload, metaCodeKey{code: "24", subcode: "4279009"})
 	if err != nil {
-		return "", fmt.Errorf("threads publish: %w", err)
+		return "", &MediaItemError{Operation: MediaItemPublishContainer, Err: err}
 	}
 
 	var publishResp struct {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(respBody, &publishResp); err != nil {
-		return "", fmt.Errorf("decoding threads publish: %w", err)
+		return "", &MediaItemError{Operation: MediaItemPublishContainer, Err: fmt.Errorf("decoding threads publish: %w", err)}
+	}
+	if strings.TrimSpace(publishResp.ID) == "" {
+		return "", &MediaItemError{Operation: MediaItemPublishContainer, Err: errors.New("decoding threads publish: missing id")}
 	}
 
 	return publishResp.ID, nil

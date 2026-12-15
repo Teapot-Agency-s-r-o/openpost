@@ -2,13 +2,13 @@
 	import TruncatedText from '#lib/components/truncated-text.svelte';
 	import { downloadBlob } from '@openpost/editor-shared/download-blob';
 	import { exportFolderName } from '../workspace-fs/export-storage';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as ContextMenu from '#lib/components/ui/context-menu/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import * as ContextMenu from '@openpost/ui/components/context-menu';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import {
 		deleteExportEntry,
 		listExportEntries,
@@ -258,29 +258,24 @@
 												{/snippet}
 											</Tip>
 										{/if}
-										<Tip label={m.common_download()}>
-											{#snippet trigger(props)}
-												<Button
-													{...props}
-													variant="ghost"
-													size="icon-xs"
-													disabled={Boolean(busyPath)}
-													onclick={() => void download(entry)}
-													aria-label={m.video_editor_saved_exports_download_named({
-														name: entry.name
-													})}
-												>
-													{#if busyPath === pathKey(entry)}
-														<ProtectedIcon
-															icon="loading"
-															class="animate-spin motion-reduce:animate-none"
-														/>
-													{:else}
-														<ThemeIcon role="download" />
-													{/if}
-												</Button>
-											{/snippet}
-										</Tip>
+										<Button
+											variant="ghost"
+											size="icon-xs"
+											disabled={Boolean(busyPath)}
+											onclick={() => void download(entry)}
+											aria-label={m.video_editor_saved_exports_download_named({
+												name: entry.name
+											})}
+										>
+											{#if busyPath === pathKey(entry)}
+												<ProtectedIcon
+													icon="loading"
+													class="animate-spin motion-reduce:animate-none"
+												/>
+											{:else}
+												<ThemeIcon role="download" />
+											{/if}
+										</Button>
 									</div>
 								{/if}
 							</div>

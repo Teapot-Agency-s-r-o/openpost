@@ -246,10 +246,16 @@ function ThemedApplication() {
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="analytics" options={{ title: "Analytics", headerBackTitle: "Back" }} />
+        <Stack.Screen name="links/index" options={{ title: "Links", headerBackTitle: "Back" }} />
+        <Stack.Screen name="links/[id]" options={{ title: "Link", headerBackTitle: "Back" }} />
         <Stack.Screen name="media" options={{ title: "Media", headerBackTitle: "Back" }} />
         <Stack.Screen
           name="appearance"
           options={{ title: "Appearance", headerBackTitle: "Back" }}
+        />
+        <Stack.Screen
+          name="scratchpad"
+          options={{ title: "Scratchpad", headerBackTitle: "Back" }}
         />
         <Stack.Screen name="ideate" options={{ title: "Ideate", headerBackTitle: "Back" }} />
         <Stack.Screen

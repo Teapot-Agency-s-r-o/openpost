@@ -257,7 +257,7 @@ func (s *Service) resumeAmbiguous(
 		}
 	}
 	if !idempotentRetryAvailable(attempt, s.now()) {
-		return platform.PublishResult{}, &OutcomeError{Kind: StatusAmbiguous, Err: ErrOutcomeAmbiguous}
+		return platform.PublishResult{}, storedAttemptError(attempt)
 	}
 	next, err := s.createNextAttempt(ctx, input, attempt.AttemptNumber+1)
 	if err != nil {
@@ -331,7 +331,7 @@ func (s *Service) resumeDefiniteFailure(
 //nolint:gocyclo // Every provider outcome remains visible in this durable state-machine boundary.
 func (s *Service) sendPrepared(ctx context.Context, attempt *models.ProviderWriteAttempt, send SendFunc) (platform.PublishResult, error) {
 	control := &Control{service: s, attempt: attempt, ctx: ctx}
-	result, sendErr := send(ctx, control)
+	result, sendErr := send(platform.WithWriteKey(ctx, attempt.IdempotencyKey), control)
 	current, loadErr := s.loadAttempt(context.WithoutCancel(ctx), attempt.ID)
 	if loadErr != nil {
 		return platform.PublishResult{}, loadErr
@@ -490,7 +490,6 @@ func (s *Service) persistResult(
 	if result.ReconcileAfter > 0 {
 		reconcileAt = now.Add(result.ReconcileAfter)
 	}
-	errorClass, errorCode, httpStatus := safeError(resultErr)
 	durableCtx, cancel := durableContext(ctx)
 	defer cancel()
 	err := s.db.RunInTx(durableCtx, &sql.TxOptions{}, func(txCtx context.Context, tx bun.Tx) error {
@@ -502,9 +501,7 @@ func (s *Service) persistResult(
 			Set("retry_safety = ?", firstRetrySafety(result.RetrySafety, platform.PublishRetryNever)).
 			Set("external_id = ?", result.ExternalID).
 			Set("external_url = ?", result.ExternalURL).
-			Set("safe_error_class = ?", errorClass).
-			Set("safe_error_code = ?", errorCode).
-			Set("error_http_status = ?", httpStatus).
+			Apply(withProviderError(resultErr)).
 			Set("reconcile_after = ?", reconcileAt).
 			Set("completed_at = ?", completedAt).
 			Set("updated_at = ?", now).
@@ -543,7 +540,6 @@ func (s *Service) persistDefiniteFailure(
 	failure error,
 ) error {
 	now := s.now()
-	errorClass, errorCode, httpStatus := safeError(failure)
 	durableCtx, cancel := durableContext(ctx)
 	defer cancel()
 	return s.db.RunInTx(durableCtx, &sql.TxOptions{}, func(txCtx context.Context, tx bun.Tx) error {
@@ -551,9 +547,7 @@ func (s *Service) persistDefiniteFailure(
 			Set("status = ?", StatusDefiniteFailure).
 			Set("submission_state = ?", submission).
 			Set("retry_safety = ?", retrySafety).
-			Set("safe_error_class = ?", errorClass).
-			Set("safe_error_code = ?", errorCode).
-			Set("error_http_status = ?", httpStatus).
+			Apply(withProviderError(failure)).
 			Set("completed_at = ?", now).
 			Set("updated_at = ?", now).
 			Where("id = ? AND status IN (?, ?)", attempt.ID, StatusPrepared, StatusSending).
@@ -571,7 +565,6 @@ func (s *Service) persistDefiniteFailure(
 
 func (s *Service) persistAmbiguous(ctx context.Context, attempt *models.ProviderWriteAttempt, result platform.PublishResult, failure error) error {
 	now := s.now()
-	errorClass, errorCode, httpStatus := safeError(failure)
 	retrySafety := firstRetrySafety(result.RetrySafety, platform.PublishRetryNever)
 	durableCtx, cancel := durableContext(ctx)
 	defer cancel()
@@ -582,9 +575,7 @@ func (s *Service) persistAmbiguous(ctx context.Context, attempt *models.Provider
 			Set("provider_state = ?", result.ProviderState).
 			Set("provider_reference = ?", result.ProviderReference).
 			Set("retry_safety = ?", retrySafety).
-			Set("safe_error_class = ?", errorClass).
-			Set("safe_error_code = ?", errorCode).
-			Set("error_http_status = ?", httpStatus).
+			Apply(withProviderError(failure)).
 			Set("reconcile_after = NULL").
 			Set("completed_at = ?", now).
 			Set("updated_at = ?", now).
@@ -695,6 +686,7 @@ func (s *Service) syncDeliveryTx(
 		RetrySafety:             attempt.RetrySafety,
 		SafeErrorClass:          attempt.SafeErrorClass,
 		SafeErrorCode:           attempt.SafeErrorCode,
+		MediaFailure:            attempt.MediaFailure,
 		ErrorHTTPStatus:         attempt.ErrorHTTPStatus,
 		NextReconciliationAt:    attempt.ReconcileAfter,
 		CreatedAt:               now,
@@ -722,6 +714,7 @@ func (s *Service) syncDeliveryTx(
 		Set("retry_safety = EXCLUDED.retry_safety").
 		Set("safe_error_class = EXCLUDED.safe_error_class").
 		Set("safe_error_code = EXCLUDED.safe_error_code").
+		Set("media_failure = EXCLUDED.media_failure").
 		Set("error_http_status = EXCLUDED.error_http_status").
 		Set("next_reconciliation_at = EXCLUDED.next_reconciliation_at").
 		Set("updated_at = EXCLUDED.updated_at").
@@ -1005,6 +998,35 @@ func definitelyRejected(err error) bool {
 	return providerErr.StatusCode >= 400 && providerErr.StatusCode < 500 && providerErr.StatusCode != http.StatusRequestTimeout
 }
 
+func withProviderError(err error) func(*bun.UpdateQuery) *bun.UpdateQuery {
+	return func(q *bun.UpdateQuery) *bun.UpdateQuery {
+		class, code, status := safeError(err)
+		return q.Set("safe_error_class = ?", class).
+			Set("safe_error_code = ?", code).
+			Set("error_http_status = ?", status).
+			Set("media_failure = ?", MediaFailure(err))
+	}
+}
+
+// MediaFailure extracts only the media diagnostics safe to retain in delivery and publication history.
+func MediaFailure(err error) *models.ProviderMediaFailure {
+	var item *platform.MediaItemError
+	if !errors.As(err, &item) {
+		return nil
+	}
+	switch item.Operation {
+	case platform.MediaItemCreateContainer, platform.MediaItemContainerStatus, platform.MediaItemPublishContainer:
+	default:
+		return nil
+	}
+	detail := &models.ProviderMediaFailure{Operation: item.Operation, Item: max(0, item.Index)}
+	var provider *platform.HTTPError
+	if errors.As(item.Err, &provider) && safeStateValue.MatchString(provider.TraceID) {
+		detail.TraceID = safeShortValue(provider.TraceID, 96)
+	}
+	return detail
+}
+
 func safeError(err error) (string, string, int) {
 	if err == nil {
 		return "", "", 0
@@ -1035,10 +1057,24 @@ func safeError(err error) (string, string, int) {
 }
 
 func storedAttemptError(attempt *models.ProviderWriteAttempt) error {
-	err := errors.New("provider write definitely failed")
-	if attempt.ErrorHTTPStatus > 0 {
+	var err error
+	switch {
+	case attempt.ErrorHTTPStatus > 0:
 		code, subcode := splitStoredProviderErrorCode(attempt.SafeErrorCode)
 		err = &platform.HTTPError{StatusCode: attempt.ErrorHTTPStatus, Code: code, Subcode: subcode}
+	case attempt.Status == StatusAmbiguous:
+		err = ErrOutcomeAmbiguous
+	default:
+		err = errors.New("provider write definitely failed")
+	}
+	if detail := attempt.MediaFailure; detail != nil {
+		if provider, ok := err.(*platform.HTTPError); ok {
+			provider.TraceID = detail.TraceID
+		}
+		err = &platform.MediaItemError{Index: detail.Item, Operation: detail.Operation, Err: err}
+	}
+	if attempt.Status == StatusAmbiguous && attempt.ErrorHTTPStatus > 0 {
+		err = errors.Join(ErrOutcomeAmbiguous, err)
 	}
 	return &OutcomeError{Kind: attempt.Status, Err: err}
 }

@@ -22,6 +22,9 @@ var groups = []group{
 	{"Workspaces and accounts", "Find the workspace and the connected accounts a post can target, and check whether each network is ready.", []string{
 		"list_workspaces", "list_accounts", "list_provider_catalog", "get_provider_readiness", "lookup_mentions",
 	}},
+	{"Scratchpad and writing", "Workspace editors and admins can save inspiration, write in the right voice and plan a week. A tentative date never schedules a post.", []string{
+		"get_content_week", "list_scratchpad", "get_scratchpad_item", "get_writing_context", "create_scratchpad_item", "update_scratchpad_item", "plan_scratchpad", "link_scratchpad_draft", "create_scratchpad_draft",
+	}},
 	{"Posts", "Create a post, adjust each network's variant, and schedule or publish it.", []string{
 		"create_post", "list_posts", "get_post", "update_post", "set_post_variants", "preview_text_card", "validate_post",
 		"suggest_next_slot", "schedule_post", "cancel_post", "publish_post_now", "delete_post",
@@ -35,6 +38,9 @@ var groups = []group{
 	}},
 	{"Media", "Find, upload, fit and tidy workspace media.", []string{
 		"list_media", "get_media", "upload_media_from_url", "upload_media_base64", "prepare_media_image", "update_media", "delete_media",
+	}},
+	{"Tracked links", "Create short links, connect a domain, download QR codes and read click reports for a workspace or post.", []string{
+		"list_tracked_links", "create_tracked_links", "update_tracked_link", "get_tracked_link_qr", "get_link_report", "manage_link_domain",
 	}},
 	{"Editor sessions and projects", "Work with an Image Editor or Video Editor that is open in the person's browser. See [Edit videos with an agent](/mcp/mcp-guide/video-editing) and [Edit images with an agent](/mcp/mcp-guide/image-editing).", []string{
 		"editor_sessions", "editor_context", "editor_reference", "editor_reveal", "project_list", "project_create", "project_open",

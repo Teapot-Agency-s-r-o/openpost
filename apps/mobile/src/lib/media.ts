@@ -1,3 +1,4 @@
+import type { components } from "@openpost/api-contract";
 import { getServer } from "./server";
 import { serverHeadersForUrl } from "./server-headers";
 import { nativeTelemetry } from "./telemetry";
@@ -13,9 +14,6 @@ import {
 } from "./api/client";
 
 export const MAX_MOBILE_ATTACHMENT_COUNT = 10;
-export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
-export const MAX_VIDEO_ATTACHMENT_BYTES = 16 * 1024 * 1024 * 1024;
-export const MAX_BRAND_FONT_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const ORIGINAL_IMAGE_QUALITY = 1;
 
 export interface AttachmentLimits {
@@ -27,10 +25,10 @@ export interface AttachmentLimits {
 // Documented fallback while the served GET /media/storage upload_limits are
 // unavailable (offline, older server, or not yet fetched). The server remains
 // the enforcement boundary and rejects over-limit uploads regardless.
-export const ATTACHMENT_SIZE_LIMITS: AttachmentLimits = {
-  videoBytes: MAX_VIDEO_ATTACHMENT_BYTES,
-  defaultBytes: MAX_ATTACHMENT_BYTES,
-  brandFontBytes: MAX_BRAND_FONT_ATTACHMENT_BYTES,
+const ATTACHMENT_SIZE_LIMITS = {
+  videoBytes: 16 * 1024 * 1024 * 1024,
+  defaultBytes: 50 * 1024 * 1024,
+  brandFontBytes: 10 * 1024 * 1024,
 };
 
 /** Wire shape of the served GET /media/storage upload_limits. */
@@ -60,10 +58,7 @@ export function attachmentLimitsFromStorage(
   return {
     videoBytes: asLimitBytes(served?.video_bytes, ATTACHMENT_SIZE_LIMITS.videoBytes),
     defaultBytes: asLimitBytes(served?.default_bytes, ATTACHMENT_SIZE_LIMITS.defaultBytes),
-    brandFontBytes: asLimitBytes(
-      served?.brand_font_bytes,
-      ATTACHMENT_SIZE_LIMITS.brandFontBytes ?? MAX_BRAND_FONT_ATTACHMENT_BYTES,
-    ),
+    brandFontBytes: asLimitBytes(served?.brand_font_bytes, ATTACHMENT_SIZE_LIMITS.brandFontBytes),
   };
 }
 
@@ -74,7 +69,7 @@ function formatAttachmentLimit(limit: number): string {
   return `${Math.round(limit / (1024 * 1024))} MB`;
 }
 
-export function isVideoAttachment(mimeType: string, filename: string): boolean {
+function isVideoAttachment(mimeType: string, filename: string): boolean {
   if (mimeType.trim().toLowerCase().startsWith("video/")) return true;
   const dot = filename.toLowerCase().lastIndexOf(".");
   if (dot >= 0) {
@@ -193,36 +188,7 @@ export async function uploadAttachment(
   if (error || !session)
     throw new Error(await errorMessage(response, "Upload failed to start", error));
 
-  if (!session.deduped && session.upload.mode === "multipart" && session.upload.multipart) {
-    await uploadMultipartFile({
-      client,
-      workspaceId,
-      sessionId: session.media_id,
-      fileUri: file.uri,
-      size,
-      plan: session.upload.multipart,
-    });
-  } else if (!session.deduped) {
-    const server = getServer();
-    const proxyHeaders = serverHeadersForUrl(
-      session.upload.url,
-      server?.baseUrl ?? "",
-      server?.headers ?? [],
-    );
-    const uploadResult = await FileSystem.uploadAsync(session.upload.url, file.uri, {
-      httpMethod: session.upload.method.toUpperCase() as "PUT" | "POST",
-      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      followRedirects: Object.keys(proxyHeaders).length === 0,
-      headers: {
-        ...session.upload.headers,
-        ...proxyHeaders,
-      },
-    });
-    if (uploadResult.status < 200 || uploadResult.status >= 300) {
-      throw new Error(`Upload failed (${uploadResult.status})`);
-    }
-  }
-
+  await uploadSessionFile(client, workspaceId, session, file.uri, size, "Upload failed");
   await completeUpload(client, workspaceId, session.media_id);
 
   if (apiRequestIdentityIsCurrent(identity))
@@ -231,4 +197,40 @@ export async function uploadAttachment(
       source: file.localId.startsWith("camera:") ? "camera" : "upload",
     });
   return session.media_id;
+}
+
+// Library attachments and Project Assets share the transfer, but finalize differently.
+export async function uploadSessionFile(
+  client: Api,
+  workspaceId: string,
+  session: components["schemas"]["CreateMediaUploadSessionResponse"],
+  fileUri: string,
+  size: number,
+  failureMessage: string,
+): Promise<void> {
+  if (session.deduped) return;
+  const { upload } = session;
+  if (upload.mode === "multipart" && upload.multipart) {
+    return uploadMultipartFile({
+      client,
+      workspaceId,
+      sessionId: session.media_id,
+      fileUri,
+      size,
+      plan: upload.multipart,
+    });
+  }
+  const server = getServer();
+  const proxyHeaders = serverHeadersForUrl(
+    upload.url,
+    server?.baseUrl ?? "",
+    server?.headers ?? [],
+  );
+  const { status } = await FileSystem.uploadAsync(upload.url, fileUri, {
+    httpMethod: upload.method.toUpperCase() as "PUT" | "POST",
+    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+    followRedirects: Object.keys(proxyHeaders).length === 0,
+    headers: { ...upload.headers, ...proxyHeaders },
+  });
+  if (status < 200 || status >= 300) throw new Error(`${failureMessage} (${status})`);
 }

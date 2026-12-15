@@ -68,6 +68,7 @@ var configTestEnvKeys = []string{
 	"OPENPOST_STUDIO_MODEL_BASE_URL",
 	"OPENPOST_STOCK_MEDIA_ENABLED",
 	"OPENPOST_PEXELS_API_KEY",
+	"OPENPOST_ZERNIO_API_KEY", "OPENPOST_ZERNIO_WORKSPACE_ID",
 	"OPENPOST_UNSPLASH_ACCESS_KEY",
 	"OPENPOST_PIXABAY_API_KEY",
 	"OPENPOST_FEEDBACK_ENABLED",
@@ -292,23 +293,25 @@ func TestLoadSupportsHostedAndSelfHostedProviderBotContracts(t *testing.T) {
 		{"provider":"discord","connection_mode":"bot","client_id":"discord-app","client_secret":"discord-secret","bot_token":"discord-token"}
 	]`)
 
+	t.Setenv("OPENPOST_EDITION", EditionSelfHost)
 	cfg := Load()
 
-	require.Len(t, cfg.ProviderApps, 9)
+	require.Len(t, cfg.ProviderApps, 10)
 	require.Equal(t, "devnull", cfg.ProviderApps[1].Provider)
 	require.Equal(t, "ssh_signature", cfg.ProviderApps[1].ConnectionMode)
 	require.Equal(t, "webhook", cfg.ProviderApps[2].ConnectionMode)
 	require.Equal(t, "peertube", cfg.ProviderApps[3].Provider)
 	require.Equal(t, "lemmy", cfg.ProviderApps[4].Provider)
 	require.Equal(t, "piefed", cfg.ProviderApps[5].Provider)
-	require.Equal(t, "pinterest", cfg.ProviderApps[6].Provider)
-	require.Equal(t, "https://app.openpo.st/api/v1/accounts/pinterest/callback", cfg.ProviderApps[6].RedirectURI)
-	require.Equal(t, "telegram", cfg.ProviderApps[7].Provider)
-	require.Equal(t, "openpost_bot", cfg.ProviderApps[7].BotUsername)
-	require.Empty(t, cfg.ProviderApps[7].RedirectURI)
-	require.Equal(t, "discord", cfg.ProviderApps[8].Provider)
-	require.Equal(t, "bot", cfg.ProviderApps[8].ConnectionMode)
-	require.Equal(t, "https://app.openpo.st/api/v1/accounts/discord/callback", cfg.ProviderApps[8].RedirectURI)
+	require.Equal(t, "slack", cfg.ProviderApps[6].Provider)
+	require.Equal(t, "pinterest", cfg.ProviderApps[7].Provider)
+	require.Equal(t, "https://app.openpo.st/api/v1/accounts/pinterest/callback", cfg.ProviderApps[7].RedirectURI)
+	require.Equal(t, "telegram", cfg.ProviderApps[8].Provider)
+	require.Equal(t, "openpost_bot", cfg.ProviderApps[8].BotUsername)
+	require.Empty(t, cfg.ProviderApps[8].RedirectURI)
+	require.Equal(t, "discord", cfg.ProviderApps[9].Provider)
+	require.Equal(t, "bot", cfg.ProviderApps[9].ConnectionMode)
+	require.Equal(t, "https://app.openpo.st/api/v1/accounts/discord/callback", cfg.ProviderApps[9].RedirectURI)
 }
 
 func TestLoadReadsBillingDiscordWebhookFromFile(t *testing.T) {
@@ -477,4 +480,40 @@ func TestLoadReadsXOAuth2ClientFromEnvAndProviderApps(t *testing.T) {
 	require.Equal(t, "consumer-key", app.ClientID)
 	require.Equal(t, "json-oauth2-client", app.OAuth2ClientID)
 	require.Equal(t, "json-oauth2-secret", app.OAuth2ClientSecret)
+}
+
+func TestZernioServerKeyRequiresOneWorkspaceAndSupportsSecretFiles(t *testing.T) {
+	t.Setenv("OPENPOST_EDITION", EditionSelfHost)
+	t.Setenv("OPENPOST_ZERNIO_API_KEY", "test-secret")
+	cfg := Load()
+	err := cfg.ValidateRuntime()
+	require.ErrorContains(t, err, "OPENPOST_ZERNIO_WORKSPACE_ID")
+	require.NotContains(t, err.Error(), "test-secret")
+	t.Setenv("OPENPOST_ZERNIO_WORKSPACE_ID", "workspace")
+	direct := Load().Zernio
+	require.Equal(t, "test-secret", direct.ForWorkspace("workspace"))
+	require.Empty(t, direct.ForWorkspace("other"))
+	other := ZernioKey{WorkspaceID: "other", APIKey: direct.APIKey}
+	require.NotEmpty(t, direct.Fingerprint())
+	require.NotEqual(t, direct.Fingerprint(), other.Fingerprint())
+	path := filepath.Join(t.TempDir(), "secret")
+	require.NoError(t, os.WriteFile(path, []byte("file-key\n"), 0600))
+	t.Setenv("OPENPOST_ZERNIO_API_KEY_FILE", path)
+	require.Equal(t, direct, Load().Zernio)
+	t.Setenv("OPENPOST_ZERNIO_API_KEY", "")
+	require.Equal(t, "file-key", Load().Zernio.ForWorkspace("workspace"))
+	require.NotEqual(t, direct.Fingerprint(), Load().Zernio.Fingerprint())
+	t.Setenv("OPENPOST_EDITION", EditionCloud)
+	cloud := Load().Zernio
+	require.Equal(t, "file-key", cloud.ForWorkspace("workspace"))
+	require.Empty(t, cloud.ForWorkspace("other"))
+	t.Setenv("OPENPOST_ZERNIO_WORKSPACE_ID", "")
+	require.ErrorContains(t, Load().ValidateRuntime(), "OPENPOST_ZERNIO_WORKSPACE_ID")
+}
+
+func TestCloudRegistersNativeSlack(t *testing.T) {
+	t.Setenv("OPENPOST_EDITION", EditionCloud)
+	providers, _, err := platform.BuildAdapterRegistry(Load().ProviderApps, platform.RegistryOptions{})
+	require.NoError(t, err)
+	require.IsType(t, &platform.SlackAdapter{}, providers["slack"])
 }

@@ -5,6 +5,7 @@ import { readMentionMetadata } from "@openpost/platform-text/mentions";
 import { NativeText as Text } from "@/components/native-text";
 import { recordNativeFirstComposition } from "@/lib/telemetry/composition";
 import { MediaImage } from "@/components/media-image";
+import { ComposerLinks } from "@/components/composer-links";
 import { DestinationChooser } from "@/components/destination-chooser";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import DateTimePicker from "@react-native-community/datetimepicker";
@@ -161,7 +162,13 @@ function Composer({
       celebrateOnOpen,
     });
   const { snapshot, body, scheduledAt } = draft;
-  const { activeAccounts, activeSocialSetId, toggleAccount, applySocialSet } = destinations;
+  const { selectedIds, hasDestinations, activeSocialSetId, toggleAccount, applySocialSet } =
+    destinations;
+  const canDeliver = hasDestinations && !destinations.hasSavedWhatsApp;
+  const missingCatalogs = (draft.selectionTouched ? [accounts] : [accounts, socialSets]).filter(
+    (query) => query.data === undefined,
+  );
+  const destinationsOffline = missingCatalogs.some((query) => query.fetchStatus === "paused");
   const { statusMessage, celebrationTrigger } = generation;
   const { selectedNotices, readinessByAccount, readinessError, retryReadiness, attentionCount } =
     readiness;
@@ -258,6 +265,7 @@ function Composer({
           title="Done"
           intent="quiet"
           loading={delivery.pending === "save"}
+          disabled={!destinations.resolved}
           accessibilityHint="Save draft and close the editor"
           onPress={() => delivery.run("save")}
         />
@@ -309,12 +317,23 @@ function Composer({
         {refreshPaused ? (
           <QueryNotice message="You are offline. You can keep editing the current draft." offline />
         ) : null}
+        {!destinations.resolved ? (
+          destinationsOffline || missingCatalogs.some((query) => query.isError) ? (
+            <QueryNotice
+              message="Could not load destinations. You can keep editing while you retry."
+              offline={destinationsOffline}
+              retry={() => missingCatalogs.forEach((query) => void query.refetch())}
+            />
+          ) : (
+            <BodyText accessibilityLiveRegion="polite">Loading destinations…</BodyText>
+          )
+        ) : null}
 
         <ComposerText
           draft={draft}
           media={media}
           generation={generation}
-          hasDestinations={activeAccounts.size > 0}
+          hasDestinations={hasDestinations}
         />
         <ComposerAttachmentList attachments={draft.attachments} media={media} />
         <Pressable
@@ -344,7 +363,7 @@ function Composer({
                   {selectedSetLabel(
                     socialSets.data ?? [],
                     activeSocialSetId,
-                    activeAccounts.size,
+                    selectedIds.length,
                     attentionCount,
                   )}
                 </BodyText>
@@ -353,6 +372,13 @@ function Composer({
             </ContentSection>
           )}
         </Pressable>
+        <ComposerLinks
+          draft={draft}
+          accounts={accounts.data ?? []}
+          accountIds={selectedIds}
+          disabled={delivery.pending !== null}
+          onChooseAccounts={() => setDestinationDrawerOpen(true)}
+        />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Choose a custom publishing time"
@@ -388,6 +414,9 @@ function Composer({
         </Pressable>
 
         {renderPublishNotices()}
+        {destinations.hasSavedWhatsApp ? (
+          <BodyText>Remove WhatsApp from destinations before publishing or scheduling.</BodyText>
+        ) : null}
 
         <View style={styles.footer}>
           {snapshot.status !== "published" && snapshot.status !== "publishing" ? (
@@ -395,7 +424,7 @@ function Composer({
               title="Publish now"
               intent="ordinary"
               onPress={() => delivery.run("publish")}
-              disabled={delivery.pending === "publish" || activeAccounts.size === 0}
+              disabled={delivery.pending === "publish" || !canDeliver}
             />
           ) : null}
           <Button
@@ -429,7 +458,7 @@ function Composer({
             title="Queue next slot"
             intent="focal"
             onPress={() => delivery.run("queue")}
-            disabled={delivery.pending === "queue" || activeAccounts.size === 0 || !body.trim()}
+            disabled={delivery.pending === "queue" || !canDeliver || !body.trim()}
             loading={delivery.pending === "queue"}
             style={{ flex: 1 }}
           />
@@ -444,9 +473,10 @@ function Composer({
       {destinationDrawerOpen ? (
         <BottomDrawer open title="Social Set" onDismiss={() => setDestinationDrawerOpen(false)}>
           <DestinationChooser
+            allowEmpty
             accounts={accounts}
             socialSets={socialSets}
-            selectedIds={[...activeAccounts]}
+            selectedIds={selectedIds}
             activeSetId={activeSocialSetId}
             renditions={snapshot.renditions}
             notice={
@@ -473,7 +503,7 @@ function Composer({
         onDismiss={() => setScheduleDrawerOpen(false)}
         draft={draft}
         delivery={delivery}
-        hasDestinations={activeAccounts.size > 0}
+        hasDestinations={canDeliver}
         actionError={actionError}
       />
       <CelebrationBurst trigger={celebrationTrigger} />

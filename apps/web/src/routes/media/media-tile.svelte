@@ -4,8 +4,8 @@
 	keyboard. Keyboard focus rings the whole card.
 -->
 <script lang="ts">
-	import * as ContextMenu from '#lib/components/ui/context-menu/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import * as ContextMenu from '@openpost/ui/components/context-menu';
+	import { Button } from '@openpost/ui/components/button';
 	import MediaThumbnail from '#lib/components/media-thumbnail.svelte';
 	import TruncatedText from '#lib/components/truncated-text.svelte';
 	import ObjectActionsMenu from '#lib/components/object-actions-menu.svelte';
@@ -22,7 +22,7 @@
 	} from '#lib/media-presentation.ts';
 	import type { MediaTag } from '#lib/media-tags.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { cn } from '#lib/utils.ts';
 
 	let {
@@ -38,7 +38,8 @@
 		onSelect,
 		onFavorite,
 		onRestore,
-		onRetry
+		onRetry,
+		onFilterTag
 	}: {
 		media: MediaItem;
 		tags: MediaTag[];
@@ -53,13 +54,12 @@
 		onFavorite: (media: MediaItem) => void;
 		onRestore: (media: MediaItem) => void;
 		onRetry: (media: MediaItem) => void;
+		onFilterTag?: (tagID: string) => void;
 	} = $props();
 
 	let menuOpen = $state(false);
 	const name = $derived(media.original_filename || media.alt_text || m.media_library_title());
-	const tagNames = $derived(
-		media.tags.flatMap((id) => tags.find((tag) => tag.id === id)?.name ?? [])
-	);
+	const tileTags = $derived(media.tags.flatMap((id) => tags.find((tag) => tag.id === id) ?? []));
 	const showMenu = $derived(!selecting && entries.length > 0);
 	const processing = $derived(
 		isVideo(media.mime_type) &&
@@ -275,18 +275,31 @@
 								<bdi>{formatSize(media.size)}</bdi> · <bdi>{formatDate(media.created_at)}</bdi>
 							{/if}
 						</p>
-						{#if tagNames.length > 0 && !trash}
+						{#if tileTags.length > 0 && !trash}
 							<ul class="mt-1.5 flex min-w-0 flex-wrap gap-1" aria-label={m.common_tags()}>
-								{#each tagNames.slice(0, 2) as tagName (tagName)}
-									<li
-										class="max-w-full truncate rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
-									>
-										<bdi>{tagName}</bdi>
+								{#each tileTags.slice(0, 2) as tag (tag.id)}
+									<li class="max-w-full min-w-0">
+										{#if onFilterTag && !selecting}
+											<button
+												type="button"
+												class="block max-w-full truncate rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+												title={m.media_filter_by_tag()}
+												onclick={() => onFilterTag(tag.id)}
+											>
+												<bdi>{tag.name}</bdi>
+											</button>
+										{:else}
+											<span
+												class="block max-w-full truncate rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+											>
+												<bdi>{tag.name}</bdi>
+											</span>
+										{/if}
 									</li>
 								{/each}
-								{#if tagNames.length > 2}
+								{#if tileTags.length > 2}
 									<li class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-										+{tagNames.length - 2}
+										+{tileTags.length - 2}
 									</li>
 								{/if}
 							</ul>

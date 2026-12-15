@@ -3,19 +3,20 @@
 	import { createInfiniteQuery } from '@tanstack/svelte-query';
 	import { publicationEventsInfiniteQueryOptions } from '@openpost/query-catalog';
 	import { schedulingQueryAPI } from '#lib/query/scheduling.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Button } from '@openpost/ui/components/button';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PageLoading from '#lib/components/page-loading.svelte';
 	import PlatformIcon from '#lib/components/platform-icon.svelte';
 	import SocialAccountAvatar from '#lib/components/social-account-avatar.svelte';
 	import PublicationDeliveryCard from '#lib/components/publication-delivery-card.svelte';
+	import { mediaFailureDetails } from '#lib/delivery-report.ts';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { getPlatformName } from '#lib/utils.ts';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 
 	type PublicationHistoryEvent = components['schemas']['PublicationLifecycleEventResponse'];
 	type HistoryActor = components['schemas']['PublicationLifecycleActor'];
@@ -289,6 +290,17 @@
 									event.error.kind ||
 									m.activity_unknown_failure()}
 							</p>
+							{#if event.error.media_failure}
+								<details class="mt-1 text-xs text-muted-foreground">
+									<summary class="w-fit cursor-pointer font-medium"
+										>{m.activity_delivery_details()}</summary
+									>
+									<p class="mt-1 font-mono wrap-anywhere">
+										{#if event.error.message && event.error.code}{event.error.code}{/if}
+										{mediaFailureDetails(event.error.media_failure)}
+									</p>
+								</details>
+							{/if}
 							{#if errorActionLabel(event.error.action)}
 								<p class="mt-1 text-xs font-medium text-destructive">
 									{errorActionLabel(event.error.action)}

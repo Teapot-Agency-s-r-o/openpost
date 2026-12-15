@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
@@ -8,11 +7,11 @@
 	import { client } from '#lib/api/client.ts';
 	import { showToast } from '#lib/toast.ts';
 	import { getOptionalUnsavedChanges } from '#lib/unsaved-changes.svelte.ts';
-	import * as Avatar from '#lib/components/ui/avatar/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import * as Avatar from '@openpost/ui/components/avatar';
+	import { Button } from '@openpost/ui/components/button';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Input } from '@openpost/ui/components/input';
+	import { Label } from '@openpost/ui/components/label';
 	import FormField from '#lib/components/form-field.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import SectionHeader from '#lib/components/section-header.svelte';
@@ -21,7 +20,7 @@
 	import { runScopedMutation, throwIfProblem } from '#lib/query/run-mutation.ts';
 	import { buildProfileUpdateBody, usernameProblem } from '#lib/settings/settings-data.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { createQuery } from '@tanstack/svelte-query';
 	import {
 		adminQueryKeys,
@@ -394,20 +393,15 @@
 					{profileInitials}
 				</Avatar.Fallback>
 			</Avatar.Root>
-			<Tip label={m.settings_change_profile_picture()}>
-				{#snippet trigger(tipProps)}
-					<button
-						{...tipProps}
-						type="button"
-						data-cuelume-toggle="tap"
-						onclick={openAvatarUploader}
-						class="absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(pointer:coarse)]:inset-auto [@media(pointer:coarse)]:end-0 [@media(pointer:coarse)]:bottom-0 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:border-2 [@media(pointer:coarse)]:border-background [@media(pointer:coarse)]:opacity-100"
-						aria-label={m.settings_change_profile_picture()}
-					>
-						<ThemeIcon role="camera" class="size-6" />
-					</button>
-				{/snippet}
-			</Tip>
+			<button
+				type="button"
+				data-cuelume-toggle="tap"
+				onclick={openAvatarUploader}
+				class="absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(pointer:coarse)]:inset-auto [@media(pointer:coarse)]:end-0 [@media(pointer:coarse)]:bottom-0 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:border-2 [@media(pointer:coarse)]:border-background [@media(pointer:coarse)]:opacity-100"
+				aria-label={m.settings_change_profile_picture()}
+			>
+				<ThemeIcon role="camera" class="size-6" />
+			</button>
 		</div>
 		<div class="min-w-0 flex-1 space-y-5">
 			<div class="flex flex-wrap gap-2">
@@ -519,7 +513,7 @@
 			</div>
 			<fieldset class="space-y-3">
 				<legend class="text-sm font-medium">{m.settings_public_profile_fields()}</legend>
-				<p class="text-sm text-muted-foreground">
+				<p id="profile-public-description" class="text-sm text-muted-foreground">
 					{m.settings_public_profile_fields_description()}
 				</p>
 				<div class="grid gap-x-4 sm:grid-cols-2">

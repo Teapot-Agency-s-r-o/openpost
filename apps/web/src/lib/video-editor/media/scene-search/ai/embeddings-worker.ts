@@ -1,22 +1,6 @@
 // Ported from FreeCut (MIT).
-/**
- * Web Worker for sentence-embedding generation using Xenova/all-MiniLM-L6-v2.
- *
- * The model is quantized (~22 MB) and runs via `pipeline('feature-extraction')`
- * from @huggingface/transformers. Loaded lazily on first init, cached in the
- * browser after download.
- *
- * Messages:
- *   → { type: 'init' }                      - preload model
- *   → { type: 'embed', id, texts: string[] } - batch embed
- *   → { type: 'dispose' }                    - release model
- *   ← { type: 'ready', dim: number }         - model loaded; embedding dimension
- *   ← { type: 'progress', percent: number }  - model download progress
- *   ← { type: 'embeddings', id, vectors: Float32Array[] } - batch result
- *   ← { type: 'error', id?, message }        - error
- */
-
 import { pipeline, env, type FeatureExtractionPipeline } from '@huggingface/transformers';
+import { createProgressReporter, listenForEmbeddingMessages } from './embedding-worker-messages';
 
 const MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
 
@@ -36,58 +20,13 @@ type EmbeddingsReadyMessage = { type: 'ready'; dim: number };
 type EmbeddingsProgressMessage = { type: 'progress'; percent: number };
 type EmbeddingsResultMessage = { type: 'embeddings'; id: number; vectors: Float32Array[] };
 type EmbeddingsErrorMessage = { type: 'error'; id?: number; message: string };
-type EmbeddingsOutboundMessage =
+export type EmbeddingsOutboundMessage =
 	| EmbeddingsReadyMessage
 	| EmbeddingsProgressMessage
 	| EmbeddingsResultMessage
 	| EmbeddingsErrorMessage;
 
-type EmbeddingsInboundMessage =
-	| { type: 'init' }
-	| { type: 'embed'; id: number; texts: string[] }
-	| { type: 'dispose' };
-
-type EmbeddingsRawRecord = Record<string, string | number | string[] | undefined>;
-
-function isString(value: unknown): value is string {
-	return typeof value === 'string';
-}
-
-function isNumber(value: unknown): value is number {
-	return typeof value === 'number';
-}
-
-function isRecord(value: unknown): value is EmbeddingsRawRecord {
-	return typeof value === 'object' && value !== null;
-}
-
-function parseMessageId(value: unknown): number {
-	return isNumber(value) ? value : 0;
-}
-
-function parseStringArray(value: unknown): string[] {
-	if (!Array.isArray(value)) return [];
-	// SAFETY: Array.isArray guard above ensures `value` is an array, so `unknown[]` is the safe narrow.
-	return (value as unknown[]).filter(isString);
-}
-
-function parseInboundMessage(data: unknown): EmbeddingsInboundMessage | null {
-	if (!isRecord(data) || !isString(data.type)) return null;
-	switch (data.type) {
-		case 'init':
-			return { type: 'init' };
-		case 'embed':
-			return {
-				type: 'embed',
-				id: parseMessageId(data.id),
-				texts: parseStringArray(data.texts)
-			};
-		case 'dispose':
-			return { type: 'dispose' };
-		default:
-			return null;
-	}
-}
+export type TextEmbedRequest = { type: 'embed'; texts: string[] };
 
 function post(msg: EmbeddingsOutboundMessage): void {
 	self.postMessage(msg);
@@ -104,18 +43,9 @@ async function loadModel(): Promise<void> {
 	const thisGen = ++loadGeneration;
 
 	try {
-		let lastPct = 0;
 		const loaded = await pipeline('feature-extraction', MODEL_ID, {
 			dtype: 'q8',
-			progress_callback: (info: { status?: string; total?: number; loaded?: number }) => {
-				if (info.status === 'progress' && info.total && info.loaded) {
-					const pct = (info.loaded / info.total) * 100;
-					if (pct - lastPct > 2) {
-						lastPct = pct;
-						post({ type: 'progress', percent: Math.round(pct) });
-					}
-				}
-			}
+			progress_callback: createProgressReporter(post)
 		});
 
 		if (disposed || thisGen !== loadGeneration) {
@@ -153,34 +83,19 @@ async function embedBatch(id: number, texts: string[]): Promise<void> {
 		for (let i = 0; i < texts.length; i += 1) {
 			vectors.push(flat.slice(i * dim, (i + 1) * dim));
 		}
-		post(
-			{ type: 'embeddings', id, vectors }
-			// Transfer underlying buffers when possible - avoids a copy for each
-			// 384-dim vector across the worker boundary.
-		);
+		post({ type: 'embeddings', id, vectors });
 	} catch (error) {
 		post({ type: 'error', id, message: error instanceof Error ? error.message : String(error) });
 	}
 }
 
-self.addEventListener('message', (event: MessageEvent) => {
-	const parsed = parseInboundMessage(event.data);
-	if (!parsed) return;
-
-	if (parsed.type === 'init') {
-		void loadModel();
-		return;
-	}
-
-	if (parsed.type === 'embed') {
-		void embedBatch(parsed.id, parsed.texts);
-		return;
-	}
-
-	if (parsed.type === 'dispose') {
+listenForEmbeddingMessages({
+	init: loadModel,
+	textCommand: 'embed',
+	embedText: embedBatch,
+	dispose() {
 		disposed = true;
 		extractor = null;
 		loading = false;
-		return;
 	}
 });

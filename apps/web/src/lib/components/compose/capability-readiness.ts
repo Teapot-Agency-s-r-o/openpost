@@ -73,3 +73,26 @@ export function acceptDefaultFormat<T extends DefaultFormatCandidate>(capability
 		compatible: !issues.some((issue) => issue.severity === 'error')
 	} as T;
 }
+
+type ReadinessNotice = { quiet: boolean; reason: string };
+
+/**
+ * One blocker that stops both publishing now and scheduling is one problem.
+ * Say it once; name the operation only when the two answers differ.
+ */
+export function readinessNoticeMessages(
+	immediate: ReadinessNotice,
+	scheduled: ReadinessNotice,
+	label: {
+		publishNow: (reason: string) => string;
+		schedule: (reason: string) => string;
+	}
+): string[] {
+	if (!immediate.quiet && !scheduled.quiet && immediate.reason === scheduled.reason) {
+		return [immediate.reason];
+	}
+	return [
+		...(immediate.quiet ? [] : [label.publishNow(immediate.reason)]),
+		...(scheduled.quiet ? [] : [label.schedule(scheduled.reason)])
+	];
+}

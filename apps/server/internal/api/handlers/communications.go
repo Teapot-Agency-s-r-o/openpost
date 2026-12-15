@@ -45,6 +45,7 @@ type ListEngagementInput struct {
 	PublicationID string `query:"publication_id"`
 	Search        string `query:"search" maxLength:"200" doc:"Match comment, mention or review text and author name or handle, ignoring case"`
 	UnreadOnly    bool   `query:"unread_only"`
+	FollowUpOnly  bool   `query:"follow_up_only" doc:"Only items flagged for follow-up"`
 	Archived      bool   `query:"archived"`
 	Limit         int    `query:"limit" default:"50" minimum:"1" maximum:"100"`
 	Offset        int    `query:"offset" default:"0" minimum:"0"`
@@ -66,6 +67,7 @@ type SetEngagementStateInput struct {
 		IDs         []string `json:"ids" required:"true"`
 		Read        *bool    `json:"read,omitempty"`
 		Archived    *bool    `json:"archived,omitempty"`
+		FollowUp    *bool    `json:"follow_up,omitempty" doc:"Flag or clear follow-up for the Workspace, independently of read and archive state"`
 	}
 }
 
@@ -137,10 +139,11 @@ type ListMessagesInput struct {
 }
 
 type MessagePage struct {
-	Conversation     *models.Conversation   `json:"conversation,omitempty"`
-	HistoryAvailable bool                   `json:"history_available,omitempty"`
-	Items            []models.DirectMessage `json:"items"`
-	NextCursor       string                 `json:"next_cursor,omitempty"`
+	Conversation        *models.Conversation   `json:"conversation,omitempty"`
+	HistoryAvailable    bool                   `json:"history_available,omitempty"`
+	ReplyWindowRequired bool                   `json:"reply_window_required,omitempty" doc:"Replies require an unexpired messaging window from a recent incoming message."`
+	Items               []models.DirectMessage `json:"items"`
+	NextCursor          string                 `json:"next_cursor,omitempty"`
 }
 
 type ListMessagesOutput struct{ Body MessagePage }
@@ -430,7 +433,7 @@ func (h *EngagementMessagingHandler) listEngagement(ctx context.Context, input *
 	page, err := h.engagement.ListEngagement(ctx, engagementActor(ctx), engagement.Query{
 		WorkspaceID: input.WorkspaceID, Platform: input.Platform, AccountID: input.AccountID,
 		PublicationID: input.PublicationID, Kind: input.Kind, Search: input.Search, UnreadOnly: input.UnreadOnly,
-		Archived: input.Archived, Limit: input.Limit, Offset: input.Offset, Cursor: cursor,
+		FollowUpOnly: input.FollowUpOnly, Archived: input.Archived, Limit: input.Limit, Offset: input.Offset, Cursor: cursor,
 	})
 	if err != nil {
 		return nil, engagementHTTPError(err, "failed to load engagement")
@@ -458,10 +461,11 @@ func (h *EngagementMessagingHandler) setEngagementState(ctx context.Context, inp
 	if h.engagement == nil {
 		return nil, huma.Error503ServiceUnavailable("engagement service is unavailable")
 	}
-	if input.Body.Read == nil && input.Body.Archived == nil {
-		return nil, huma.Error400BadRequest("read or archived is required")
+	if input.Body.Read == nil && input.Body.Archived == nil && input.Body.FollowUp == nil {
+		return nil, huma.Error400BadRequest("read, archived or follow_up is required")
 	}
-	if err := h.engagement.SetEngagementState(ctx, engagementActor(ctx), input.Body.WorkspaceID, input.Body.IDs, input.Body.Read, input.Body.Archived); err != nil {
+	change := engagement.StateChange{Read: input.Body.Read, Archived: input.Body.Archived, FollowUp: input.Body.FollowUp}
+	if err := h.engagement.SetEngagementState(ctx, engagementActor(ctx), input.Body.WorkspaceID, input.Body.IDs, change); err != nil {
 		return nil, engagementHTTPError(err, "failed to update engagement")
 	}
 	return nil, nil
@@ -556,7 +560,9 @@ func (h *EngagementMessagingHandler) listConversationMessages(ctx context.Contex
 		return nil, huma.Error500InternalServerError("failed to load conversation")
 	}
 	return &ListMessagesOutput{Body: MessagePage{
-		Items: page.Items, NextCursor: encodeMessageCursor(page.NextCursor), HistoryAvailable: page.HistoryAvailable, Conversation: &page.Conversation,
+		Items: page.Items, NextCursor: encodeMessageCursor(page.NextCursor),
+		Conversation: &page.Conversation, HistoryAvailable: page.HistoryAvailable,
+		ReplyWindowRequired: page.ReplyWindowRequired,
 	}}, nil
 }
 

@@ -8,12 +8,12 @@
 -->
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { m } from '#lib/paraglide/messages.js';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Input } from '@openpost/ui/components/input';
 	import { writeClipboardText } from '#lib/clipboard.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { timelineStore } from '../../timeline/stores/timeline-store.svelte';
 	import { addTextItemAtFrame, setCurrentFrame } from '../../timeline/actions/items';
 	import { editorCommands } from '../../commands/registry';
@@ -848,18 +848,12 @@
 							>
 						{/snippet}
 					</Tip>
-					<Tip label={m.common_copy()}>
-						{#snippet trigger(props)}
-							<Button
-								{...props}
-								size="icon-xs"
-								variant="ghost"
-								aria-label={m.common_copy()}
-								onclick={() => void copyWords(false)}
-								><ThemeIcon role="copy" class="size-3.5" /></Button
-							>
-						{/snippet}
-					</Tip>
+					<Button
+						size="icon-xs"
+						variant="ghost"
+						aria-label={m.common_copy()}
+						onclick={() => void copyWords(false)}><ThemeIcon role="copy" class="size-3.5" /></Button
+					>
 					<Button
 						size="icon-xs"
 						variant="ghost"

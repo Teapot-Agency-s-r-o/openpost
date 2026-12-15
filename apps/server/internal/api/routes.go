@@ -8,6 +8,7 @@ import (
 	"github.com/openpost/backend/internal/ai"
 	"github.com/openpost/backend/internal/api/handlers"
 	"github.com/openpost/backend/internal/api/middleware"
+	"github.com/openpost/backend/internal/config"
 	"github.com/openpost/backend/internal/connectors"
 	"github.com/openpost/backend/internal/diagnostics"
 	"github.com/openpost/backend/internal/memes"
@@ -58,6 +59,7 @@ import (
 	"github.com/openpost/backend/internal/services/repurpose"
 	"github.com/openpost/backend/internal/services/sessions"
 	telegramservice "github.com/openpost/backend/internal/services/telegram"
+	"github.com/openpost/backend/internal/services/trackedlinks"
 	"github.com/openpost/backend/internal/services/updatestatus"
 	"github.com/openpost/backend/internal/services/waitlist"
 	"github.com/openpost/backend/internal/services/workflows"
@@ -115,6 +117,7 @@ type RouteDeps struct {
 	ProviderApps                 []platform.AppConfig
 	ProviderRegistrars           []func(string, platform.Adapter)
 	MastodonAppService           *mastodonapps.Service
+	TrackedLinks                 trackedlinks.Config
 	FrontendURL                  string
 	PublicURL                    string
 	DisableRegistrations         bool
@@ -147,6 +150,7 @@ type RouteDeps struct {
 	AppVersion                   string
 	AppRevision                  string
 	Edition                      string
+	Zernio                       config.ZernioKey
 	Telemetry                    telemetry.Recorder
 	DiagnosticsReporter          *diagnostics.Reporter
 	// DiagnosticsIngester serves the public cross-instance receiver.
@@ -307,7 +311,7 @@ func RegisterHumaRoutes(api huma.API, deps RouteDeps) {
 		handlers.WithProviderAppFrontendURL(deps.FrontendURL),
 	).RegisterRoutes(api)
 	handlers.NewTelegramConnectionHandler(deps.DB, deps.Authenticator, deps.BotIngressService, deps.TelegramService, deps.Entitlement).RegisterRoutes(api)
-	handlers.NewCapabilityHandler().RegisterRoutes(api)
+	handlers.RegisterCapabilityRoutes(api)
 	handlers.NewLinkPreviewHandler(deps.Authenticator).RegisterRoutes(api)
 	publications := deps.PublicationHandlers
 	if publications == nil {
@@ -326,6 +330,7 @@ func RegisterHumaRoutes(api huma.API, deps RouteDeps) {
 	}
 	destinationOptionsHandler.RegisterRoutes(api)
 	publications.publication.RegisterRoutes(api)
+	publications.publication.RegisterScratchpadRoutes(api)
 	publications.build.RegisterRoutes(api)
 	handlers.NewRepurposeHandler(deps.RepurposeSuggestions, deps.Authenticator).RegisterRoutes(api)
 	handlers.NewImageGenerationHandler(deps.ImageGeneration, deps.Authenticator).RegisterRoutes(api)
@@ -426,6 +431,8 @@ func RegisterHumaRoutes(api huma.API, deps RouteDeps) {
 
 	promptHandler := handlers.NewPromptHandler(deps.DB, deps.Authenticator)
 	handlers.RegisterSavedMentionRoutes(api, deps.DB, deps.Authenticator)
+	handlers.RegisterTrackedLinkRoutes(api, deps.DB, deps.Authenticator, deps.TrackedLinks)
+	handlers.RegisterLinkReportRoutes(api, deps.DB, deps.Authenticator)
 	promptHandler.ListPrompts(api)
 	promptHandler.CreatePrompt(api)
 	promptHandler.UpdatePrompt(api)
@@ -451,11 +458,13 @@ func RegisterHumaRoutes(api huma.API, deps RouteDeps) {
 	oauthHandler.SetProviderReadiness(deps.ProviderReadinessService)
 	oauthHandler.SetConnectorRegistry(deps.ConnectorRegistry, deps.ConnectorStore)
 	if deps.MCPHandler != nil {
+		deps.MCPHandler.SetTrackedLinks(deps.TrackedLinks)
 		providerRegistrars = append(providerRegistrars, deps.MCPHandler.SetProvider)
 	}
 	oauthHandler.SetTelemetry(deps.Telemetry)
 	oauthHandler.SetTokenSource(deps.TokenSource)
 	oauthHandler.SetAccountAvatarStorage(deps.MediaStorage)
+	oauthHandler.RegisterPublishingConnections(api, deps.Zernio)
 	oauthHandler.ListProviders(api)
 	oauthHandler.ConnectConnector(api)
 	oauthHandler.ListMastodonServers(api)
@@ -680,7 +689,7 @@ func NewPublicationHandlers(deps RouteDeps) *PublicationHandlers {
 
 func (p *PublicationHandlers) WireWorkflowActions(deps RouteDeps) {
 	workflowService := deps.WorkflowService
-	workflowService.SetActions(handlers.NewWorkflowActionsWithEngagement(p.publication, p.build, deps.AnalyticsService, deps.EngagementService))
+	workflowService.SetActions(handlers.NewWorkflowActionsWithEngagement(p.publication, p.build, deps.AnalyticsService, deps.EngagementService, deps.TrackedLinks))
 	workflowService.SetNotificationService(deps.NotificationService)
 	if deps.EngagementService != nil {
 		deps.EngagementService.SetAutomationRunStopper(workflowService.CancelCommentReplyRuns)

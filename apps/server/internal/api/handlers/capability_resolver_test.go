@@ -15,6 +15,22 @@ import (
 
 type capabilityResolverTokenSource struct{}
 
+func TestZernioCustomSourcesResolveAsOneJoinedDestination(t *testing.T) {
+	handler := NewCapabilityResolverHandler(nil, nil, nil, nil)
+	account := models.SocialAccount{ID: "page", Platform: "facebook", PublishingConnectionID: "connection"}
+	input := &ResolveCapabilitiesInput{}
+	input.Body.Segments = []ResolveCapabilitySegmentInput{{ID: "a", Content: "First"}, {ID: "b", Content: "Second"}}
+	input.Body.AccountSegments = map[string][]ResolveCapabilitySegmentInput{
+		account.ID: {{ID: "a", Content: "Custom"}, {ID: "b", Content: "Second"}},
+	}
+	segments, err := handler.resolveAccountSegments(t.Context(), "workspace", input, nil, []models.SocialAccount{account})
+	require.NoError(t, err)
+	entry, err := handler.resolveAccountEntry(t.Context(), input, segments[account.ID], account, nil)
+	require.NoError(t, err)
+	require.True(t, entry.Compatible, "%+v", entry.Issues)
+	require.Equal(t, "join", entry.SegmentStrategy)
+}
+
 func (capabilityResolverTokenSource) GetValidAccessToken(context.Context, string) (string, error) {
 	return "access-token|access-secret", nil
 }
@@ -145,16 +161,16 @@ func TestPublicationValidationFlagsUnavailableDiscordMentionPolicy(t *testing.T)
 		SettingOptions: map[string][]string{"mention_policy": {"none", "selected"}},
 	}
 
-	issues := unavailableSettingOptionIssues(rendition, "segment-1", map[string]any{"mention_policy": "everyone"}, result)
+	issues := dynamicSettingIssues(rendition, "segment-1", map[string]any{"mention_policy": "everyone"}, result)
 	require.Len(t, issues, 1)
 	require.Equal(t, "setting_option_unavailable", issues[0].Code)
 	require.Equal(t, "mention_policy", issues[0].Field)
 	require.NotContains(t, issues[0].Message, "mention_policy")
 	require.Contains(t, issues[0].Message, "Discord mention setting")
 
-	require.Empty(t, unavailableSettingOptionIssues(rendition, "segment-1", map[string]any{"mention_policy": "selected"}, result))
-	require.Empty(t, unavailableSettingOptionIssues(rendition, "segment-1", map[string]any{"mention_policy": "none"}, result))
-	require.Empty(t, unavailableSettingOptionIssues(rendition, "segment-1", map[string]any{}, result))
+	require.Empty(t, dynamicSettingIssues(rendition, "segment-1", map[string]any{"mention_policy": "selected"}, result))
+	require.Empty(t, dynamicSettingIssues(rendition, "segment-1", map[string]any{"mention_policy": "none"}, result))
+	require.Empty(t, dynamicSettingIssues(rendition, "segment-1", map[string]any{}, result))
 }
 
 func TestDiscordUnavailableMentionSettingsExplainWhatTheBotNeeds(t *testing.T) {

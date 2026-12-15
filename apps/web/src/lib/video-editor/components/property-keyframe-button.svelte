@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { sequenceStore } from '../sequences/sequence-store.svelte';
 	import { m } from '#lib/paraglide/messages.js';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
-	import { ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
+	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { formatShortcutBinding } from '@openpost/editor-shared/settings';
 	import { keyboardShortcuts } from '../settings/keyboard-shortcuts.svelte';
 	import type { KeyframeProperty, TimelineItem } from '../project/types';
@@ -10,7 +10,7 @@
 	import { editorKeyframes } from '../timeline/keyframe-editor';
 	import { keyframeValueAt } from '../timeline/keyframe-value';
 	import { canSetKeyframeAt, setKeyframe, removeKeyframe } from '../timeline/actions/keyframes';
-	import { executeAtomic } from '../timeline/commands/command-store.svelte';
+	import { execute } from '../timeline/commands/command-store.svelte';
 
 	let {
 		items,
@@ -52,7 +52,7 @@
 		if (!editable) return;
 		const remove = atPlayhead;
 		let changed = false;
-		executeAtomic('TOGGLE_PROPERTY_KEYFRAME', () => {
+		execute('TOGGLE_PROPERTY_KEYFRAME', () => {
 			for (const item of items) {
 				const frame = timelineStore.currentFrame - item.from;
 				for (const name of properties) {

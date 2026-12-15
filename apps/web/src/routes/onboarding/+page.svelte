@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { onDestroy, onMount } from 'svelte';
-	import { ThemeIcon, ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon, ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { get } from 'svelte/store';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -21,10 +21,10 @@
 	import { executeQueryCachePlan } from '#lib/query/cache-plan.ts';
 	import { queryClient } from '#lib/query/client.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import * as RadioGroup from '#lib/components/ui/radio-group/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Input } from '@openpost/ui/components/input';
+	import * as RadioGroup from '@openpost/ui/components/radio-group';
+	import { Label } from '@openpost/ui/components/label';
 	import TimezoneSelect from '#lib/components/timezone-select.svelte';
 	import WorkStyleChoice from '#lib/components/work-style-choice.svelte';
 	import StandaloneShell from '#lib/components/standalone-shell.svelte';
@@ -354,8 +354,11 @@
 </svelte:head>
 
 <StandaloneShell
-	title={purchaseChoiceRequired ? m.onboarding_heading() : m.onboarding_selfhost_heading()}
-	description={purchaseChoiceRequired ? m.onboarding_description() : undefined}
+	title={managedAccount
+		? m.common_workspace_access()
+		: purchaseChoiceRequired
+			? m.onboarding_heading()
+			: m.onboarding_selfhost_heading()}
 	loading={pageLoading}
 	loadingLabel={m.common_loading()}
 >
@@ -382,13 +385,10 @@
 				</InlineNotice>
 			</div>
 		{:else if managedAccount}
-			<InlineNotice
-				tone="info"
-				message={m.onboarding_managed_waiting({
+			<p class="text-sm leading-6 text-muted-foreground">
+				{m.onboarding_managed_waiting({
 					organization: managedOrganizationName || m.onboarding_managed_organization()
 				})}
-			/>
-			<p class="text-sm leading-6 text-muted-foreground">
 				{m.onboarding_managed_help()}
 			</p>
 		{:else if purchaseChoiceRequired && choiceErrorCode}

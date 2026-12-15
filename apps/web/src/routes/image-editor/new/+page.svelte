@@ -2,7 +2,7 @@
 	import { toUserMessage } from '#lib/errors.ts';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { onMount } from 'svelte';
-	import { ThemeIcon, ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon, ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { captureTelemetryEvent } from '@openpost/telemetry';
 	import { goto } from '$app/navigation';
 	import { resolveAppPath } from '#lib/app-path.ts';
@@ -24,7 +24,7 @@
 	import type { ImageEditorPreset, ImageEditorTemplate } from '#lib/image-editor/types.ts';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PageLoading from '#lib/components/page-loading.svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Button } from '@openpost/ui/components/button';
 	import { m } from '#lib/paraglide/messages.js';
 	import { startImageEditorMetric } from '#lib/image-editor/telemetry.ts';
 	import EditorStart from '#lib/components/editor-start.svelte';
@@ -36,10 +36,7 @@
 	import { imageEditorQueryAPI, type WebImageEditorQueryData } from '#lib/query/image-editor.ts';
 	import { editorHandoffReturnURL } from '#lib/editor-handoff.ts';
 
-	interface ImageEditorSize {
-		width: number;
-		height: number;
-	}
+	import { fitSourceSize } from '#lib/image-editor/page-dimensions.ts';
 
 	interface CreationView {
 		readonly session: QueryMutationSession;
@@ -259,24 +256,11 @@
 		}
 	}
 
-	function fitSourceSize(width: number, height: number): ImageEditorSize {
-		if (width < 1 || height < 1) return { width: 1080, height: 1080 };
-		const scale = Math.min(
-			1,
-			4096 / width,
-			4096 / height,
-			Math.sqrt(25_000_000 / (width * height))
-		);
-		return {
-			width: Math.max(64, Math.round(width * scale)),
-			height: Math.max(64, Math.round(height * scale))
-		};
-	}
-
 	function designPath(id: string): string {
 		const query = new URLSearchParams();
 		if (returnToken) query.set('return_token', returnToken);
 		if (initialAction) query.set('action', initialAction);
+		if (sourceMediaID) query.set('source_media', sourceMediaID);
 		const suffix = query.size > 0 ? `?${query.toString()}` : '';
 		return resolveAppPath(`/image-editor/${id}${suffix}`);
 	}

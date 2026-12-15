@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/openpost/backend/internal/textutil"
 
@@ -100,7 +101,16 @@ func (s *Service) queueMessageReceipt(ctx context.Context, tx bun.Tx, actor Acto
 		message.ClientOperationID = operationID
 		_, err = tx.NewUpdate().Model(message).Set("client_operation_id=?", operationID).WherePK().Exec(ctx)
 	}
+	if err == nil {
+		err = notifications.MarkConversationRead(ctx, tx, actor.UserID, conversation.WorkspaceID, conversation.ID)
+	}
 	return message, err
+}
+
+// A provider with a required reply window needs evidence of a recent
+// inbound message. Check again at dispatch because the job can wait in a queue.
+func replyWindowClosed(support platform.MessagingSupport, expiresAt, now time.Time) bool {
+	return (support.ReplyWindow > 0 || !expiresAt.IsZero()) && !expiresAt.After(now)
 }
 
 func (s *Service) queueMessageWithDB(ctx context.Context, db bun.IDB, conversationID, body string) (*models.DirectMessage, error) {
@@ -125,7 +135,7 @@ func (s *Service) queueMessageWithDB(ctx context.Context, db bun.IDB, conversati
 	if provider == nil || !provider.MessagingSupport().CanSend {
 		return nil, fmt.Errorf("sending messages is unsupported for this provider")
 	}
-	if !conversation.MessagingWindowExpiresAt.IsZero() && !conversation.MessagingWindowExpiresAt.After(s.now()) {
+	if replyWindowClosed(provider.MessagingSupport(), conversation.MessagingWindowExpiresAt, s.now()) {
 		return nil, fmt.Errorf("the provider reply window has closed")
 	}
 	now := s.now()
@@ -199,7 +209,7 @@ func (s *Service) sendMessage(ctx context.Context, messageID string) error {
 		s.recordSendFailure(ctx, message, conversation, account, err)
 		return err
 	}
-	if !conversation.MessagingWindowExpiresAt.IsZero() && !conversation.MessagingWindowExpiresAt.After(s.now()) {
+	if replyWindowClosed(provider.MessagingSupport(), conversation.MessagingWindowExpiresAt, s.now()) {
 		sendErr := errors.New("the provider reply window has closed")
 		s.recordSendFailure(ctx, message, conversation, account, sendErr)
 		return sendErr

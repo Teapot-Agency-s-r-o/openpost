@@ -1,11 +1,12 @@
 <script lang="ts">
-	import * as Select from '#lib/components/ui/select/index.ts';
+	import * as Select from '@openpost/ui/components/select';
 	let {
 		value,
 		options,
 		onchange,
 		id,
 		label,
+		describedby,
 		disabled = false
 	}: {
 		value: string;
@@ -13,12 +14,13 @@
 		onchange: (value: string) => void;
 		id?: string;
 		label?: string;
+		describedby?: string;
 		disabled?: boolean;
 	} = $props();
 </script>
 
 <Select.Root {value} onValueChange={onchange} {disabled}>
-	<Select.Trigger {id} aria-label={label} class="w-full min-w-0"
+	<Select.Trigger {id} aria-label={label} aria-describedby={describedby} class="w-full min-w-0"
 		><span class="truncate">{options.find((option) => option.value === value)?.label ?? value}</span
 		></Select.Trigger
 	>

@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
@@ -23,41 +24,36 @@ test.describe("media corrupt upload", () => {
       mimeType: "image/png",
       buffer: corruptBytes,
     });
-    // Files upload as soon as they are added; there is no confirm step to lose.
-    await expect(
-      page.getByText(
-        "The image file could not be read. Try another file, or save it as a JPG or PNG.",
-        {
-          exact: true,
-        },
-      ),
-    ).toBeVisible();
-    // A failed file is no longer pending, so Escape closes without asking.
+    const failure = page.getByRole("alert");
+    // Teapot shows the server problem in the reader's language (media-upload-client.ts).
+    await expect(failure).toHaveText(
+      "The image file could not be read. Try another file, or save it as a JPG or PNG.",
+    );
     await expect(page.getByRole("button", { name: "Upload 1 file", exact: true })).toBeHidden();
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(page.getByRole("alert")).toBeInViewport();
-    await expect(
-      page.getByRole("button", { name: "Remove corrupt.png", exact: true }),
-    ).toBeInViewport();
-    const response = await request.get(`/api/v1/media?workspace_id=${workspace.id}`, {
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
-    expect(response.ok()).toBe(true);
-    // A rejected file retires its upload reservation; the library lists no asset for it.
-    expect((await response.json()).media).toEqual([]);
-    await page.getByRole("button", { name: "Remove corrupt.png", exact: true }).click();
+    await expect(failure).toBeInViewport();
+    const remove = page.getByRole("button", { name: "Remove corrupt.png", exact: true });
+    await expect(remove).toBeInViewport();
+
+    async function library() {
+      const response = await request.get(`/api/v1/media?workspace_id=${workspace.id}`, {
+        headers: { Authorization: `Bearer ${auth.token}` },
+      });
+      expect(response.ok()).toBe(true);
+      return (await response.json()).media;
+    }
+
+    // A rejected file retires its upload reservation.
+    expect(await library()).toEqual([]);
+    await remove.click();
     await page.locator('input[type="file"]').setInputFiles({
       name: "valid.png",
       mimeType: "image/png",
       buffer: await readFile("tests/app/fixtures/product-screenshots/openpost-logo.png"),
     });
-    await expect(
-      page.getByRole("button", { name: "Open details for valid.png", exact: true }),
-    ).toBeVisible();
-    const recovered = await request.get(`/api/v1/media?workspace_id=${workspace.id}`, {
-      headers: { Authorization: `Bearer ${auth.token}` },
-    });
-    const records = (await recovered.json()).media;
+    const details = page.getByRole("button", { name: "Open details for valid.png", exact: true });
+    await expect(details).toBeVisible();
+    const records = await library();
     expect(records).toHaveLength(1);
     expect(records[0].processing_status).toBe("ready");
     expect(records[0].width).toBeGreaterThan(0);
@@ -66,16 +62,14 @@ test.describe("media corrupt upload", () => {
     await expect(
       page.getByRole("button", { name: "Open details for corrupt.png", exact: true }),
     ).toBeHidden();
-    await page.getByRole("button", { name: "Open details for valid.png", exact: true }).click();
-    const inspector = page.getByRole("dialog", { name: "valid.png", exact: true });
-    await expect(inspector.getByRole("img").first()).toBeVisible();
+    await details.click();
+    const preview = page
+      .getByRole("dialog", { name: "valid.png", exact: true })
+      .getByRole("img")
+      .first();
+    await expect(preview).toBeVisible();
     await expect
-      .poll(() =>
-        inspector
-          .getByRole("img")
-          .first()
-          .evaluate((img: HTMLImageElement) => img.naturalWidth),
-      )
+      .poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth))
       .toBeGreaterThan(0);
   });
 });
@@ -94,24 +88,24 @@ test.describe("media history", () => {
       name: "Search media",
       exact: true,
     });
-    const switcher = page.getByRole("button", {
+    const firstWorkspace = page.getByRole("button", {
       name: "Switch workspace: History first",
       exact: true,
     });
-    await expect(switcher).toBeVisible();
+    const secondWorkspace = page.getByRole("button", {
+      name: "Switch workspace: History second",
+      exact: true,
+    });
+    await expect(firstWorkspace).toBeVisible();
     await search.fill("First workspace discovery");
     await expect(page.getByTestId("media-result-count")).toBeVisible();
     await page.getByRole("link", { name: "Studio", exact: true }).click();
-    await switcher.click();
+    await firstWorkspace.click();
     await page.getByRole("menuitem", { name: /History second/ }).click();
-    await expect(
-      page.getByRole("button", { name: "Switch workspace: History second", exact: true }),
-    ).toBeVisible();
+    await expect(secondWorkspace).toBeVisible();
     await page.goBack();
     await expect(search).toHaveValue("");
-    await page
-      .getByRole("button", { name: "Switch workspace: History second", exact: true })
-      .click();
+    await secondWorkspace.click();
     await page.getByRole("menuitem", { name: /History first/ }).click();
     await expect(search).toHaveValue("");
     await search.fill("Original actor discovery");
@@ -130,9 +124,7 @@ test.describe("media history", () => {
     );
     await authenticatePage(page, other.token);
     await page.reload();
-    await expect(
-      page.getByRole("button", { name: "Switch workspace: History first", exact: true }),
-    ).toBeVisible();
+    await expect(firstWorkspace).toBeVisible();
     await page.goBack();
     await expect(search).toHaveValue("");
     await expect(page.getByRole("button", { name: "View options", exact: true })).toBeVisible();
@@ -187,7 +179,7 @@ test.describe("media trash", () => {
       const body = await response.json();
       return body.media.find((item: { id: string }) => item.id === media.id);
     };
-    return { name, media, details, inspector, read };
+    return { name, details, inspector, read };
   }
 
   test("Media inspector moves media to Trash with Undo, and Trash restores it", async ({
@@ -206,8 +198,7 @@ test.describe("media trash", () => {
     expect(trashed.trashed_at).toBeTruthy();
     expect(trashed.purge_after).toBeTruthy();
 
-    const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Moved 1 item to Trash." });
-    await toast.getByRole("button", { name: "Undo", exact: true }).click();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(details).toBeVisible();
     expect((await read()).trashed_at ?? "").toBe("");
 
@@ -243,14 +234,10 @@ test.describe("media trash", () => {
     const original = await read();
     await inspector.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(
-      inspector
-        .getByText(
-          "Posts or designs use this file, so it can't be deleted or replaced. Remove the uses listed below first.",
-          { exact: true },
-        )
-        .first(),
+      inspector.getByRole("status").filter({ hasText: "can't be deleted or replaced" }),
     ).toBeVisible();
     await inspector.getByRole("button", { name: "More actions", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Crop", exact: true })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Replace file", exact: true })).toHaveAttribute(
       "aria-disabled",
       "true",
@@ -258,4 +245,54 @@ test.describe("media trash", () => {
     expect(await read()).toEqual(original);
     expect(deletions).toBe(0);
   });
+});
+
+test("crop from Media opens the phone controls and preserves the original", async ({
+  page,
+  request,
+}) => {
+  const auth = await registerUser(request, `media-crop-${randomUUID()}@example.com`);
+  const workspace = await createWorkspace(request, auth.token, "Photo edits");
+  const headers = { Authorization: `Bearer ${auth.token}` };
+  const buffer = await sharp({
+    create: { width: 720, height: 360, channels: 3, background: "#346556" },
+  })
+    .png()
+    .toBuffer();
+  const upload = await request.post("/api/v1/media/upload", {
+    headers,
+    multipart: {
+      workspace_id: workspace.id,
+      file: { name: "tram.png", mimeType: "image/png", buffer },
+    },
+  });
+  expect(upload.ok()).toBe(true);
+  const original = await upload.json();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await authenticatePage(page, auth.token);
+  await page.goto("/media");
+  const details = page.getByRole("button", { name: "Open details for tram.png" });
+  await page.getByRole("button", { name: "Actions for tram.png" }).click();
+  const crop = page.getByRole("menuitem", { name: "Crop", exact: true });
+  await expect(crop).toBeVisible({ timeout: 3000 });
+  await crop.click();
+  const toolbar = page.getByTestId("image-editor-crop-options");
+  await toolbar.getByLabel("Crop aspect ratio").click();
+  await page.getByRole("option", { name: "Square · 1:1" }).click();
+  if (process.env.OPENPOST_CAPTURE_LINKS)
+    await page.screenshot({ path: "tmp/links-ux-mockups/crop-mobile.png", animations: "disabled" });
+  expect(await toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  const saved = page.waitForResponse(
+    (r) => r.request().method() === "PATCH" && r.url().includes("/image-editor/designs/"),
+  );
+  await toolbar.getByRole("button", { name: "Apply crop" }).click();
+  const response = await saved;
+  expect(response.ok(), await response.text()).toBe(true);
+  expect((await response.json()).document).toMatchObject({ width_px: 360, height_px: 360 });
+  await page.getByRole("banner").getByRole("button", { name: "Back", exact: true }).click();
+  await expect(details).toBeVisible();
+  const library = await request.get(`/api/v1/media?workspace_id=${workspace.id}`, { headers });
+  expect((await library.json()).media).toContainEqual(
+    expect.objectContaining({ id: original.id, width: 720, height: 360 }),
+  );
 });

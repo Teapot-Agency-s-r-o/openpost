@@ -54,15 +54,27 @@ test("changed files route to their CI paths", () => {
       off: ["android", "backend"],
     },
     {
+      name: "shared video reaches web tests and both browser suites",
+      files: ["tests/app/fixtures/product-screenshots/study-sos-demo.mp4"],
+      on: ["application", "frontend", "marketing"],
+      off: ["backend", "image", "android"],
+    },
+    {
+      name: "application specs stay out of web component and marketing tests",
+      files: ["tests/app/quick-trim.spec.ts"],
+      on: ["application"],
+      off: ["frontend", "marketing"],
+    },
+    {
       name: "standalone mobile changes",
       files: ["apps/mobile/src/app/(tabs)/drafts.tsx"],
       on: ["android"],
       off: ["frontend", "image"],
     },
     {
-      name: "mobile API contract changes",
+      name: "API contract changes also check mobile and CLI projections",
       files: ["apps/web/openapi.json"],
-      on: ["android"],
+      on: ["android", "cli"],
       off: [],
     },
     {

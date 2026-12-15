@@ -2,8 +2,12 @@ import {
   activityPublicationsQueryOptions,
   analyticsOverviewQueryOptions,
   type AnalyticsFilters,
+  type PublicationDetailFreshness,
   calendarPublicationsQueryOptions,
   publicationDetailQueryOptions,
+  trackedLinkLibraryQueryOptions,
+  trackedLinkReportQueryOptions,
+  type TrackedLinkReportFilter,
   workspaceAccountsQueryOptions,
   workspaceListQueryOptions,
   workspaceSocialSetsQueryOptions,
@@ -22,11 +26,7 @@ import { useSyncExternalStore } from "react";
 import { getWorkspaceId, subscribeWorkspaceId } from "./api/token-store";
 import { findCachedPublication, type Publication } from "./query-cache";
 import { mobileQueryAPI } from "./query-api";
-import {
-  mobileQueryDimensions,
-  type PublicationActivity,
-  type PublicationFreshness,
-} from "./query-policy";
+import { mobileQueryDimensions, type PublicationActivity } from "./query-policy";
 
 export type PublicationListItem = Publication;
 
@@ -37,7 +37,7 @@ export function useAnalytics(filters: AnalyticsFilters) {
   );
 }
 
-export type MobileWorkspace = Pick<Workspace, "id" | "name" | "avatar_url" | "color">;
+type MobileWorkspace = Pick<Workspace, "id" | "name" | "avatar_url" | "color">;
 
 export type MobileAccount = Pick<
   SocialAccount,
@@ -50,6 +50,7 @@ export type MobileAccount = Pick<
   | "instance_url"
   | "is_active"
   | "account_kind"
+  | "publishing_backend"
 >;
 
 export function workspacesOptions() {
@@ -79,21 +80,11 @@ export function publicationActivityOptions(workspaceId: string, activity: Public
   });
 }
 
-export function calendarOptions(workspaceId: string, from: string, before: string) {
-  return queryOptions({
-    ...calendarPublicationsQueryOptions(mobileQueryAPI, workspaceId, {
-      from,
-      before,
-      limit: mobileQueryDimensions.calendarLimit,
-    }),
-  });
-}
-
 export function publicationOptions(
   queryClient: QueryClient,
   workspaceId: string,
   publicationId: string,
-  freshness: PublicationFreshness = "standard",
+  freshness: PublicationDetailFreshness = "standard",
 ) {
   const cached = () => findCachedPublication(queryClient, workspaceId, publicationId);
   return queryOptions({
@@ -122,11 +113,12 @@ export function accountsOptions(workspaceId: string) {
           instance_url: account.instance_url,
           is_active: account.is_active,
           account_kind: account.account_kind,
+          ...(account.publishing_backend ? { publishing_backend: account.publishing_backend } : {}),
         })),
   });
 }
 
-export function socialSetsOptions(workspaceId: string) {
+function socialSetsOptions(workspaceId: string) {
   return queryOptions({
     ...workspaceSocialSetsQueryOptions(mobileQueryAPI, workspaceId),
     select: (data) =>
@@ -156,7 +148,11 @@ export function usePublications(activity: PublicationActivity) {
 export function useCalendarPublications(from: string, before: string) {
   const workspaceId = useWorkspaceId();
   return useQuery({
-    ...calendarOptions(workspaceId ?? "", from, before),
+    ...calendarPublicationsQueryOptions(mobileQueryAPI, workspaceId ?? "", {
+      from,
+      before,
+      limit: mobileQueryDimensions.calendarLimit,
+    }),
     enabled: Boolean(workspaceId),
     placeholderData: (previousData, previousQuery) =>
       previousQuery?.queryKey[3] === workspaceId ? previousData : undefined,
@@ -165,14 +161,11 @@ export function useCalendarPublications(from: string, before: string) {
 
 export function usePublication(
   publicationId: string,
-  freshness: PublicationFreshness = "standard",
+  freshness: PublicationDetailFreshness = "standard",
 ) {
   const queryClient = useQueryClient();
   const workspaceId = useWorkspaceId();
-  return useQuery({
-    ...publicationOptions(queryClient, workspaceId ?? "", publicationId, freshness),
-    enabled: Boolean(workspaceId && publicationId),
-  });
+  return useQuery(publicationOptions(queryClient, workspaceId ?? "", publicationId, freshness));
 }
 
 export function useAccounts(enabled = true) {
@@ -188,6 +181,26 @@ export function useSocialSets(enabled = true) {
   return useQuery({
     ...socialSetsOptions(workspaceId ?? ""),
     enabled: enabled && Boolean(workspaceId),
+  });
+}
+
+export function useLinkLibrary(filter: { q?: string; limit?: number } = {}, enabled = true) {
+  const workspaceId = useWorkspaceId() ?? "";
+  return useQuery({
+    ...trackedLinkLibraryQueryOptions(mobileQueryAPI, workspaceId, filter),
+    enabled: enabled && Boolean(workspaceId),
+    placeholderData: (previous, query) =>
+      query?.queryKey[3] === workspaceId ? previous : undefined,
+  });
+}
+
+export function useLinkReport(filter: TrackedLinkReportFilter, enabled = true) {
+  const workspaceId = useWorkspaceId() ?? "";
+  return useQuery({
+    ...trackedLinkReportQueryOptions(mobileQueryAPI, workspaceId, filter),
+    enabled: enabled && Boolean(workspaceId),
+    placeholderData: (previous, query) =>
+      query?.queryKey[3] === workspaceId ? previous : undefined,
   });
 }
 

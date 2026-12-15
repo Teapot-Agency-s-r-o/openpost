@@ -4,10 +4,14 @@ import { m } from '#lib/paraglide/messages.js';
 
 type Destination = NonNullable<components['schemas']['PublicationResponse']['renditions']>[number];
 
-/**
- * The text behind "Copy diagnostic report". Engine codes, HTTP status and the
- * provider attempt live here instead of on the destination row.
- */
+// Keep the report and timeline searchable by the same fields as the provider log.
+export function mediaFailureDetails(media: components['schemas']['ProviderMediaFailure']) {
+	const details = [`operation=${media.operation}`];
+	if (media.item) details.push(`media_item=${media.item}`);
+	if (media.trace_id) details.push(`trace_id=${media.trace_id}`);
+	return details.join(' ');
+}
+
 export function buildDeliveryReport(
 	post: {
 		id: string;
@@ -41,6 +45,7 @@ export function buildDeliveryReport(
 				kind && code ? m.publication_delivery_failure_detail({ kind, code }) : kind || code;
 			lines.push(`${m.activity_report_error_code()}: ${detail}${status ? ` (${status})` : ''}`);
 		}
+		if (delivery?.media_failure) lines.push(mediaFailureDetails(delivery.media_failure));
 		if (delivery?.current_attempt_created_at) {
 			lines.push(
 				m.publication_delivery_attempt_number({

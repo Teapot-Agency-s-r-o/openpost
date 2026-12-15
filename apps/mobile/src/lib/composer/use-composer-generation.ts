@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { throwIfAborted } from "@openpost/query-catalog";
 import {
   readMentionMetadata,
   remapMentionMetadata,
@@ -12,9 +13,11 @@ import { requireCurrentQueryActor, requireCurrentQuerySession } from "@/lib/quer
 import { workspaceScopeIsCurrent, type EditorMutationScope } from "./scope";
 import type { ComposerDraft } from "./use-composer-draft";
 
+type GenerationRequest = { scope: EditorMutationScope; signal: AbortSignal };
+
 export function useComposerGeneration(
   draft: ComposerDraft,
-  activeAccounts: ReadonlySet<string>,
+  destinationIds: string[],
   buildOnOpen: boolean,
   celebrateOnOpen: boolean,
   captureScope: () => EditorMutationScope,
@@ -26,6 +29,7 @@ export function useComposerGeneration(
     canonicalTextEdits,
     annotatedRenditionEdits,
     renditionTextEdits,
+    beginGeneration,
     markEditorDirty,
     setBody,
     setCanonicalTextEdits,
@@ -38,16 +42,18 @@ export function useComposerGeneration(
   const celebratedIdea = useRef(celebrateOnOpen);
 
   const generatePost = useMutation({
-    mutationFn: async (scope: EditorMutationScope) => {
+    mutationFn: async ({ scope, signal }: GenerationRequest) => {
+      throwIfAborted(signal);
       requireCurrentQuerySession(scope);
       const idea = body.trim();
       if (!idea) throw new Error("Jot down an idea first");
-      if (activeAccounts.size === 0) throw new Error("Choose at least one destination");
+      if (destinationIds.length === 0) throw new Error("Choose at least one destination");
       const { data, error, response } = await api().POST("/post-builder/generate", {
+        signal,
         body: {
           workspace_id: scope.workspaceId,
           idea,
-          social_account_ids: [...activeAccounts],
+          social_account_ids: destinationIds,
         },
       });
       if (error || !data)
@@ -92,9 +98,9 @@ export function useComposerGeneration(
         );
       }
     },
-    onSuccess: ({ generated, key, canonical, annotated, textEdits }, scope) => {
-      if (!workspaceScopeIsCurrent(scope)) return;
-      markEditorDirty();
+    onSuccess: ({ generated, key, canonical, annotated, textEdits }, { scope, signal }) => {
+      if (signal.aborted || !workspaceScopeIsCurrent(scope)) return;
+      markEditorDirty(signal);
       setBody(generated.source_text);
       setCanonicalTextEdits((current) => ({ ...current, [key]: canonical }));
       setAnnotatedRenditionEdits(annotated);
@@ -107,23 +113,29 @@ export function useComposerGeneration(
         setCelebrationTrigger((current) => current + 1);
       }
     },
-    onError: (error, scope) => {
-      if (!workspaceScopeIsCurrent(scope)) return;
+    onError: (error, { scope, signal }) => {
+      if (signal.aborted || !workspaceScopeIsCurrent(scope)) return;
       setActionError(error.message);
       void errorHaptic();
     },
   });
 
-  useEffect(() => {
-    if (!buildOnOpen || autoBuildStarted.current || activeAccounts.size === 0) return;
+  function generate(mode: "automatic" | "manual") {
     autoBuildStarted.current = true;
-    generatePost.mutate(captureScope());
-  }, [activeAccounts.size, buildOnOpen, generatePost, captureScope]);
+    const signal = beginGeneration(mode);
+    if (signal) generatePost.mutate({ scope: captureScope(), signal });
+  }
+
+  const generateOnOpen = useEffectEvent(() => generate("automatic"));
+  useEffect(() => {
+    if (!buildOnOpen || autoBuildStarted.current || destinationIds.length === 0) return;
+    generateOnOpen();
+  }, [buildOnOpen, destinationIds.length]);
 
   return {
     generatePost: {
       pending: generatePost.isPending,
-      run: () => generatePost.mutate(captureScope()),
+      run: () => generate("manual"),
     },
     statusMessage,
     celebrationTrigger,

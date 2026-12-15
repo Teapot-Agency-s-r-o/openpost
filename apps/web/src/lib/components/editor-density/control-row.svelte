@@ -12,9 +12,9 @@
 	import type { Snippet } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { cn } from '#lib/utils.ts';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 
 	let {
 		label,
@@ -120,21 +120,16 @@
 			</span>
 			<span class="grid size-[22px] shrink-0 place-items-center [@media(pointer:coarse)]:size-11">
 				{#if modified && onreset}
-					<Tip label={resetLabel ?? m.editor_control_reset({ name: label })}>
-						{#snippet trigger(props)}
-							<button
-								{...props}
-								type="button"
-								{disabled}
-								class="grid size-[22px] place-items-center rounded text-[var(--video-editor-muted)] hover:bg-[var(--video-editor-control-hover)] hover:text-[var(--video-editor-text)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)] [@media(pointer:coarse)]:size-11"
-								aria-label={resetLabel ?? m.editor_control_reset({ name: label })}
-								data-editor-control-reset
-								onclick={onreset}
-							>
-								<ThemeIcon role="undo" class="size-3.5" />
-							</button>
-						{/snippet}
-					</Tip>
+					<button
+						type="button"
+						{disabled}
+						class="grid size-[22px] place-items-center rounded text-[var(--video-editor-muted)] hover:bg-[var(--video-editor-control-hover)] hover:text-[var(--video-editor-text)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)] [@media(pointer:coarse)]:size-11"
+						aria-label={resetLabel ?? m.editor_control_reset({ name: label })}
+						data-editor-control-reset
+						onclick={onreset}
+					>
+						<ThemeIcon role="undo" class="size-3.5" />
+					</button>
 				{/if}
 			</span>
 		{/if}

@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { CalendarDate, type DateValue } from '@internationalized/date';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Calendar, Day } from '#lib/components/ui/calendar/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Calendar, Day } from '@openpost/ui/components/calendar';
+	import { Label } from '@openpost/ui/components/label';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { schedulingPublicationsQueryOptions } from '@openpost/query-catalog';
 	import { schedulingQueryAPI } from '#lib/query/scheduling.ts';
@@ -12,13 +12,13 @@
 	import { mediaUsageStatusLabel } from '#lib/media-presentation.ts';
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { formatClockTime, formatWallClockTime } from '#lib/relative-time.ts';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
+	import * as Dialog from '@openpost/ui/components/dialog';
 	import Disclosure from '#lib/components/disclosure.svelte';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import * as Select from '#lib/components/ui/select/index.ts';
-	import * as Popover from '#lib/components/ui/popover/index.ts';
+	import { Input } from '@openpost/ui/components/input';
+	import * as Select from '@openpost/ui/components/select';
+	import * as Popover from '@openpost/ui/components/popover';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PageLoading from '#lib/components/page-loading.svelte';
 	import { parseNaturalScheduleInput } from './compose/schedule-language';
@@ -81,12 +81,30 @@
 
 	let scheduleInput = $state('');
 	let inputError = $state('');
+	const parsedPreview = $derived.by(() => {
+		if (!scheduleInput.trim()) return '';
+		const requested = parseNaturalScheduleInput(scheduleInput, new Date(), timezone);
+		if (!requested) return '';
+		const at = workspaceScheduleToISO(requested.date, requested.time, timezone);
+		return at
+			? new Date(at).toLocaleString(getLocaleTag(), {
+					weekday: 'short',
+					day: 'numeric',
+					month: 'short',
+					hour: 'numeric',
+					minute: '2-digit',
+					timeZone: timezone
+				})
+			: '';
+	});
 	let timeSlotsOpen = $state(false);
 	let browsedDate = $state<CalendarDate>();
 	let visibleMonth = $state<DateValue>();
 	const isPastDay = $derived(
 		Boolean(browsedDate && browsedDate.compare(workspaceClock(timezone).date) < 0)
 	);
+	// The confirm button stays disabled until a time is chosen; say why next to the field.
+	const needsDateTime = $derived(!scheduleInput.trim() && (!selectedDate || !selectedTime));
 	const agendaDate = $derived(browsedDate ?? workspaceClock(timezone).date);
 	const agendaDateLabel = $derived(
 		agendaDate.toDate(timezone).toLocaleDateString(getLocaleTag(), {
@@ -123,6 +141,12 @@
 			.sort((a, b) => a.occursAt.localeCompare(b.occursAt))
 	);
 	const dayEntries = $derived(entries.filter((entry) => entry.date === agendaDate.toString()));
+	function postCountLabel(count: number) {
+		return count === 1
+			? m.activity_thread_post_one({ count })
+			: m.calendar_day_posts_summary({ count });
+	}
+
 	const postsPerDay = $derived.by(() => {
 		const counts = new Map<string, number>();
 		for (const entry of entries) {
@@ -324,6 +348,10 @@
 					<p role="alert" class="px-1 text-xs text-destructive">
 						{inputError || externalError}
 					</p>
+				{:else if parsedPreview}
+					<p class="px-1 text-sm font-medium text-primary" aria-live="polite">
+						{m.compose_schedule_selected_time({ schedule: parsedPreview })}
+					</p>
 				{/if}
 			</form>
 
@@ -368,7 +396,7 @@
 						>
 							{#snippet day({ day })}
 								{@const count = postsPerDay.get(day.toString()) ?? 0}
-								<Tip label={count ? m.calendar_day_posts_summary({ count }) : ''}>
+								<Tip label={count ? postCountLabel(count) : ''}>
 									{#snippet trigger(tipProps)}
 										<Day
 											{...tipProps}
@@ -391,14 +419,7 @@
 					aria-label={agendaDateLabel}
 					class="mx-3 flex min-w-0 flex-col rounded-lg border bg-card p-3 sm:mx-0 sm:p-4"
 				>
-					<div class="flex items-baseline justify-between gap-3">
-						<h2 class="text-sm font-medium">{agendaDateLabel}</h2>
-						{#if postsQuery.data}<span class="shrink-0 text-xs text-muted-foreground"
-								>{dayEntries.length === 1
-									? m.activity_thread_post_one({ count: 1 })
-									: m.calendar_day_posts_summary({ count: dayEntries.length })}</span
-							>{/if}
-					</div>
+					<h2 class="text-sm font-medium">{agendaDateLabel}</h2>
 					{#if isPastDay}
 						<p class="mt-2 text-sm text-muted-foreground">{m.compose_schedule_future()}</p>
 					{:else}
@@ -445,6 +466,7 @@
 									step="60"
 									value={selectedTime ?? ''}
 									oninput={(event) => selectTime(event.currentTarget.value)}
+									aria-describedby={needsDateTime ? 'composer-schedule-time-hint' : undefined}
 									class="tabular-nums"
 								/>
 								{#if selectedDate || selectedTime}
@@ -457,10 +479,17 @@
 									>
 								{/if}
 							</div>
+							{#if needsDateTime}
+								<p id="composer-schedule-time-hint" class="text-xs text-muted-foreground">
+									{m.compose_select_date_time()}
+								</p>
+							{/if}
 						</div>
 					{/if}
 					<div class="mt-4 min-h-0 border-t pt-3">
-						<h3 class="mb-1 text-sm font-medium">{m.common_posts()}</h3>
+						{#if dayEntries.length}
+							<h3 class="mb-1 text-sm font-medium">{postCountLabel(dayEntries.length)}</h3>
+						{/if}
 						{#if postsQuery.isError}
 							<InlineNotice tone="error" message={m.calendar_failed_load()} />
 							<Button variant="ghost" size="sm" onclick={() => postsQuery.refetch()}

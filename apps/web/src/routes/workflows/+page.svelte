@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { afterNavigate, goto } from '$app/navigation';
 	import AutomationsNavigation from '#lib/workflows/automations-navigation.svelte';
 	import Choice from '#lib/workflows/choice.svelte';
 	import { describeRunError } from '#lib/workflows/readiness.ts';
-	import { Badge } from '#lib/components/ui/badge/index.ts';
+	import { Badge } from '@openpost/ui/components/badge';
 	import { page } from '$app/state';
 	import { tick, untrack } from 'svelte';
 	import { createQuery } from '@tanstack/svelte-query';
@@ -44,8 +44,8 @@
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	// An approval notification links straight to the run that is waiting, so the
 	// page opens on that run instead of asking the reader to find it again. It is
@@ -302,8 +302,7 @@
 								><ThemeIcon role="chevron-right" class="size-4 shrink-0" /></a
 							>
 							{#if workspaceCtx.currentWorkspace?.role === 'admin'}<Tip
-									label={m.common_delete()}
-									hint={workflow.enabled ? m.workflows_pause_to_delete() : ''}
+									label={workflow.enabled ? m.workflows_pause_to_delete() : ''}
 								>
 									{#snippet trigger(tipProps)}
 										<!-- A disabled button gets no pointer events, so the wrapper carries its tooltip. -->
@@ -435,12 +434,12 @@
 					}}
 				/>{/if}
 		{:else}
-			<div class="flex flex-wrap items-center justify-between gap-3">
+			<div class="flex flex-col gap-3 sm:flex-row sm:items-start">
 				<Disclosure
 					summary={m.repost_heading()}
 					boxed
 					bind:open={repostHistoryOpen}
-					class="min-w-0 flex-1"
+					class="min-w-0 sm:flex-1"
 				>
 					<div class="px-4 pb-4">
 						{#if repostHistoryOpen}
@@ -448,7 +447,7 @@
 						{/if}
 					</div>
 				</Disclosure>
-				<div class="w-48 shrink-0">
+				<div class="sm:w-48 sm:shrink-0">
 					<Choice
 						label={m.workflows_run_filter()}
 						value={runFilter}

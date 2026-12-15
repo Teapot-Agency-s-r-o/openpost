@@ -4,6 +4,7 @@ import {
   destinationSummaryLabel,
   filterDestinationAccounts,
   orderedSocialSets,
+  publicationDestinations,
   reconcileDestinationSelection,
 } from "./destination-selection";
 
@@ -33,6 +34,113 @@ const known = [
   { id: "active-a", platform: "x" },
   { id: "active-b", platform: "mastodon" },
 ];
+
+test("a connected messaging account is neither selectable nor disconnected", () => {
+  const accounts = [...known, { id: "inbox", platform: "whatsapp" }];
+  const result = reconcileDestinationSelection(["active-b", "inbox"], accounts);
+  expect(result.selectedIds).toEqual(["active-b"]);
+  expect(result.selectable).toEqual(["active-b"]);
+  expect(result.unavailable).toEqual([]);
+});
+
+test("untouched drafts default to publishing accounts and keep an explicit empty choice", () => {
+  const accounts = [{ id: "inbox", platform: "whatsapp" }, ...known];
+  const defaults = publicationDestinations(accounts, [], null, "");
+  expect(defaults.selectedIds).toEqual(["active-a", "active-b"]);
+  expect(defaults.selectable).toEqual(["active-a", "active-b"]);
+  expect(publicationDestinations(accounts, [], [], "").selectedIds).toEqual([]);
+});
+
+test("a mixed default set keeps disconnected rows but submits only confirmed destinations", () => {
+  const sets = [
+    { id: "first" },
+    {
+      id: "default",
+      is_default: true,
+      accounts: [
+        { social_account_id: "active-b", platform: "mastodon" },
+        { social_account_id: "inbox", platform: "whatsapp" },
+        { social_account_id: "gone", platform: "x" },
+      ],
+    },
+  ];
+  const pending = publicationDestinations(undefined, sets, null, "");
+  expect(pending.selectedIds).toEqual(["active-b", "gone"]);
+  expect(pending.selectable).toEqual([]);
+  expect(pending.unavailable).toEqual([]);
+  const loaded = publicationDestinations(known, sets, null, "");
+  expect(loaded.activeSetId).toBe("default");
+  expect(loaded.selectable).toEqual(["active-b"]);
+  expect(loaded.unavailable.map((row) => row.accountId)).toEqual(["gone"]);
+});
+
+test("unmarked sets never replace the composer's eligible account fallback", () => {
+  const sets = [{ id: "first", accounts: [{ social_account_id: "active-b" }] }];
+  const result = publicationDestinations(known, sets, null, "");
+  expect(result.activeSetId).toBe("");
+  expect(result.selectable).toEqual(["active-a", "active-b"]);
+});
+
+test("Ideas waits for a marked default or an explicit selection", () => {
+  const first = { id: "first", accounts: [{ social_account_id: "active-b" }] };
+  for (const sets of [[], [first]]) {
+    const result = publicationDestinations(known, sets, null, "", undefined, "none");
+    expect(result.activeSetId).toBe("");
+    expect(result.selectable).toEqual([]);
+  }
+  const marked = [{ ...first, is_default: true }];
+  expect(publicationDestinations(known, marked, null, "", undefined, "none").selectable).toEqual([
+    "active-b",
+  ]);
+  expect(
+    publicationDestinations(known, marked, ["active-a"], "", undefined, "none").selectable,
+  ).toEqual(["active-a"]);
+});
+
+test("only untouched selections depend on the Social Set list to save", () => {
+  expect(publicationDestinations(known, undefined, null, "").resolved).toBe(false);
+  expect(publicationDestinations(known, undefined, ["active-b"], "").resolved).toBe(true);
+  expect(publicationDestinations(known, undefined, [], "").resolved).toBe(true);
+});
+
+test("a messaging-only default never starts generation on unrelated accounts as sets load", () => {
+  const sets = [
+    {
+      id: "messages",
+      is_default: true,
+      accounts: [{ social_account_id: "inbox", platform: "whatsapp" }],
+    },
+  ];
+  expect(publicationDestinations(known, undefined, null, "").selectable).toEqual([]);
+  expect(publicationDestinations(known, sets, null, "").selectedIds).toEqual([]);
+});
+
+test("a Social Set excludes messaging members even before accounts load", () => {
+  expect(
+    applySocialSetSelection([
+      { social_account_id: "active-a", platform: "x" },
+      { social_account_id: "inbox", platform: "whatsapp" },
+      { social_account_id: "gone", platform: "bluesky" },
+    ]),
+  ).toEqual(["active-a", "gone"]);
+});
+
+test("saved WhatsApp rows stay removable but never become publication targets", () => {
+  const stored = [
+    { social_account_id: "inbox", platform: "whatsapp" },
+    { social_account_id: "gone", platform: "bluesky" },
+  ];
+  const connected = [...known, { id: "inbox", platform: "whatsapp" }];
+  for (const accounts of [undefined, known, connected]) {
+    const result = reconcileDestinationSelection(["inbox", "active-b"], accounts, stored);
+    expect(result.selectedIds).toEqual(["inbox", "active-b"]);
+    expect(result.unavailable).toEqual([{ accountId: "inbox", platform: "whatsapp" }]);
+    expect(result.selectable).toEqual(accounts ? ["active-b"] : []);
+  }
+  expect(reconcileDestinationSelection(["gone"], connected, stored).unavailable).toEqual([
+    { accountId: "gone", platform: "bluesky" },
+  ]);
+});
 
 const renditions = [
   { social_account_id: "active-a", platform: "x" },
@@ -86,7 +194,7 @@ test("saved sets order the default set first without reordering the rest", () =>
   expect(orderedSocialSets(sets).map((set) => set.id)).toEqual(["b", "a", "c"]);
 });
 
-test("applying a set keeps every member in order instead of dropping any", () => {
+test("applying a set keeps disconnected members in order without duplicates", () => {
   expect(
     applySocialSetSelection([
       { social_account_id: "active-a" },

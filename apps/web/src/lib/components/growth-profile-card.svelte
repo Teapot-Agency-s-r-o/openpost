@@ -1,8 +1,7 @@
 <script lang="ts">
 	import TruncatedText from '#lib/components/truncated-text.svelte';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as Avatar from '#lib/components/ui/avatar/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import * as Avatar from '@openpost/ui/components/avatar';
 	import PlatformIcon from '#lib/components/platform-icon.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocaleTag } from '#lib/i18n.ts';
@@ -14,7 +13,7 @@
 		mapReasonChips,
 		followButtonState
 	} from '#lib/growth-helpers.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 
 	interface Props {
 		recommendation: RecommendationView;
@@ -218,20 +217,15 @@
 		>
 			{followLabel}
 		</Button>
-		<Tip label={m.grow_open_profile()}>
-			{#snippet trigger(tipProps)}
-				<Button
-					{...tipProps}
-					variant="outline"
-					size="icon"
-					class="size-11 shrink-0 md:size-9"
-					onclick={handleOpen}
-					aria-label={m.grow_open_profile_label({ handle })}
-				>
-					<ThemeIcon role="external-link" class="size-4" />
-				</Button>
-			{/snippet}
-		</Tip>
+		<Button
+			variant="outline"
+			size="icon"
+			class="size-11 shrink-0 md:size-9"
+			onclick={handleOpen}
+			aria-label={m.grow_open_profile_label({ handle })}
+		>
+			<ThemeIcon role="external-link" class="size-4" />
+		</Button>
 		<Button
 			variant="ghost"
 			size="icon"

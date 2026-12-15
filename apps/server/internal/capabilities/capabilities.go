@@ -26,6 +26,9 @@ import (
 const (
 	ProviderBluesky        = "bluesky"
 	ProviderDevNull        = "devnull"
+	ProviderSlack          = "slack"
+	ProviderSnapchat       = "snapchat"
+	ProviderWhatsApp       = "whatsapp"
 	ProviderDiscord        = "discord"
 	ProviderFacebook       = "facebook"
 	ProviderGoogleBusiness = "googlebusiness"
@@ -277,13 +280,16 @@ type ValidationIssue struct {
 }
 
 type ResolveInput struct {
-	Intent                 string
-	CreationPreset         string
-	RequestedOutputProfile string
-	Context                ResolveContext
-	SourceURL              string
-	Segments               []ResolveSegment
-	Settings               map[string]any
+	// Shared source segments may be joined. Explicit destination segments
+	// are stored separately and must fit the connection’s output limit.
+	DestinationSegmentCount int
+	Intent                  string
+	CreationPreset          string
+	RequestedOutputProfile  string
+	Context                 ResolveContext
+	SourceURL               string
+	Segments                []ResolveSegment
+	Settings                map[string]any
 }
 
 type ResolveContext string
@@ -555,6 +561,9 @@ func buildCatalog() []Capability {
 		defaultQueued(Capability{Provider: ProviderTelegram, Profile: models.ContentProfileImagePost, Label: "Telegram media", TextLimit: 1024, Media: telegramMedia, Settings: telegramSettings()}),
 		defaultQueued(Capability{Provider: ProviderTelegram, Profile: models.ContentProfileShortVideo, Label: "Telegram video", TextLimit: 1024, Media: telegramMedia, Settings: telegramSettings()}),
 
+		defaultQueued(Capability{Provider: ProviderSlack, Profile: models.ContentProfileShortText, Label: "Slack channel message", TextLimit: providerlimits.SlackTextLimit, Media: text, MediaShapes: []string{MediaShapeText, MediaShapeLink}}),
+		defaultQueued(Capability{Provider: ProviderSnapchat, Profile: models.ContentProfileImagePost, Label: "Snapchat Saved Story", TextLimit: 45, Media: MediaConstraint{MinCount: 1, MaxCount: 1, AllowedMIMEs: []string{"image/jpeg", "image/png"}, MaxSizeBytes: providerlimits.ZernioImageMaxBytes, AspectRatios: []string{"9:16"}}}),
+		defaultQueued(Capability{Provider: ProviderSnapchat, Profile: models.ContentProfileShortVideo, Label: "Snapchat Spotlight", TextLimit: 160, Media: MediaConstraint{MinCount: 1, MaxCount: 1, AllowedMIMEs: []string{"video/mp4"}, MaxSizeBytes: providerlimits.ZernioVideoMaxBytes, MinWidth: 540, MinHeight: 960, MaxDurationSeconds: 60, AspectRatios: []string{"9:16"}}}),
 		defaultQueued(Capability{Provider: ProviderDiscord, Profile: models.ContentProfileShortText, Label: "Discord message", TextLimit: providerlimits.DiscordMessageMaxRunes, Media: text, MediaShapes: []string{MediaShapeText, MediaShapeLink}, Settings: discordSettings()}),
 		defaultQueued(Capability{Provider: ProviderDiscord, Profile: models.ContentProfileImagePost, Label: "Discord attachment", TextLimit: providerlimits.DiscordMessageMaxRunes, Media: MediaConstraint{MinCount: 1, MaxCount: providerlimits.DiscordAttachmentMaxCount, AllowedMIMEs: []string{"image/jpeg", "image/png", "image/webp", "image/gif"}, MaxSizeBytes: providerlimits.DiscordAttachmentMaxBytes}, Settings: discordSettings()}),
 		defaultQueued(Capability{Provider: ProviderDiscord, Profile: models.ContentProfileShortVideo, Label: "Discord video", TextLimit: providerlimits.DiscordMessageMaxRunes, Media: discordVideo, Settings: discordSettings()}),
@@ -564,6 +573,12 @@ func buildCatalog() []Capability {
 
 //nolint:gocyclo
 func outputProfileFor(provider, profile string, media MediaConstraint) string {
+	if provider == ProviderSnapchat {
+		if profile == models.ContentProfileShortVideo {
+			return "snapchat.spotlight"
+		}
+		return "snapchat.saved_story"
+	}
 	suffix := "post"
 	switch profile {
 	case models.ContentProfileThread:
@@ -1015,7 +1030,8 @@ var providerDisplayNames = map[string]string{
 	ProviderBluesky:        "Bluesky",
 	ProviderDevNull:        "dev/null",
 	ProviderThreads:        "Threads",
-	ProviderDiscord:        "Discord",
+	ProviderSlack:          "Slack", ProviderSnapchat: "Snapchat", ProviderWhatsApp: "WhatsApp",
+	ProviderDiscord: "Discord",
 }
 
 // ProviderDisplayName returns the human-readable display name for a provider key,
@@ -1054,10 +1070,39 @@ func selectDestinationCapability(catalog []Capability, provider string, input Re
 }
 
 func destinationCapabilityScore(candidate Capability, input ResolveInput, shape, preset string) int {
-	return destinationMediaShapeScore(candidate, shape) +
+	return destinationMediaFitScore(candidate, input.Segments) +
+		destinationMediaShapeScore(candidate, shape) +
 		destinationThreadScore(candidate, len(input.Segments)) +
 		destinationPresetScore(candidate, preset, len(input.Segments)) +
 		destinationSourceShapeScore(candidate, input, shape)
+}
+
+// destinationMediaFitScore rules out formats that cannot take the attached
+// media. Shapes are coarse (one video and a video carousel share a shape), so
+// the other scores can tie between a format that fits and one that fails
+// validation on media count or type. A segment without media is skipped:
+// missing media is something to add, not a reason to pick another format.
+func destinationMediaFitScore(candidate Capability, segments []ResolveSegment) int {
+	const unfit = -400
+	for _, segment := range destinationSegments(segments, destinationSegmentStrategy(candidate, len(segments))) {
+		if len(segment.Media) == 0 {
+			continue
+		}
+		if !mediaFits(candidate.Media, segment.Media) {
+			return unfit
+		}
+	}
+	return 0
+}
+
+func mediaFits(constraint MediaConstraint, media []MediaItem) bool {
+	return len(media) >= constraint.MinCount && len(media) <= constraint.MaxCount && mediaTypesAccepted(constraint, media)
+}
+
+func mediaTypesAccepted(constraint MediaConstraint, media []MediaItem) bool {
+	return constraint.MaxCount > 0 && (len(constraint.AllowedMIMEs) == 0 || !slices.ContainsFunc(media, func(item MediaItem) bool {
+		return !mimeAllowed(item.MimeType, constraint.AllowedMIMEs)
+	}))
 }
 
 func destinationMediaShapeScore(candidate Capability, shape string) int {
@@ -1143,14 +1188,20 @@ func destinationSourceShapeScore(candidate Capability, input ResolveInput, shape
 }
 
 func destinationVideoShapeScore(candidate Capability, segments []ResolveSegment) int {
+	score := 0
+	// A video goes to the provider's video format rather than a media post
+	// that merely accepts video, such as Telegram media.
+	if candidate.Profile == models.ContentProfileShortVideo || candidate.Profile == models.ContentProfileLongVideo {
+		score += 30
+	}
 	shortForm := sourceLooksShortForm(segments)
 	if candidate.Profile == models.ContentProfileShortVideo && shortForm {
-		return 45
+		score += 45
 	}
 	if candidate.Provider == ProviderYouTube && candidate.Profile == models.ContentProfileLongVideo && !shortForm {
-		return 45
+		score += 45
 	}
-	return 0
+	return score
 }
 
 func sourceLooksShortForm(segments []ResolveSegment) bool {
@@ -1970,7 +2021,7 @@ func validateCapability(capability Capability, body, title, description string, 
 		issues = append(issues, ValidationIssue{
 			Severity: "error",
 			Code:     "media_count",
-			Message:  fmt.Sprintf("Remove media until this destination has no more than %d item(s).", capability.Media.MaxCount),
+			Message:  mediaCountMessage(capability, media),
 			Provider: provider,
 			Profile:  profile,
 			Field:    "media",
@@ -2039,6 +2090,30 @@ func missingMediaMessage(capability Capability) string {
 	default:
 		return fmt.Sprintf("Add at least %d media item(s).", capability.Media.MinCount)
 	}
+}
+
+func mediaCountMessage(capability Capability, media []MediaItem) string {
+	if capability.Media.MaxCount > 0 {
+		return fmt.Sprintf("Remove media until this destination has no more than %d item(s).", capability.Media.MaxCount)
+	}
+	// Name the gap only when the built-in catalog proves no format of this
+	// provider accepts the media. Connector catalogs are not known here.
+	builtIn, supported := false, false
+	for _, candidate := range All() {
+		if candidate.Provider != capability.Provider {
+			continue
+		}
+		builtIn = true
+		supported = supported || mediaTypesAccepted(candidate.Media, media)
+	}
+	if supported || !builtIn {
+		return "This format is text only. Remove the media or choose a format that supports it."
+	}
+	kind := "this media"
+	if slices.ContainsFunc(media, func(item MediaItem) bool { return strings.HasPrefix(item.MimeType, "video/") }) {
+		kind = "video"
+	}
+	return fmt.Sprintf("%s does not support %s. Remove it for this destination.", ProviderDisplayName(capability.Provider), kind)
 }
 
 //nolint:gocyclo

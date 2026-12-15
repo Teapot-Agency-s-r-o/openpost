@@ -1,6 +1,7 @@
+import { newStep, templates } from './catalog';
 import { describe, expect, it } from 'vitest';
-import type { Definition, Run, Step } from './api';
-import { workflowGraph } from './graph';
+import type { Definition, Step } from './api';
+import { workflowGraph, type GraphRun } from './graph';
 import { duplicateStep } from './operations';
 import { workflowIssues } from './validation';
 import type { SocialAccount } from '#lib/api/client.ts';
@@ -27,6 +28,19 @@ describe('workflow graph', () => {
 	};
 
 	describe('workflow diagram', () => {
+		it('shows a scheduled trigger cadence on its node', () => {
+			const cadence = (interval_minutes: number) =>
+				workflowGraph({
+					schema: 1,
+					source: { kind: 'interval', interval_minutes },
+					steps: []
+				}).nodes.find((node) => node.id === 'source')?.description;
+			expect(cadence(10080)).toBe('Every week');
+			expect(cadence(1440)).toBe('Every day');
+			expect(cadence(360)).toBe('Every 6 hours');
+			expect(cadence(45)).toBe('Every 45 minutes');
+		});
+
 		it('joins both branches before the next step and separates their rows', () => {
 			const graph = workflowGraph(definition);
 			const node = (id: string) => graph.nodes.find((candidate) => candidate.id === id)!;
@@ -46,38 +60,11 @@ describe('workflow graph', () => {
 		});
 
 		it('preserves step outcomes and editor issues on their respective nodes', () => {
-			const run: Run = {
-				id: 'run',
-				workspace_id: 'workspace',
-				workflow_id: 'workflow',
-				workflow_name: 'Launch',
-				workflow_revision: 1,
-				revision: 4,
-				definition,
+			const run: GraphRun = {
 				source: {},
-				state: 'failed',
-				mode: 'preview',
-				created_at: '2026-10-14T00:00:00Z',
-				updated_at: '2026-10-14T00:00:01Z',
 				steps: [
-					{
-						step_id: 'decision',
-						kind: 'condition',
-						name: 'Choose branch',
-						state: 'succeeded',
-						inputs: {},
-						output: {},
-						started_at: '2026-10-14T00:00:00Z'
-					},
-					{
-						step_id: 'draft',
-						kind: 'create_draft',
-						name: 'Draft',
-						state: 'failed',
-						inputs: {},
-						output: {},
-						started_at: '2026-10-14T00:00:00Z'
-					}
+					{ step_id: 'decision', state: 'succeeded' },
+					{ step_id: 'draft', state: 'failed' }
 				]
 			};
 			expect(
@@ -291,4 +278,23 @@ describe('connection readiness', () => {
 			expect(described.message).not.toMatch(/^configure/);
 		});
 	});
+});
+
+it('starts scheduled drafts without placeholders for missing source content', () => {
+	expect(newStep('create_draft', 'interval').inputs.text).toEqual({ literal: '' });
+	expect(newStep('create_draft', 'manual').inputs.text.literal).toContain('{{source.title}}');
+	const digest = templates().find((template) => template.id === 'digest');
+	expect(
+		digest?.definition.steps?.find((step) => step.kind === 'create_draft')?.inputs.title
+	).toBeUndefined();
+});
+
+it('keeps the scheduled content prompt to fields a scheduled trigger provides', () => {
+	const weekly = templates().find((template) => template.id === 'weekly')!.definition;
+	const messages = workflowIssues(weekly, { id: '', published_at: '' }).map(
+		(issue) => issue.message
+	);
+	expect(messages.filter((message) => message.includes('source.'))).toEqual([]);
+	const write = weekly.steps?.find((step) => step.kind === 'ai_text');
+	expect(String(write?.inputs.instructions?.literal ?? '')).not.toMatch(/update/i);
 });

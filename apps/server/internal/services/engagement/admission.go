@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/openpost/backend/internal/jobregistry"
 	"github.com/openpost/backend/internal/models"
+	"github.com/openpost/backend/internal/services/notifications"
 	"github.com/openpost/backend/internal/services/organizationguard"
 	"github.com/openpost/backend/internal/services/workspaceaccess"
 	"github.com/uptrace/bun"
@@ -67,26 +68,34 @@ func (s *Service) queueEngagementActionWithDB(ctx context.Context, tx bun.Tx, ac
 	if err = tx.NewSelect().Model(&item).WherePK().Scan(ctx); err != nil {
 		return "", err
 	}
-	if err := s.requireEngagementFeature(ctx, tx, item.SocialAccountID); err != nil {
+	if err := s.prepareManualAction(ctx, tx, item, action, message); err != nil {
 		return "", err
-	}
-	if _, err = validateEngagementAction(item, action, message); err != nil {
-		return "", err
-	}
-	if err := s.stopAutomationForManualReply(ctx, tx, item, action); err != nil {
-		return "", err
-	}
-	if item.Kind == "review" {
-		if err := requireReviewActionAvailable(ctx, tx, item.ID); err != nil {
-			return "", err
-		}
 	}
 	job, err := s.enqueueEngagementActionJob(ctx, tx, actor, item, action, message, operationID, "")
 	if err != nil {
 		return "", err
 	}
 	err = s.persistEngagementActionReceipt(ctx, tx, actor, item, operationID, bodyHash, job.ID)
+	if err == nil && (action == "reply" || action == "private_reply") {
+		err = notifications.MarkEngagementRead(ctx, tx, actor.UserID, item.WorkspaceID, []string{item.ID})
+	}
 	return job.ID, err
+}
+
+func (s *Service) prepareManualAction(ctx context.Context, tx bun.Tx, item models.EngagementItem, action, message string) error {
+	if err := s.requireEngagementFeature(ctx, tx, item.SocialAccountID); err != nil {
+		return err
+	}
+	if _, err := validateEngagementAction(item, action, message); err != nil {
+		return err
+	}
+	if err := s.stopAutomationForManualReply(ctx, tx, item, action); err != nil {
+		return err
+	}
+	if item.Kind == "review" {
+		return requireReviewActionAvailable(ctx, tx, item.ID)
+	}
+	return nil
 }
 
 func engagementOperationReceipt(ctx context.Context, tx bun.Tx, actor Actor, item models.EngagementItem, operationID, bodyHash string) (string, bool, error) {

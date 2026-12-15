@@ -1,3 +1,4 @@
+import type { components } from "@openpost/api-contract";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 
@@ -33,19 +34,12 @@ function registrationHash(seed: string): number {
   return hash;
 }
 
-function registrationClientIP(seed: string): string {
-  const hash = registrationHash(seed);
-  return `198.18.${(hash >>> 8) & 255}.${hash & 255 || 1}`;
-}
-
-function registrationUsername(seed: string): string {
-  return `e2e-${registrationHash(seed).toString(36)}`;
-}
-
 export async function registerUser(request: APIRequestContext, email: string) {
+  const hash = registrationHash(email);
+  const clientIP = `198.18.${(hash >>> 8) & 255}.${hash & 255 || 1}`;
   const register = await request.post("/api/v1/auth/register", {
-    headers: { "X-Forwarded-For": registrationClientIP(email) },
-    data: { email, username: registrationUsername(email), password },
+    headers: { "X-Forwarded-For": clientIP },
+    data: { email, username: `e2e-${hash.toString(36)}`, password },
   });
   if (!register.ok()) {
     throw new Error(`registration failed with ${register.status()}: ${await register.text()}`);
@@ -107,22 +101,33 @@ export async function assignBuiltInTheme(
   }
 }
 
+type PublicationOptions = {
+  contentProfile?: string;
+  mediaIDs?: string[];
+} & Partial<
+  Pick<
+    components["schemas"]["CreatePublicationBody"],
+    "title" | "segments" | "renditions" | "social_account_ids" | "intent" | "creation_preset"
+  >
+>;
+
 export async function createPublication(
   request: APIRequestContext,
   token: string,
   workspaceID: string,
   sourceText: string,
-  options: { contentProfile?: string; mediaIDs?: string[] } = {},
+  { contentProfile = "short_text", mediaIDs = [], ...fields }: PublicationOptions = {},
 ) {
   const publication = await request.post("/api/v1/publications", {
     headers: { Authorization: `Bearer ${token}` },
     data: {
       workspace_id: workspaceID,
       title: sourceText.slice(0, 80) || "Untitled",
-      content_profile: options.contentProfile ?? "short_text",
+      content_profile: contentProfile,
       source_text: sourceText,
       social_account_ids: [],
-      media: (options.mediaIDs ?? []).map((mediaID) => ({ media_id: mediaID })),
+      media: mediaIDs.map((mediaID) => ({ media_id: mediaID })),
+      ...fields,
     },
   });
   if (!publication.ok()) {
@@ -134,25 +139,27 @@ export async function createPublication(
     id: string;
     publication_id?: string;
     revision: number;
+    source_text: string;
   }>;
 }
 
 export async function authenticatePage(page: Page, token: string) {
-  await page.context().addCookies([
-    {
-      name: "openpost_session",
-      value: token,
-      domain: "127.0.0.1",
-      path: "/",
-      httpOnly: true,
-      sameSite: "Lax",
-    },
+  await Promise.all([
+    page.context().addCookies([
+      {
+        name: "openpost_session",
+        value: token,
+        domain: "127.0.0.1",
+        path: "/",
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+    ]),
+    // Most suites exercise the composer at `/`. Posts entry has its own coverage.
+    page.addInitScript(() => localStorage.setItem("openpost-landing", "compose")),
   ]);
-  // Most suites exercise the composer at `/`. Posts entry has its own coverage.
-  await page.addInitScript(() => localStorage.setItem("openpost-landing", "compose"));
 }
 
-/** The composer destination row is a labelled region of destination tabs. */
 export function composerDestinations(page: Page) {
   return page.getByRole("region", { name: "Destinations", exact: true });
 }
@@ -188,7 +195,6 @@ export function editorDocumentMenu(page: Page): Locator {
   return page.getByRole("banner").locator("[data-document-menu]");
 }
 
-/** Renames the open design or project the way a person does: double-click its name, type, Enter. */
 export async function renameDocument(page: Page, name: string): Promise<void> {
   await editorDocumentMenu(page).dblclick();
   const field = page.getByRole("banner").getByRole("textbox");

@@ -11,17 +11,17 @@
 	import { abortable } from '#lib/abortable.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { formatPercent } from '#lib/i18n.ts';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
-	import * as RadioGroup from '#lib/components/ui/radio-group/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Slider } from '#lib/components/ui/slider/index.ts';
+	import * as Dialog from '@openpost/ui/components/dialog';
+	import * as RadioGroup from '@openpost/ui/components/radio-group';
+	import { Button } from '@openpost/ui/components/button';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Slider } from '@openpost/ui/components/slider';
 	import AppSelect from '#lib/components/app-select.svelte';
 	import AppToast from '#lib/components/app-toast.svelte';
 	import ActionToast from '#lib/components/action-toast.svelte';
-	import ColorPicker from '#lib/components/color-picker.svelte';
+	import ColorPicker from '@openpost/ui/components/color-picker';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import { ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { uploadMediaFile } from '#lib/media-upload-client.ts';
 	import { showCustomToast } from '#lib/toast.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
@@ -62,6 +62,7 @@
 		guestMode,
 		returnToken,
 		coverHandoff,
+		replaceImage,
 		attachLabel,
 		isViewActive,
 		saveNow,
@@ -75,6 +76,7 @@
 		guestMode: boolean;
 		returnToken: string;
 		coverHandoff: boolean;
+		replaceImage: boolean;
 		attachLabel: string;
 		isViewActive: () => boolean;
 		saveNow: (
@@ -127,12 +129,10 @@
 	/** Designs whose animated pages already switched the format to GIF once this session. */
 	const gifDefaultApplied = new Set<string>();
 
+	const singleAttachment = $derived((coverHandoff || replaceImage) && exportMode === 'attach');
 	let exportPages = $derived.by(() => {
 		if (!editor.document) return [];
-		if (coverHandoff && exportMode === 'attach') {
-			return editor.document.pages.filter((page) => page.id === editor.activePageID);
-		}
-		if (!exportAllPages) {
+		if (singleAttachment || !exportAllPages) {
 			return editor.document.pages.filter((page) => page.id === editor.activePageID);
 		}
 		if (excludedPageIDs.length === 0) return editor.document.pages;
@@ -351,7 +351,7 @@
 	}
 
 	$effect(() => {
-		if (coverHandoff && exportMode === 'attach' && exportAsPdf) exportAsPdf = false;
+		if (singleAttachment && exportAsPdf) exportAsPdf = false;
 	});
 
 	// GIF export ignores the scale, so keep the size label and resume key at 1x.
@@ -758,7 +758,7 @@
 				</p>
 			{/if}
 
-			{#if (editor.document?.pages.length ?? 0) > 1 && !(coverHandoff && exportMode === 'attach')}
+			{#if (editor.document?.pages.length ?? 0) > 1 && !singleAttachment}
 				<div class="space-y-2 rounded-lg border p-3">
 					<label class="flex min-h-7 cursor-pointer items-center gap-2">
 						<Checkbox
@@ -833,7 +833,9 @@
 							...(!(coverHandoff && exportMode === 'attach')
 								? [
 										{ value: 'webp', label: 'WebP', hint: m.image_editor_format_webp_hint() },
-										{ value: 'pdf', label: 'PDF', hint: m.image_editor_format_pdf_hint() },
+										...(!singleAttachment
+											? [{ value: 'pdf', label: 'PDF', hint: m.image_editor_format_pdf_hint() }]
+											: []),
 										{
 											value: 'gif',
 											label: 'GIF',
@@ -914,9 +916,9 @@
 			{#if exportHasTransparency && !exportSupportsTransparency}
 				<InlineNotice tone="warning">
 					<div class="grid gap-2">
-						<p class="text-sm leading-relaxed">{m.image_editor_jpeg_transparency_warning()}</p>
+						<p class="text-sm leading-relaxed">{m.image_editor_export_transparency_warning()}</p>
 						<ColorPicker
-							label={m.image_editor_jpeg_matte_color()}
+							label={m.common_background_color()}
 							value={editor.document?.export_defaults.matte_color ?? '#ffffff'}
 							disabled={!editor.canEdit}
 							brandColors={editor.brandKit?.colors ?? []}
@@ -1017,7 +1019,7 @@
 					: exportMode === 'post'
 						? m.common_new_post()
 						: exportMode === 'attach'
-							? coverHandoff
+							? singleAttachment
 								? attachLabel
 								: m.image_editor_export_attach()
 							: m.image_editor_export_media()}

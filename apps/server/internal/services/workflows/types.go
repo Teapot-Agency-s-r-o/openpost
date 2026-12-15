@@ -53,13 +53,15 @@ const (
 	KindMerge          = "merge"
 	KindDate           = "date"
 	KindURL            = "tracking_link"
+	KindCreateLink     = "create_tracked_link"
+	KindLinkReport     = "link_report"
 	KindFeed           = "read_feed"
 )
 
-// ReminderLead is how long before the deadline a parked approval is mentioned
-// again. An expiry notice alone arrives after everyone has stopped thinking
-// about the draft, which is too late to act on it.
+// ReminderLead is the time before expiry when approval reminders begin.
 const ReminderLead = 72 * time.Hour
+
+var activeRunStates = []string{StateQueued, StateRunning, StateWaiting, StateApproval}
 
 var (
 	ErrNotFound     = errors.New("workflow not found")
@@ -104,7 +106,7 @@ type WorkflowValue struct {
 
 type WorkflowStep struct {
 	ID     string           `json:"id" maxLength:"64"`
-	Kind   string           `json:"kind" enum:"create_draft,build_draft,approval,schedule,reply,comment_reply,private_comment_reply,comment_handoff,wait,condition,metrics,http_request,code,ai_text,ai_decision,set_fields,text,parse_json,list_filter,list_sort,list_limit,merge,date,tracking_link,read_feed"`
+	Kind   string           `json:"kind" enum:"create_draft,build_draft,approval,schedule,reply,comment_reply,private_comment_reply,comment_handoff,wait,condition,metrics,http_request,code,ai_text,ai_decision,set_fields,text,parse_json,list_filter,list_sort,list_limit,merge,date,tracking_link,create_tracked_link,link_report,read_feed"`
 	Name   string           `json:"name" maxLength:"100"`
 	Inputs map[string]Value `json:"inputs"`
 	Then   []Step           `json:"then,omitempty" maxItems:"40"`
@@ -239,6 +241,10 @@ type CommentSourceValidator interface {
 	ValidateCommentSource(context.Context, workspaceaccess.StoredAuthority, Source, []Step) error
 }
 
+func isCommentReply(kind string) bool {
+	return kind == KindCommentReply || kind == KindPrivateReply
+}
+
 func isCommentAction(kind string) bool {
-	return kind == KindCommentReply || kind == KindPrivateReply || kind == KindCommentHandoff
+	return isCommentReply(kind) || kind == KindCommentHandoff
 }

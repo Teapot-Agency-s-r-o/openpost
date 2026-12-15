@@ -8,6 +8,18 @@ import (
 	"time"
 )
 
+type writeKeyContext struct{}
+
+// WithWriteKey carries the durable operation key to non-publishing writes.
+func WithWriteKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, writeKeyContext{}, key)
+}
+
+func WriteKey(ctx context.Context) string {
+	key, _ := ctx.Value(writeKeyContext{}).(string)
+	return key
+}
+
 type PublishRequest struct {
 	Content          string
 	RenditionID      string
@@ -193,6 +205,21 @@ func checkUploadWrite(ctx context.Context, req UploadMediaRequest) error {
 // request. Readers are owned by the caller and are valid only for this call.
 type DirectMediaPublisher interface {
 	PublishWithMedia(ctx context.Context, accessToken, accountID string, req *PublishRequest, media []UploadMediaRequest) (PublishResult, error)
+}
+
+// ThreadPost is one post of a thread: its own text, settings and alt texts,
+// and the files it attaches. Readers are owned by the caller.
+type ThreadPost struct {
+	Request *PublishRequest
+	Media   []UploadMediaRequest
+}
+
+// ThreadPublisher is an optional extension for providers that publish a whole
+// thread in one request. The thread request carries the shared write fence,
+// idempotency key and resume reference; each post carries its own content.
+// The result identifies the thread by its first post.
+type ThreadPublisher interface {
+	PublishThread(ctx context.Context, accessToken, accountID string, req *PublishRequest, posts []ThreadPost) (PublishResult, error)
 }
 
 // InstanceCredentialPublisher marks a provider whose write credential belongs

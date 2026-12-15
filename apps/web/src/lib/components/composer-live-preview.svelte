@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { PreviewModel } from '@openpost/social-preview';
 	import type { SocialAccount } from '#lib/api/client.ts';
-	import { Tabs, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
+	import { Tabs, TabsList, TabsTrigger } from '@openpost/ui/components/tabs';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getPlatformName } from '#lib/utils.ts';
 	import ComposerPreview from './composer-preview.svelte';

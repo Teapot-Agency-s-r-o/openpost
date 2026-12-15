@@ -1,6 +1,6 @@
 import type { ActivityPublicationScope } from '@openpost/query-catalog';
 import { m } from '#lib/paraglide/messages.js';
-import type { BadgeTone } from '#lib/components/ui/badge/index.ts';
+import type { BadgeTone } from '@openpost/ui/components/badge';
 
 /**
  * Status shown on a post in the posts overview and the calendar. It joins the

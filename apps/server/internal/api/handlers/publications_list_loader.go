@@ -9,11 +9,18 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/openpost/backend/internal/models"
 	"github.com/openpost/backend/internal/services/providerwrite"
+	"github.com/openpost/backend/internal/textcards"
 	"github.com/uptrace/bun"
 )
 
+// Select only what mediaSummary reads. One attachment can recur across
+// source segments, destinations and output segments on the same page.
+const publicationMediaSummaryColumns = `m.id, m.mime_type, m.size, m.original_filename,
+ m.width, m.height, m.duration_ms, m.frame_rate, m.aspect_ratio, m.dominant_type,
+ m.thumbnail_object_key, m.analysis_status, m.analysis_error, m.public_url_ready,
+ m.public_url_checked_at, m.public_url_status, m.public_url_error, m.alt_text`
+
 type publicationSegmentMediaRow struct {
-	PublicationID        string `bun:"publication_id"`
 	SegmentID            string `bun:"segment_id"`
 	Role                 string `bun:"role"`
 	DisplayOrder         int    `bun:"display_order"`
@@ -163,7 +170,7 @@ func (h *PublicationHandler) loadRenditionAccounts(
 	var accounts []models.SocialAccount
 	if err := db.NewSelect().
 		Model(&accounts).
-		Column("id", "workspace_id", "platform", "slug", "account_username", "account_avatar_url", "instance_url").
+		Column("id", "workspace_id", "platform", "slug", "alias", "account_username", "account_avatar_url", "instance_url").
 		Where("workspace_id IN (?)", bun.List(workspaceIDs)).
 		Where("id IN (?)", bun.List(accountIDs)).
 		Scan(ctx); err != nil {
@@ -176,19 +183,6 @@ func (h *PublicationHandler) loadRenditionAccounts(
 	return out, nil
 }
 
-// renditionAccountDisplayName names a destination for people: the account's own
-// alias, then its @username. The technical slug only stands in when neither
-// exists, because clients who review a post should not see identifiers.
-func renditionAccountDisplayName(account models.SocialAccount, rendition models.Rendition) string {
-	if value := strings.TrimSpace(account.Alias); value != "" {
-		return value
-	}
-	if value := strings.TrimSpace(account.AccountUsername); value != "" {
-		return "@" + strings.TrimPrefix(value, "@")
-	}
-	return historyDestinationLabel(account, rendition)
-}
-
 // renditionAccountIdentity projects the bounded destination identity carried
 // by rendition reads.
 func renditionAccountIdentity(account models.SocialAccount, rendition models.Rendition) *RenditionAccountIdentity {
@@ -197,7 +191,8 @@ func renditionAccountIdentity(account models.SocialAccount, rendition models.Ren
 	}
 	return &RenditionAccountIdentity{
 		Platform:    publicationFirstNonEmpty(rendition.Platform, account.Platform),
-		DisplayName: renditionAccountDisplayName(account, rendition),
+		DisplayName: historyDestinationLabel(account, rendition),
+		Username:    strings.TrimPrefix(strings.TrimSpace(account.AccountUsername), "@"),
 		AvatarURL:   strings.TrimSpace(account.AccountAvatarURL),
 	}
 }
@@ -231,8 +226,8 @@ func (h *PublicationHandler) loadPublicationListSegments(
 	var mediaRows []publicationSegmentMediaRow
 	if err := db.NewSelect().
 		TableExpr("publication_segment_media AS psm").
-		ColumnExpr("ps.publication_id, psm.segment_id, psm.role, psm.display_order, psm.alt_text AS context_alt_text, psm.thumbnail_timestamp_ms, psm.settings_json").
-		ColumnExpr("m.*").
+		ColumnExpr("psm.segment_id, psm.role, psm.display_order, psm.alt_text AS context_alt_text, psm.thumbnail_timestamp_ms, psm.settings_json").
+		ColumnExpr(publicationMediaSummaryColumns).
 		Join("JOIN publication_segments AS ps ON ps.id = psm.segment_id").
 		Join("JOIN media_attachments AS m ON m.id = psm.media_id").
 		Where("ps.publication_id IN (?)", bun.List(publicationIDs)).
@@ -284,19 +279,17 @@ func (h *PublicationHandler) loadPublicationListRenditions(
 	if err := db.NewSelect().
 		TableExpr("rendition_media AS rm").
 		ColumnExpr("r.publication_id, rm.rendition_id, rm.role, rm.display_order, rm.alt_text AS context_alt_text, rm.thumbnail_timestamp_ms").
-		ColumnExpr("m.*").
+		ColumnExpr(publicationMediaSummaryColumns).
 		Join("JOIN renditions AS r ON r.id = rm.rendition_id").
 		Join("JOIN media_attachments AS m ON m.id = rm.media_id").
 		Where("r.publication_id IN (?)", bun.List(publicationIDs)).
+		Where("rm.role <> ?", textcards.MediaRole).
 		Order("r.publication_id ASC", "rm.rendition_id ASC", "rm.display_order ASC").
 		Scan(ctx, &mediaRows); err != nil {
 		return nil, nil, nil, huma.Error500InternalServerError("failed to load rendition media")
 	}
 	seenPublicationMedia := make(map[string]map[string]struct{}, len(publicationIDs))
 	for _, row := range mediaRows {
-		if row.Role == "text_card" {
-			continue
-		}
 		item := mediaSummary(
 			row.MediaAttachment,
 			row.Role,
@@ -335,7 +328,6 @@ func (h *PublicationHandler) loadPublicationListRenditionSegments(
 	error,
 ) {
 	segmentsByRendition := map[string][]models.RenditionSegment{}
-	mediaBySegment := map[string][]MediaSummary{}
 
 	var segments []models.RenditionSegment
 	if err := db.NewSelect().
@@ -353,38 +345,17 @@ func (h *PublicationHandler) loadPublicationListRenditionSegments(
 		)
 	}
 	if len(segments) == 0 {
-		return segmentsByRendition, mediaBySegment, nil
+		return segmentsByRendition, map[string][]MediaSummary{}, nil
 	}
 
-	var mediaRows []renditionSegmentMediaListRow
-	if err := db.NewSelect().
+	query := db.NewSelect().
 		TableExpr("rendition_segment_media AS rsm").
-		ColumnExpr("rsm.rendition_segment_id, rsm.role, rsm.display_order, rsm.alt_text AS context_alt_text, rsm.thumbnail_timestamp_ms, rsm.settings_json").
-		ColumnExpr("m.*").
 		Join("JOIN rendition_segments AS rs ON rs.id = rsm.rendition_segment_id").
 		Join("JOIN renditions AS r ON r.id = rs.rendition_id").
-		Join("JOIN media_attachments AS m ON m.id = rsm.media_id").
-		Where("r.publication_id IN (?)", bun.List(publicationIDs)).
-		Order("rsm.rendition_segment_id ASC", "rsm.display_order ASC").
-		Scan(ctx, &mediaRows); err != nil {
-		return nil, nil, huma.Error500InternalServerError("failed to load rendition segment media")
-	}
-	for _, row := range mediaRows {
-		item := mediaSummary(
-			row.MediaAttachment,
-			row.Role,
-			row.DisplayOrder,
-			row.AltText,
-			row.ThumbnailTimestampMS,
-		)
-		_ = json.Unmarshal([]byte(row.SettingsJSON), &item.Settings)
-		if row.Role == "text_card" {
-			item.Settings = nil
-		}
-		mediaBySegment[row.RenditionSegmentID] = append(
-			mediaBySegment[row.RenditionSegmentID],
-			item,
-		)
+		Where("r.publication_id IN (?)", bun.List(publicationIDs))
+	mediaBySegment, err := scanRenditionSegmentMedia(ctx, query)
+	if err != nil {
+		return nil, nil, err
 	}
 	return segmentsByRendition, mediaBySegment, nil
 }

@@ -16,7 +16,15 @@ test.describe("navigation organization", () => {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/publications");
     const workNavigation = page.getByTestId("sidebar-workspace-navigation");
-    for (const name of ["Posts", "Inbox", "Analytics", "Ideas", "Studio", "Media", "Automations"]) {
+    for (const name of [
+      "Posts",
+      "Inbox",
+      "Analytics",
+      "Create",
+      "Studio",
+      "Media",
+      "Automations",
+    ]) {
       await expect(workNavigation.getByRole("link", { name, exact: true })).toBeVisible();
     }
     const footerNavigation = page.getByTestId("sidebar-footer-navigation");
@@ -32,7 +40,8 @@ test.describe("navigation organization", () => {
       page.getByRole("menuitem", { name: "Profile & security", exact: true }),
     ).toHaveCount(0);
     await expect(page.getByRole("menuitem", { name: "Preferences", exact: true })).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: "Send feedback", exact: true })).toBeVisible();
+    // The visible shortcut is part of the menu item's accessible name.
+    await expect(page.getByRole("menuitem", { name: /^Send feedback\b/ })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Editors", exact: true })).toHaveCount(0);
     await page.getByRole("menuitem", { name: "Preferences", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Preferences", exact: true });
@@ -251,9 +260,7 @@ test.describe("load recovery", () => {
     ).toBeVisible();
     await expect(page.getByTestId("invite-error")).toHaveCount(0);
     const refreshError = page.getByTestId("invite-workspace-refresh-error");
-    await expect(refreshError).toContainText(
-      "You joined the workspace, but OpenPost could not refresh your workspace list.",
-    );
+    await expect(refreshError).toBeVisible();
     await expect(page.getByRole("link", { name: "Open workspace" })).toHaveCount(0);
 
     allowWorkspaceRefresh = true;

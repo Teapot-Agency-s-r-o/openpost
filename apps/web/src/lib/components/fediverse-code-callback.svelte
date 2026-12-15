@@ -7,16 +7,16 @@
 	import { queryClient } from '#lib/query/client.ts';
 	import { goto } from '$app/navigation';
 	import { resolveAppPath } from '#lib/app-path.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Input } from '@openpost/ui/components/input';
+	import { Label } from '@openpost/ui/components/label';
 	import StandaloneShell from '#lib/components/standalone-shell.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import {
 		accountManagementReturnHref,
 		clearAccountManagementContinuation,
-		continuationHrefForNormalizedConnection,
+		accountConnectionHref,
 		readFediverseCodeContinuation
 	} from '#lib/account-management-route.ts';
 
@@ -114,24 +114,16 @@
 		error = '';
 
 		try {
+			const body = {
+				workspace_id: targetWorkspaceID,
+				server_name: serverName,
+				instance_url: instanceURL,
+				code: code.trim()
+			};
 			const exchange =
 				provider === 'pixelfed'
-					? await client.POST('/accounts/pixelfed/exchange', {
-							body: {
-								workspace_id: targetWorkspaceID,
-								server_name: serverName,
-								instance_url: instanceURL,
-								code: code.trim()
-							}
-						})
-					: await client.POST('/accounts/mastodon/exchange', {
-							body: {
-								workspace_id: targetWorkspaceID,
-								server_name: serverName,
-								instance_url: instanceURL,
-								code: code.trim()
-							}
-						});
+					? await client.POST('/accounts/pixelfed/exchange', { body })
+					: await client.POST('/accounts/mastodon/exchange', { body });
 			const { data, error: err } = exchange;
 			if (err) throw new Error(err.detail || copy.exchangeFailed);
 			if (!data?.workspace_id || !data.account_id) {
@@ -144,11 +136,7 @@
 			clearAccountManagementContinuation();
 			await goto(
 				resolveAppPath(
-					continuationHrefForNormalizedConnection({
-						workspaceID: data.workspace_id,
-						accountIDs: data.account_ids ?? [data.account_id],
-						openFreshComposer: data.open_fresh_composer
-					})
+					accountConnectionHref({ ...data, account_ids: data.account_ids ?? [data.account_id] })
 				)
 			);
 		} catch (e) {

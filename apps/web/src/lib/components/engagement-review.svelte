@@ -5,7 +5,7 @@
 	import { inboxQueryAPI } from '#lib/query/inbox.ts';
 	import { queryClient } from '#lib/query/client.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Button } from '@openpost/ui/components/button';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 
 	let { item }: { item: components['schemas']['EngagementItem'] } = $props();
@@ -28,7 +28,7 @@
 		if (state === 'PENDING') return m.engagement_review_pending();
 		if (state === 'APPROVED') return m.engagement_review_approved();
 		if (state === 'REJECTED') return m.engagement_review_rejected();
-		return state || m.common_not_specified();
+		return state && state !== 'UNAVAILABLE' ? state : m.common_not_specified();
 	}
 </script>
 

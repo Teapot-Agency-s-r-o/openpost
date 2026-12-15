@@ -26,17 +26,10 @@ type screenshotTestServer struct {
 
 func newScreenshotTestServer(t *testing.T) screenshotTestServer {
 	t.Helper()
-	db := createHandlerTestDB(t, (*models.User)(nil), (*models.Workspace)(nil), (*models.WorkspaceMember)(nil), (*models.MediaAttachment)(nil), (*models.MediaGenerationRecipe)(nil), (*models.ScreenshotTemplateDesign)(nil), (*models.ScreenshotTemplateMediaReference)(nil), (*models.ScreenshotTemplateRecipeMediaReference)(nil))
-	ctx := context.Background()
-	_, err := db.NewInsert().Model(&models.User{ID: "user-1", Email: "template@example.com", PasswordHash: "test"}).Exec(ctx)
-	require.NoError(t, err)
-	_, err = db.NewInsert().Model(&models.Workspace{ID: "workspace-1", Name: "Templates"}).Exec(ctx)
-	require.NoError(t, err)
-	_, err = db.NewInsert().Model(&models.WorkspaceMember{WorkspaceID: "workspace-1", UserID: "user-1", Role: models.WorkspaceRoleEditor}).Exec(ctx)
-	require.NoError(t, err)
+	db := newMediaTestDB(t, "workspace-1", models.WorkspaceRoleEditor)
 	e := echo.New()
 	api := humaecho.NewV4WithGroup(e, e.Group("/api/v1"), huma.DefaultConfig("Test", "1.0.0"))
-	storage := &memeMemoryStorage{objects: make(map[string][]byte)}
+	storage := &mediaMemoryStorage{objects: make(map[string][]byte)}
 	media := NewMediaHandler(db, storage, nil, testAuthenticator{}, nil)
 	NewScreenshotTemplateHandler(db, testAuthenticator{}, NewScreenshotTemplateRenderer(db, storage, media)).RegisterRoutes(api)
 	return screenshotTestServer{e, db}

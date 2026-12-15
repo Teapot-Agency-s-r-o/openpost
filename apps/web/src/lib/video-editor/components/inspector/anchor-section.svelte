@@ -2,7 +2,7 @@
 <script lang="ts">
 	import { ControlRow, ScrubField, Section } from '#lib/components/editor-density/index.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import type { TimelineItem } from '#lib/video-editor/project/types.ts';
 	import {
 		animatedPropertyGesture,
@@ -12,10 +12,10 @@
 		resolveInActiveSequence,
 		sharedNumber
 	} from '#lib/video-editor/inspector/resolved-at-playhead.ts';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { sequenceStore } from '#lib/video-editor/sequences/sequence-store.svelte.ts';
 	import { setAnimatedProperties } from '#lib/video-editor/timeline/actions/keyframes.ts';
-	import { executeAtomic } from '#lib/video-editor/timeline/commands/command-store.svelte.ts';
+	import { execute } from '#lib/video-editor/timeline/commands/command-store.svelte.ts';
 	import { autoKeyframeStore } from '#lib/video-editor/timeline/stores/auto-keyframe-store.svelte.ts';
 	import { timelineStore } from '#lib/video-editor/timeline/stores/timeline-store.svelte.ts';
 	import PropertyKeyframeButton from '../property-keyframe-button.svelte';
@@ -62,7 +62,7 @@
 	function resetAnchor(): void {
 		if (locked) return;
 		let changed = false;
-		executeAtomic('RESET_CLIP_ANCHOR', () => {
+		execute('RESET_CLIP_ANCHOR', () => {
 			for (const item of items) {
 				const value = box(item);
 				changed =
@@ -80,7 +80,7 @@
 	function toggleFlip(property: 'flipHorizontal' | 'flipVertical'): void {
 		if (locked) return;
 		const enabled = items.every((item) => item.transform?.[property] === true);
-		executeAtomic('FLIP_CLIPS', () =>
+		execute('FLIP_CLIPS', () =>
 			timelineStore._updateItems(
 				items.map((item) => ({
 					id: item.id,

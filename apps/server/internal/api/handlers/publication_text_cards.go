@@ -205,6 +205,17 @@ func textCardSettingsEnabled(settingsJSON string) bool {
 	return strings.TrimSpace(mode) != "" && mode != "off"
 }
 
+func accountSupportsTextCards(account models.SocialAccount, profile string) bool {
+	return account.PublishingConnectionID == "" && textcards.Supported(account.Platform, profile)
+}
+
+func newAccountTextCardDefaults(account models.SocialAccount, settings map[string]any) map[string]any {
+	if !accountSupportsTextCards(account, "") {
+		return settings
+	}
+	return textcards.NewPostDefaults(account.Platform, settings)
+}
+
 // Only a newly added destination receives the creation default. Missing settings
 // on an existing destination remain off, including older scheduled publications.
 func (h *PublicationHandler) defaultNewTextCardDestinations(ctx context.Context, db bun.IDB, publicationID string, inputs []RenditionInput, accounts map[string]models.SocialAccount) error {
@@ -224,7 +235,7 @@ func (h *PublicationHandler) defaultNewTextCardDestinations(ctx context.Context,
 			}
 		}
 		if !found {
-			inputs[i].Settings = textcards.NewPostDefaults(accounts[inputs[i].SocialAccountID].Platform, inputs[i].Settings)
+			inputs[i].Settings = newAccountTextCardDefaults(accounts[inputs[i].SocialAccountID], inputs[i].Settings)
 		}
 	}
 	return nil
@@ -313,7 +324,7 @@ func (h *PublicationHandler) refreshTextCardRendition(ctx context.Context, db bu
 		for _, segment := range segments {
 			inputs = append(inputs, capabilities.ResolveSegment{ID: segment.ID, Body: segment.Body, Media: capabilityMediaFromSummaries(authoredPublicationMedia(media[segment.ID]))})
 		}
-		resolved := capabilities.Resolve(account.Platform, capabilities.ResolveInput{Segments: inputs, Settings: settings, CreationPreset: publication.CreationPreset, Intent: publication.Intent})
+		resolved := h.resolveStoredAccountCapability(ctx, db, account, capabilities.ResolveInput{Segments: inputs, Settings: settings, CreationPreset: publication.CreationPreset, Intent: publication.Intent})
 		rendition.Profile, rendition.OutputProfile = resolved.Profile, resolved.OutputProfile
 		if _, err := db.NewUpdate().Model(&rendition).Column("profile", "output_profile").Where("id = ?", rendition.ID).Exec(ctx); err != nil {
 			return err
@@ -322,7 +333,7 @@ func (h *PublicationHandler) refreshTextCardRendition(ctx context.Context, db bu
 	for _, segment := range segments {
 		var overrides map[string]any
 		_ = json.Unmarshal([]byte(segment.SettingsJSON), &overrides)
-		if body, _, err := publicationsource.DeliveryText(canonical, segment.PublicationSegmentID, segment.SourceOverridesJSON, segment.BodyOverride, overrides, len(segments) == 1 && len(canonical) > 1, segment.Body, rendition.Platform, account.InstanceURL); err == nil {
+		if body, _, err := publicationsource.DeliveryText(canonical, segment.PublicationSegmentID, segment.SourceOverridesJSON, segment.BodyOverride, overrides, len(segments) == 1 && len(canonical) > 1, segment.Body, rendition.Platform, account.InstanceURL, rendition.SocialAccountID); err == nil {
 			segment.Body = body
 		}
 		if err := h.textCards.RefreshSegment(ctx, db, account, rendition, segment, mergePublicationSettings(settings, overrides)); err != nil {

@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { linkDraft } from '#lib/scratchpad/client.ts';
+	import { showToast } from '#lib/toast.ts';
 	import TruncatedText from '#lib/components/truncated-text.svelte';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { ideate } from '#lib/post-builder/ideate.svelte.ts';
@@ -11,7 +13,7 @@
 		writeIdeateDraft,
 		type IdeateDraft
 	} from '#lib/post-builder/ideate-storage.ts';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
+	import * as Dialog from '@openpost/ui/components/dialog';
 	import { createQuery } from '@tanstack/svelte-query';
 	import {
 		workspaceAccountsQueryOptions,
@@ -28,10 +30,10 @@
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import Disclosure from '#lib/components/disclosure.svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Textarea } from '#lib/components/ui/textarea/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Textarea } from '@openpost/ui/components/textarea';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Input } from '@openpost/ui/components/input';
 	import AppSelect from '#lib/components/app-select.svelte';
 	import SocialSetControl from '#lib/components/social-set-control.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
@@ -43,7 +45,7 @@
 	import MediaThumbnail from '#lib/components/media-thumbnail.svelte';
 	import SeriesResults from './series-results.svelte';
 	import PostOptions from '#lib/components/post-builder/post-options.svelte';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	import { uploadMediaFile } from '#lib/media-upload-client.ts';
 	import { renderOptionMedia } from '#lib/post-builder/visuals.ts';
@@ -81,7 +83,7 @@
 	let editingIdea = $state(true);
 	let seriesMode = $state(false);
 	let seriesWorking = $state(false);
-	let resultsElement = $state<HTMLDivElement>();
+	let resultsElement = $state<HTMLElement>();
 	let focusResults = false;
 	let idea = $state('');
 	let accountIds = $state<string[]>([]);
@@ -383,7 +385,16 @@
 				await ideate.entry.apply(option, media);
 				if (current()) ideate.open = false;
 			} else {
+				const origin = ideate.entry?.scratchpad;
 				const draft = await commitPublicationOption(buildId, option.id, rendered, option, revision);
+				if (origin && current()) {
+					try {
+						await linkDraft(workspace, draft.publication_id, '', origin);
+					} catch {
+						// Committing a build succeeded. Do not retry it when only linking failed.
+						if (current()) showToast(m.scratchpad_link_failed(), 'warning');
+					}
+				}
 				if (current()) {
 					ideate.open = false;
 					await goto(resolveAppPath(draft.href));
@@ -712,10 +723,15 @@
 				>
 			</div>
 		{:else}
-			{#if accounts.error}<InlineNotice
-					tone="error"
-					message={m.compose_ai_destinations_required()}
-				/>{/if}
+			{#if accounts.error}
+				<InlineNotice tone="error" message={m.accounts_load_failed()}>
+					{#snippet actions()}
+						<Button variant="outline" size="sm" onclick={() => void accounts.refetch()}>
+							{m.common_retry()}
+						</Button>
+					{/snippet}
+				</InlineNotice>
+			{/if}
 			{#if editingIdea || !hasResults}<form
 					class={['grid w-full max-w-2xl gap-4', variant === 'dialog' && 'mx-auto']}
 					onsubmit={(event) => {
@@ -728,7 +744,7 @@
 							bind:value={idea}
 							rows={4}
 							maxlength={20000}
-							placeholder={m.ideate_idea_placeholder()}
+							placeholder={m.compose_ai_brief_placeholder()}
 							disabled={active || using}
 							onpaste={(event) => {
 								const files = Array.from(event.clipboardData?.files ?? []);
@@ -788,9 +804,9 @@
 						</Tip>
 					</div>
 					{#if discoveryError}<InlineNotice tone="error" message={discoveryError} />{/if}
-					{#if discovering}<p class="text-sm text-muted-foreground" role="status">
-							{m.ideate_topic_suggestions_description()}
-						</p>{/if}
+					<span class="sr-only" role="status"
+						>{discovering ? m.compose_ai_finding_ideas() : ''}</span
+					>
 					{#if opportunities.length}
 						<div class="grid gap-2" role="group" aria-label={m.ideate_suggest()}>
 							{#each opportunities as opportunity (opportunity.id)}
@@ -885,7 +901,7 @@
 							}}
 						/>
 					</div>
-					{#if !accountIds.length && !accounts.isPending}
+					{#if !accountIds.length && !accounts.isPending && !accounts.error}
 						<p class="text-sm text-muted-foreground">{m.compose_select_account()}</p>
 					{/if}
 					<Disclosure
@@ -1057,23 +1073,18 @@
 					}}>{m.series_back()}</Button
 				>{/if}
 
-			{#if options.length}<div
-					bind:this={resultsElement}
-					tabindex="-1"
-					class="min-w-0 outline-none"
-					role="region"
-					aria-label={m.ideate_results()}
-				>
-					<PostOptions
-						{options}
-						accounts={selectedAccounts}
-						{workspaceId}
-						sources={build?.result?.sources ?? []}
-						busy={using || saving || active || recovery.length > 0}
-						onUse={(option) => void useOption(option)}
-						onChange={changeOption}
-					/>
-				</div>{/if}
+			{#if options.length}
+				<PostOptions
+					bind:resultsElement
+					{options}
+					accounts={selectedAccounts}
+					{workspaceId}
+					sources={build?.result?.sources ?? []}
+					busy={using || saving || active || recovery.length > 0}
+					onUse={(option) => void useOption(option)}
+					onChange={changeOption}
+				/>
+			{/if}
 			{#if build?.state === 'committed'}<Button
 					href={resolveAppPath(`/publications/${build.publication_id}`)}
 					>{m.common_open_draft()}</Button
@@ -1104,9 +1115,11 @@
 	>
 		<Dialog.Header class="shrink-0 border-b px-4 py-4 pe-14 sm:px-6">
 			<Dialog.Title>{m.common_ideas()}</Dialog.Title>
-			<Dialog.Description class="mt-1 text-sm text-muted-foreground"
-				>{seriesMode ? m.series_description() : m.ideate_description()}</Dialog.Description
-			>
+			{#if !builderUnavailable && !active && (editingIdea || !hasResults)}
+				<Dialog.Description class="mt-1 text-sm text-muted-foreground">
+					{seriesMode ? m.series_description() : m.ideate_description()}
+				</Dialog.Description>
+			{/if}
 		</Dialog.Header>
 		<div
 			bind:this={dialogBody}

@@ -1,8 +1,8 @@
 <script lang="ts">
 	import LayerEffectPresets from './layer-effect-presets.svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Slider } from '#lib/components/ui/slider/index.ts';
-	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Slider } from '@openpost/ui/components/slider';
+	import * as Collapsible from '@openpost/ui/components/collapsible';
 	import AppSelect from '#lib/components/app-select.svelte';
 	import { HintButton, Knob } from '#lib/components/editor-density/index.ts';
 	import { m } from '#lib/paraglide/messages.js';
@@ -22,8 +22,8 @@
 		ImageEditorLayerStrokeEffect,
 		ImageEditorShadowEffect
 	} from '../types';
-	import ColorPicker from '#lib/components/color-picker.svelte';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import ColorPicker from '@openpost/ui/components/color-picker';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import IconTooltip from './icon-tooltip.svelte';
 
 	let { layer }: { layer: ImageEditorLayer } = $props();
@@ -345,22 +345,15 @@
 			<div class="rounded-md border" data-testid="image-editor-layer-border">
 				<div class="flex min-h-8 items-center gap-2 px-2">
 					<span class="min-w-0 flex-1 text-xs font-medium">{m.common_border()}</span>
-					<IconTooltip
-						label={stroke ? m.image_editor_remove_border() : m.image_editor_add_border()}
+					<Button
+						variant={stroke ? 'secondary' : 'ghost'}
+						size="icon-xs"
+						disabled={!editor.canEdit || layerLocked}
+						onclick={toggleStroke}
+						aria-label={stroke ? m.image_editor_remove_border() : m.image_editor_add_border()}
 					>
-						{#snippet trigger(props)}
-							<Button
-								{...props}
-								variant={stroke ? 'secondary' : 'ghost'}
-								size="icon-xs"
-								disabled={!editor.canEdit || layerLocked}
-								onclick={toggleStroke}
-								aria-label={stroke ? m.image_editor_remove_border() : m.image_editor_add_border()}
-							>
-								<ThemeIcon role={stroke ? 'remove' : 'add'} />
-							</Button>
-						{/snippet}
-					</IconTooltip>
+						<ThemeIcon role={stroke ? 'remove' : 'add'} />
+					</Button>
 				</div>
 				{#if stroke}
 					<div class="space-y-3 border-t p-2">

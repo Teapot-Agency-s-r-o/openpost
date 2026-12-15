@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { goto } from '$app/navigation';
-	import { ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { onMount } from 'svelte';
 	import { client } from '#lib/api/client.ts';
 	import type { components } from '#lib/api/types.js';
@@ -9,16 +9,16 @@
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import SocialAccountIdentity from '#lib/components/social-account-identity.svelte';
 	import { formatSocialAccountName } from '#lib/utils.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import * as RadioGroup from '#lib/components/ui/radio-group/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import * as RadioGroup from '@openpost/ui/components/radio-group';
 	import { getPlatformName } from '#lib/utils.ts';
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import {
 		accountManagementReturnHref,
 		clearAccountManagementContinuation,
-		continuationHrefForNormalizedConnection
+		accountConnectionHref
 	} from '#lib/account-management-route.ts';
 	import { resolveAppPath } from '#lib/app-path.ts';
 
@@ -45,22 +45,17 @@
 	let options = $derived(selection?.options ?? []);
 	let allowsMultiple = $derived(platform === 'linkedin');
 	let selectedCount = $derived(allowsMultiple ? selectedIds.length : selectedId ? 1 : 0);
-	let shellTitle = $derived(
-		viewState === 'selection'
-			? m.accounts_callback_choose_heading({ platform: platformName })
-			: viewState === 'error'
-				? m.accounts_callback_attention_heading()
-				: viewState === 'loading'
-					? m.accounts_callback_finishing()
-					: m.accounts_callback_attention_heading()
-	);
-	let shellDescription = $derived(
-		viewState === 'selection'
-			? m.accounts_callback_choose_description()
-			: viewState === 'error'
-				? m.accounts_callback_attention_description()
-				: m.accounts_callback_finalizing_description({ platform: platformName })
-	);
+	let shellTitle = $derived.by(() => {
+		if (viewState === 'error') return m.accounts_callback_attention_heading();
+		if (viewState === 'loading') {
+			return loadingSelection
+				? m.accounts_callback_loading_choices()
+				: m.accounts_callback_finishing();
+		}
+		return allowsMultiple
+			? m.accounts_callback_choose_many_heading({ platform: platformName })
+			: m.accounts_callback_choose_heading({ platform: platformName });
+	});
 	let expiresAtLabel = $derived.by(() => {
 		if (!selection?.expires_at) return '';
 		const expiresAt = new Date(selection.expires_at);
@@ -161,15 +156,7 @@
 			}
 
 			viewState = 'loading';
-			await navigate(
-				resolveAppPath(
-					continuationHrefForNormalizedConnection({
-						workspaceID: data.workspace_id,
-						accountIDs: data.account_ids,
-						openFreshComposer: data.open_fresh_composer
-					})
-				)
-			);
+			await navigate(resolveAppPath(accountConnectionHref(data)));
 			clearAccountManagementContinuation();
 		} catch (requestError) {
 			returnToAccounts(selection?.workspace_id ?? '');
@@ -219,29 +206,25 @@
 </script>
 
 <svelte:head>
-	<title>{appBranding.title(m.accounts_callback_title())}</title>
+	<title>{appBranding.title(m.accounts_page_title())}</title>
 </svelte:head>
 
 <StandaloneShell
 	title={shellTitle}
-	description={shellDescription}
+	description={viewState === 'selection' && allowsMultiple
+		? m.accounts_callback_linkedin_selection()
+		: undefined}
 	maxWidth="lg"
 	loading={viewState === 'loading'}
-	loadingLabel={loadingSelection
-		? m.accounts_callback_loading_choices()
-		: m.accounts_callback_finishing()}
+	loadingLabel={shellTitle}
 >
 	{#if viewState === 'selection'}
 		<form class="space-y-5" onsubmit={(event) => event.preventDefault()}>
-			<p class="text-sm text-muted-foreground">
-				{#if allowsMultiple}
-					{m.accounts_callback_choose_many({ platform: platformName })}
-				{:else if expiresAtLabel}
+			{#if expiresAtLabel}
+				<p class="text-sm text-muted-foreground">
 					{m.accounts_callback_expires({ date: expiresAtLabel })}
-				{:else}
-					{m.accounts_callback_choose_one({ platform: platformName })}
-				{/if}
-			</p>
+				</p>
+			{/if}
 
 			{#snippet optionCard(option: SelectionOption, multiple: boolean)}
 				<label

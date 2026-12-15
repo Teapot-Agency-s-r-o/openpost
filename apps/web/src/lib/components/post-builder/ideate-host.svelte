@@ -3,7 +3,7 @@
 	import { ideate } from '#lib/post-builder/ideate.svelte.ts';
 	import { auth } from '#lib/stores/auth.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Button } from '@openpost/ui/components/button';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import { z } from 'zod';
 	import { m } from '#lib/paraglide/messages.js';
@@ -19,7 +19,10 @@
 	const entrySchema = z.object({
 		contextKey: z.string(),
 		buildId: z.string().optional(),
-		open: z.boolean()
+		open: z.boolean(),
+		scratchpad: z
+			.object({ item_id: z.string(), expected_revision: z.number().int().positive() })
+			.optional()
 	});
 	// One builder instance owns generation, so leaving the Ideas page never stops
 	// a running build. On that page it moves into the page and renders inline.
@@ -40,7 +43,8 @@
 						ideate.show({
 							workspaceId: workspaceCtx.currentWorkspace.id,
 							contextKey: parsed.data.contextKey,
-							buildId: parsed.data.buildId
+							buildId: parsed.data.buildId,
+							scratchpad: parsed.data.scratchpad
 						});
 						ideate.open = parsed.data.open;
 						load();
@@ -60,7 +64,12 @@
 		try {
 			sessionStorage.setItem(
 				`openpost:ideate:last:${key}`,
-				JSON.stringify({ contextKey: entry.contextKey, buildId: entry.buildId, open })
+				JSON.stringify({
+					contextKey: entry.contextKey,
+					buildId: entry.buildId,
+					scratchpad: entry.scratchpad,
+					open
+				})
 			);
 		} catch {
 			/* Server builds retain their own durable state. */

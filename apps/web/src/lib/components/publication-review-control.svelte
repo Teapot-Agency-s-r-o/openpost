@@ -22,9 +22,9 @@
 	import { auth } from '#lib/stores/auth.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Textarea } from '#lib/components/ui/textarea/index.ts';
+	import * as Dialog from '@openpost/ui/components/dialog';
+	import { Button } from '@openpost/ui/components/button';
+	import { Textarea } from '@openpost/ui/components/textarea';
 	import { dismissToast, showCustomToast } from '#lib/toast.ts';
 	import ReviewSentToast from './review-sent-toast.svelte';
 	import { resolveAppPath } from '#lib/app-path.ts';

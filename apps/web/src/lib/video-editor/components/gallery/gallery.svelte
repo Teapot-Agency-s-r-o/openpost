@@ -9,18 +9,16 @@
 -->
 <script lang="ts" generics="T extends GalleryItem">
 	import { tick, type Snippet } from 'svelte';
-	import { mergeProps } from 'bits-ui';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale, getTextDirection } from '#lib/paraglide/runtime.js';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
-	import * as Popover from '#lib/components/ui/popover/index.ts';
-	import { Skeleton } from '#lib/components/ui/skeleton/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Input } from '@openpost/ui/components/input';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
+	import * as Popover from '@openpost/ui/components/popover';
+	import { Skeleton } from '@openpost/ui/components/skeleton';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { showToast } from '#lib/toast.ts';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { videoLibrary } from '../../library/library-store.svelte';
@@ -432,18 +430,14 @@
 				<Popover.Root>
 					<Popover.Trigger>
 						{#snippet child({ props })}
-							<Tip label={m.video_editor_gallery_filter()}>
-								{#snippet trigger(tipProps)}
-									<Button
-										{...mergeProps(props, tipProps)}
-										size="icon-sm"
-										variant={filterActive ? 'secondary' : 'ghost'}
-										aria-label={m.video_editor_gallery_filter()}
-									>
-										<ThemeIcon role="filter" />
-									</Button>
-								{/snippet}
-							</Tip>
+							<Button
+								{...props}
+								size="icon-sm"
+								variant={filterActive ? 'secondary' : 'ghost'}
+								aria-label={m.video_editor_gallery_filter()}
+							>
+								<ThemeIcon role="filter" />
+							</Button>
 						{/snippet}
 					</Popover.Trigger>
 					<Popover.Content align="end" class="w-60 p-2">
@@ -459,20 +453,15 @@
 				aria-label={m.video_editor_gallery_sections()}
 			>
 				{#if supportsFavorites}
-					<Tip label={m.common_favorites()}>
-						{#snippet trigger(props)}
-							<button
-								{...props}
-								type="button"
-								class="gallery-chip"
-								aria-pressed={favoritesOnly}
-								aria-label={m.common_favorites()}
-								onclick={() => (favoritesOnly = !favoritesOnly)}
-							>
-								<ThemeIcon role="favorite" class="size-3" />
-							</button>
-						{/snippet}
-					</Tip>
+					<button
+						type="button"
+						class="gallery-chip"
+						aria-pressed={favoritesOnly}
+						aria-label={m.common_favorites()}
+						onclick={() => (favoritesOnly = !favoritesOnly)}
+					>
+						<ThemeIcon role="favorite" class="size-3" />
+					</button>
 				{/if}
 				{#if showSectionChips}
 					<button

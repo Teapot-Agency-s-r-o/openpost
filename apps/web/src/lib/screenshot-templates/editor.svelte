@@ -1,18 +1,17 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
 	import { formatShortcut } from '#lib/shortcuts.ts';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolveAppPath } from '#lib/app-path.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
+	import { Label } from '@openpost/ui/components/label';
 	import EditorHeader from '#lib/components/editor-header.svelte';
 	import { ToolbarGroup } from '#lib/components/editor-density/index.ts';
 	import AppSelect from '#lib/components/app-select.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	import { showToast } from '#lib/toast.ts';
 	import { EditorHistory } from '#lib/editor-history.ts';
@@ -444,29 +443,19 @@
 		{#snippet actions()}<span class="max-w-24 truncate" role="status"
 				>{saving ? m.common_saving() : dirty ? m.templates_unsaved() : m.image_editor_saved()}</span
 			><ToolbarGroup ariaLabel={m.templates_history()}
-				><Tip label={m.common_undo()} shortcut={formatShortcut('mod+z')}>
-					{#snippet trigger(tipProps)}
-						<Button
-							{...tipProps}
-							size="icon-sm"
-							variant="ghost"
-							disabled={!canUndo || busy || !canEdit}
-							onclick={undo}
-							aria-label={m.common_undo()}><ThemeIcon role="undo" class="size-3.5" /></Button
-						>
-					{/snippet}
-				</Tip><Tip label={m.common_redo()} shortcut={formatShortcut('mod+shift+z')}>
-					{#snippet trigger(tipProps)}
-						<Button
-							{...tipProps}
-							size="icon-sm"
-							variant="ghost"
-							disabled={!canRedo || busy || !canEdit}
-							onclick={redo}
-							aria-label={m.common_redo()}><ThemeIcon role="redo" class="size-3.5" /></Button
-						>
-					{/snippet}
-				</Tip></ToolbarGroup
+				><Button
+					size="icon-sm"
+					variant="ghost"
+					disabled={!canUndo || busy || !canEdit}
+					onclick={undo}
+					aria-label={m.common_undo()}><ThemeIcon role="undo" class="size-3.5" /></Button
+				><Button
+					size="icon-sm"
+					variant="ghost"
+					disabled={!canRedo || busy || !canEdit}
+					onclick={redo}
+					aria-label={m.common_redo()}><ThemeIcon role="redo" class="size-3.5" /></Button
+				></ToolbarGroup
 			>{/snippet}
 	</EditorHeader>
 	<div class="flex flex-wrap items-center justify-between gap-2 border-b bg-card px-3 py-2">

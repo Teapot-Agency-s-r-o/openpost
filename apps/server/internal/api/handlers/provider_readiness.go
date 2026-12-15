@@ -93,9 +93,12 @@ func (h *ProviderReadinessHandler) RegisterRoutes(api huma.API) {
 		if err != nil {
 			return nil, err
 		}
+		// Reuse grant and ledger reads across profiles and operations in this response only.
+		requestHandler := *h
+		requestHandler.readiness = h.readiness.RequestScoped()
 		resp := &ProviderReadinessOutput{}
 		for _, provider := range readinessProviders() {
-			resp.Body.Providers = append(resp.Body.Providers, h.buildProviderReadiness(ctx, provider, accounts[provider]))
+			resp.Body.Providers = append(resp.Body.Providers, requestHandler.buildProviderReadiness(ctx, provider, accounts[provider]))
 		}
 		return resp, nil
 	})
@@ -142,7 +145,11 @@ func (h *ProviderReadinessHandler) buildProviderReadiness(
 		if accountReadiness.Analytics != nil {
 			item.Accounts = append(item.Accounts, accountReadiness)
 		}
-		for _, capability := range capabilities.All() {
+		catalog := capabilities.All()
+		if account.PublishingConnectionID != "" {
+			catalog = capabilities.ZernioCatalog(provider)
+		}
+		for _, capability := range catalog {
 			if capability.Provider != provider {
 				continue
 			}

@@ -39,7 +39,7 @@ export default defineConfig({
 					// mid-test Vite optimizer reloads.
 					include: [
 						'gifenc',
-						'html-to-image',
+						'modern-screenshot',
 						'bits-ui',
 						'@tanstack/svelte-query',
 						'openapi-fetch',
@@ -164,7 +164,7 @@ export default defineConfig({
 					unstubEnvs: true,
 					// Bound local worker threads so large app imports use available cores without swapping.
 					maxWorkers: process.env.CI ? undefined : localNodeWorkers,
-					include: ['src/**/*.{test,spec}.{js,ts}'],
+					include: ['src/**/*.{test,spec}.{js,ts}', '../../packages/ui/tests/**/*.test.ts'],
 					exclude: ['src/**/*.svelte.{test,spec}.{js,ts}']
 				}
 			}

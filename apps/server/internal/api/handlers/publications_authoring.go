@@ -357,6 +357,9 @@ func (h *PublicationHandler) insertPublicationSegments(
 	if mentionErr != nil {
 		return nil, mentionErr
 	}
+	if err := validateTrackedLinkInputs(ctx, tx, publication.WorkspaceID, inputs, nil); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	segments := make([]models.PublicationSegment, 0, len(inputs))
 	var media []models.PublicationSegmentMedia
@@ -422,9 +425,15 @@ func (h *PublicationHandler) replacePublicationSegments(
 	if mentionErr != nil {
 		return mentionErr
 	}
+	if err := validateTrackedLinkInputs(ctx, tx, publication.WorkspaceID, inputs, existing); err != nil {
+		return err
+	}
 	existingByID := make(map[string]models.PublicationSegment, len(existing))
 	for _, segment := range existing {
 		existingByID[segment.ID] = segment
+	}
+	if err := mergeTrackingChoices(ctx, tx, inputs, existingByID); err != nil {
+		return err
 	}
 	// Positions are unique per Publication but checked at commit, so segments
 	// can move in place. Keep IDs intact so destination overrides survive.
@@ -549,6 +558,9 @@ func syncPublicationFirstSegmentBodyTx(
 	if mentionErr != nil {
 		return huma.Error400BadRequest(mentionErr.Error())
 	}
+	if nextSettings, err = remapSharedTrackedLinks(ctx, tx, segment, body, nextSettings); err != nil {
+		return err
+	}
 	segment.SettingsJSON = mustJSON(nextSettings)
 	segment.Body = body
 	segment.UpdatedAt = updatedAt
@@ -613,6 +625,9 @@ func (h *PublicationHandler) insertRenditions(
 		account, ok := accounts[input.SocialAccountID]
 		if !ok {
 			return huma.Error400BadRequest("one or more social accounts are invalid, disconnected, or outside this workspace")
+		}
+		if account.Platform == capabilities.ProviderWhatsApp {
+			return huma.Error400BadRequest("WhatsApp is available for messages only.")
 		}
 		targetKey, err := normalizeRenditionTargetKey(account, input.TargetKey, input.Settings)
 		if err != nil {
@@ -968,12 +983,13 @@ func (h *PublicationHandler) resolveRenditionCapability(
 		resolveSegments = append(resolveSegments, capabilities.ResolveSegment{ID: publicationFirstNonEmpty(source.ID, fmt.Sprintf("segment-%d", position+1)), Body: body, Title: title, URL: uri, Media: h.capabilityMediaItems(ctx, db, mediaInputs)})
 	}
 	resolveInput := capabilities.ResolveInput{
-		Intent:                 publication.Intent,
-		CreationPreset:         publicationFirstNonEmpty(publication.CreationPreset, publication.Intent),
-		RequestedOutputProfile: input.OutputProfile,
-		SourceURL:              publication.SourceURL,
-		Segments:               resolveSegments,
-		Settings:               input.Settings,
+		DestinationSegmentCount: len(input.Segments),
+		Intent:                  publication.Intent,
+		CreationPreset:          publicationFirstNonEmpty(publication.CreationPreset, publication.Intent),
+		RequestedOutputProfile:  input.OutputProfile,
+		SourceURL:               publication.SourceURL,
+		Segments:                resolveSegments,
+		Settings:                input.Settings,
 	}
 	// Source overrides still describe a joined authored inventory, even though
 	// their effective text and media have already been projected above.
@@ -982,10 +998,26 @@ func (h *PublicationHandler) resolveRenditionCapability(
 			resolveInput.Segments = append(resolveInput.Segments, capabilities.ResolveSegment{ID: segments[i].ID})
 		}
 	}
-	if connectorCapabilities, connectorBacked, err := h.connectorCapabilitiesWithDB(ctx, db, account); err == nil && connectorBacked {
-		return capabilities.ResolveCatalog(account.Platform, connectorCapabilities, resolveInput)
+	return h.resolveStoredAccountCapability(ctx, db, account, resolveInput)
+}
+
+// resolveStoredAccountCapability picks the account's publishing backend from
+// stored state only: Zernio, a bound connector's manifest catalog, or the
+// native catalog. Mutations must not make live provider or connector requests;
+// the interactive capability resolver owns those.
+func (h *PublicationHandler) resolveStoredAccountCapability(
+	ctx context.Context,
+	db bun.IDB,
+	account models.SocialAccount,
+	input capabilities.ResolveInput,
+) capabilities.ResolvedCapability {
+	if account.PublishingConnectionID != "" {
+		return capabilities.ResolveZernio(account.Platform, input)
 	}
-	return capabilities.Resolve(account.Platform, resolveInput)
+	if connectorCapabilities, connectorBacked, err := h.connectorCapabilitiesWithDB(ctx, db, account); err == nil && connectorBacked {
+		return capabilities.ResolveCatalog(account.Platform, connectorCapabilities, input)
+	}
+	return capabilities.Resolve(account.Platform, input)
 }
 
 func effectiveRenditionMedia(variant RenditionSegmentInput, sourceID string, sources []PublicationSegmentInput, joined bool) []PublicationMediaInput {
@@ -1010,7 +1042,7 @@ func (h *PublicationHandler) connectorCapabilitiesWithDB(
 	db bun.IDB,
 	account models.SocialAccount,
 ) ([]capabilities.Capability, bool, error) {
-	if h == nil || h.connectors == nil || db == nil {
+	if h == nil || h.connectors == nil || db == nil || account.PublishingConnectionID != "" {
 		return nil, false, nil
 	}
 	var binding models.ProviderAccountBinding

@@ -5,7 +5,7 @@
 	inspector fields written as one undo entry per gesture.
 -->
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import {
 		ColorRow,
 		ControlRow,
@@ -16,7 +16,7 @@
 	} from '#lib/components/editor-density/index.ts';
 	import EditorFontPicker from '#lib/components/editor-font-picker.svelte';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { editorCommands } from '#lib/video-editor/commands/registry.ts';
 	import {
 		numberFieldGesture,
@@ -25,7 +25,7 @@
 	import type { TimelineItem } from '#lib/video-editor/project/types.ts';
 	import { sequenceStore } from '#lib/video-editor/sequences/sequence-store.svelte.ts';
 	import { updateItemProperties } from '#lib/video-editor/timeline/actions/items.ts';
-	import { executeAtomic } from '#lib/video-editor/timeline/commands/command-store.svelte.ts';
+	import { execute } from '#lib/video-editor/timeline/commands/command-store.svelte.ts';
 	import { timelineStore } from '#lib/video-editor/timeline/stores/timeline-store.svelte.ts';
 	import {
 		CAPTION_STYLE_PRESETS,
@@ -87,7 +87,7 @@
 
 	function commitAll(patch: Partial<TimelineItem>): void {
 		if (locked) return;
-		const changed = executeAtomic('UPDATE_CAPTION_STYLE', () =>
+		const changed = execute('UPDATE_CAPTION_STYLE', () =>
 			live.reduce((any, layer) => updateItemProperties(layer.id, patch) || any, false)
 		);
 		if (changed) onedit();

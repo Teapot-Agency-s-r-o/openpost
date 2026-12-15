@@ -14,9 +14,12 @@
 	import facebook from '../../../../../assets/logos/facebook.svg?raw';
 	import tiktok from '../../../../../assets/logos/tiktok.svg?raw';
 	import pinterest from '../../../../../assets/logos/pinterest.svg?raw';
+	import whatsapp from '../../../../../assets/logos/whatsapp.svg?raw';
+	import slack from '../../../../../assets/logos/slack.svg?raw';
+	import snapchat from '../../../../../assets/logos/snapchat.svg?raw';
 	import telegram from '../../../../../assets/logos/telegram.svg?raw';
 	import { getPlatformKey } from '#lib/utils.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 
 	interface Props {
 		platform: string;
@@ -41,6 +44,9 @@
 		['facebook', facebook],
 		['tiktok', tiktok],
 		['pinterest', pinterest],
+		['whatsapp', whatsapp],
+		['slack', slack],
+		['snapchat', snapchat],
 		['telegram', telegram]
 	]);
 	const platformKey = $derived(getPlatformKey(platform));

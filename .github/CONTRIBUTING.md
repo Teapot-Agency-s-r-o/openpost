@@ -1,14 +1,21 @@
 # Contributing to OpenPost
 
-OpenPost uses a project-owned Devenv environment so local and CI commands stay aligned.
+Install Git and the Bun version pinned in `package.json`. To run the full app,
+use Devenv or install Node.js 24, Go and PostgreSQL 17.
 
 ```bash
 git clone https://github.com/getopenpost/openpost.git
 cd openpost
-direnv allow
-devenv shell -- setup
-bun run verify
+bun dev
 ```
+
+Open the URL printed after `OpenPost ready`. Run `bun run setup` to prepare browser tests and `bun run doctor` to check your tools.
+
+For a web-only checkout or cloud agent with Git, Bun and Node.js 24, run
+`bun run setup frontend`, `bun run setup marketing` or `bun run setup docs`.
+These skip Go, PostgreSQL and Chromium. Use the same scope with `bun dev`
+or `bun run doctor`. See [scoped setup](../docs/development/setup.md#prepare-a-single-site)
+for the tools each check requires.
 
 Use [Conventional Commits](https://www.conventionalcommits.org/) because release versions are derived from commit intent:
 

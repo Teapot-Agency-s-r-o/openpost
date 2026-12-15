@@ -29,6 +29,8 @@ in
     pkgs.jq
     pkgs.ripgrep
     pkgs.uv
+    # Records CLI demos (tests/capture/cli).
+    pkgs.vhs
   ];
 
   # go.mod pins the patched Go release; fetch it when nixpkgs trails.
@@ -69,6 +71,7 @@ in
       proxy.hostname = "openpost-api-${worktreeId}.localhost";
       env = {
         OPENPOST_PORT = backendPort;
+        OPENPOST_DEV_API_ONLY = "1";
         OPENPOST_APP_URL = "http://${appHost}";
         OPENPOST_PUBLIC_URL = "http://${appHost}";
         OPENPOST_DATABASE_URL = "postgres://openpost:openpost@127.0.0.1:${toString config.env.PGPORT}/openpost_dev?sslmode=disable";
@@ -113,16 +116,15 @@ in
 
   scripts.setup.exec = ''
     cd "${root}"
-    bun install --frozen-lockfile
-    bun run browser:install
-    if (umask 077; set -o noclobber; cat apps/server/.env.example > apps/server/.env) 2>/dev/null; then
-      echo "Created apps/server/.env; edit it with local credentials as needed"
-    fi
+    exec bun run setup
   '';
 
   # The hook script selects its mode from its own name, so install copies.
+  # Install into this repository's hooks, never `--git-path hooks`: with a global
+  # core.hooksPath that resolves to the machine-wide directory and overwrites its
+  # hooks for every repository. Pass-through global hooks run these.
   enterShell = ''
-    if hooks="$(git rev-parse --git-path hooks 2>/dev/null)"; then
+    if hooks="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hooks"; then
       for hook in pre-commit pre-push; do
         cmp -s scripts/changed-files-check.sh "$hooks/$hook" 2>/dev/null ||
           { mkdir -p "$hooks" && install -m 755 scripts/changed-files-check.sh "$hooks/$hook"; } 2>/dev/null || true

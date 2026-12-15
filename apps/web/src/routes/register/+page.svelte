@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { auth } from '#lib/stores/auth.ts';
-	import { ThemeIcon, ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon, ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { resolveAppPath } from '#lib/app-path.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Input } from '@openpost/ui/components/input';
+	import { Label } from '@openpost/ui/components/label';
 	import PasswordField from '#lib/components/password-field.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PurchaseChoiceError from '#lib/components/purchase-choice-error.svelte';
@@ -424,28 +424,8 @@
 				bind:value={password}
 				required
 				autocomplete="new-password"
-				placeholder={m.auth_password_min_placeholder()}
 				describedby="password-rules"
 			/>
-
-			<div id="password-rules" class="rounded-md border bg-muted/20 p-3 text-sm">
-				<p class="font-medium">{m.auth_password_rules_heading()}</p>
-				<ul class="mt-2 space-y-2" aria-live="polite">
-					{#each [{ met: passwordHasMinimum, label: m.auth_password_rule_minimum() }, { met: passwordsMatch, label: m.auth_password_rule_match() }] as rule (rule.label)}
-						<li class="flex items-center gap-2" class:text-muted-foreground={!rule.met}>
-							{#if rule.met}
-								<ThemeIcon role="check" class="size-4 text-emerald-600 dark:text-emerald-400" />
-							{:else}
-								<ProtectedIcon icon="pending" class="size-4" />
-							{/if}
-							<span class="sr-only">
-								{rule.met ? m.auth_password_rule_met() : m.auth_password_rule_pending()}
-							</span>
-							<span>{rule.label}</span>
-						</li>
-					{/each}
-				</ul>
-			</div>
 
 			<PasswordField
 				id="confirmPassword"
@@ -453,9 +433,24 @@
 				bind:value={confirmPassword}
 				required
 				autocomplete="new-password"
-				placeholder={m.auth_password_confirm_placeholder()}
 				describedby="password-rules"
 			/>
+
+			<ul id="password-rules" class="flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-live="polite">
+				{#each [{ met: passwordHasMinimum, label: m.auth_password_rule_minimum() }, { met: passwordsMatch, label: m.auth_password_rule_match() }] as rule (rule.label)}
+					<li class="flex items-center gap-2" class:text-muted-foreground={!rule.met}>
+						{#if rule.met}
+							<ThemeIcon role="check" class="size-4 text-emerald-600 dark:text-emerald-400" />
+						{:else}
+							<ProtectedIcon icon="pending" class="size-4" />
+						{/if}
+						<span class="sr-only">
+							{rule.met ? m.auth_password_rule_met() : m.auth_password_rule_pending()}
+						</span>
+						<span>{rule.label}</span>
+					</li>
+				{/each}
+			</ul>
 
 			{#if authConfiguration?.legal_acceptance_required}
 				<div class="flex items-start gap-3 rounded-md border p-3">

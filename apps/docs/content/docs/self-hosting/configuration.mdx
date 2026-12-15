@@ -4,11 +4,11 @@ description: Learn which settings live in your environment and which you can cha
 icon: Settings2
 ---
 
-OpenPost reads its configuration from two places. Environment variables set the basics the server needs before it can open its database. Instance administrators change everything else in **Settings → Advanced → Configuration**.
+OpenPost reads environment variables before it opens the database. Instance admins can manage other server settings in **Settings → Instance → Configuration** and [Zernio publishing](#zernio-publishing) in **Accounts**.
 
 ## How configuration works
 
-The Docker Compose example reads `.env` when the container starts. Keep deployment settings there or in your secret store. Recreate the container after any change, because a plain restart keeps the previous environment:
+Keep deployment settings in `.env` or your secret store. After changing `.env`, recreate the Docker Compose container to load the new values. A restart keeps the previous environment.
 
 ```sh
 docker compose up -d --force-recreate openpost
@@ -16,9 +16,9 @@ docker compose up -d --force-recreate openpost
 
 Most variables also accept a `_FILE` companion, such as `OPENPOST_JWT_SECRET_FILE=/run/secrets/openpost-jwt-secret`, which reads the value from a mounted file. A direct variable wins over its `_FILE` companion, so leave the direct one unset. `META_GRAPH_API_VERSION` and `LINKEDIN_API_VERSION` are read directly and have no `_FILE` form.
 
-Settings an administrator can also edit in the app follow this order, highest first:
+Settings in **Instance → Configuration** follow this order, highest first:
 
-1. A value saved in **Settings → Advanced → Configuration**. It overrides the environment.
+1. A value saved in **Settings → Instance → Configuration**. It overrides the environment.
 2. The environment variable or its `_FILE` companion.
 3. The built-in default.
 
@@ -122,7 +122,7 @@ A provider app is the developer app that identifies your OpenPost instance to a 
 <Tabs group="provider-apps">
   <Tab title="Settings form">
 
-Sign in as the instance administrator, open **Settings → Advanced → Configuration → Provider apps**, choose the provider, and enter its client ID, client secret and redirect URI. Save, then restart OpenPost. The form covers X, LinkedIn, Threads, Facebook Pages, Instagram (including direct login), YouTube, TikTok and Mastodon. Mastodon also needs the instance URL. Saved secrets are encrypted.
+Sign in as the instance administrator, open **Settings → Instance → Configuration → Provider apps**, choose the provider, and enter its client ID, client secret and redirect URI. Save, then restart OpenPost. The form covers X, LinkedIn, Threads, Facebook Pages, Instagram (including direct login), YouTube, TikTok and Mastodon. Mastodon also needs the instance URL. Saved secrets are encrypted.
 
   </Tab>
   <Tab title="Environment JSON">
@@ -156,6 +156,15 @@ When `redirect_uri` is omitted, OpenPost derives `OPENPOST_APP_URL` plus `/api/v
 | `OPENPOST_DISCORD_PRESENCE_STREAM_URL`     | Empty                       | An HTTPS Twitch or YouTube URL that makes an instance Discord bot show `Streaming` instead of `Watching`.                                                                                   |
 
 X direct-message inbox support has its own OAuth 2.0 credentials, separate from X publishing: `OPENPOST_X_MESSAGING_CLIENT_ID`, `_CLIENT_SECRET`, `_REDIRECT_URI` and `_WEBHOOK_ID`, plus `OPENPOST_X_MESSAGING_MONTHLY_BUDGET_MICROUSD` (default `0`, which keeps paid inbox subscriptions off) and `OPENPOST_X_MESSAGING_PROVIDER_SPENDING_LIMIT_CONFIRMED` (default `false`). Set up X's own spending limits before confirming them.
+
+## Zernio publishing
+
+An instance admin who also administers the workspace can [enable sign-in through Zernio](/self-hosting/integrations/zernio). Use one key per workspace and keep it out of `OPENPOST_PROVIDER_APPS`.
+
+- **In OpenPost**, open **Settings → Configuration → Provider apps → Set up Zernio** and enter the key. OpenPost encrypts it with `OPENPOST_ENCRYPTION_KEY` when you save.
+- **In Docker Compose**, set `OPENPOST_ZERNIO_WORKSPACE_ID` and either `OPENPOST_ZERNIO_API_KEY` or `OPENPOST_ZERNIO_API_KEY_FILE`. Recreate the container and open **Settings → Configuration → Provider apps → Manage Zernio**. Saving replaces any in-app key for that workspace with a fingerprint of the server key.
+
+Select an existing profile or let OpenPost create one with an unscoped key. Check **Allowed networks** and choose **Save**. Members can now sign in to those networks from **Accounts**. After rotating a server key, recreate the container and save the settings again to verify access.
 
 ## MCP tools
 

@@ -1,19 +1,16 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import cli from "../packages/cli/package.json" with { type: "json" };
+import n8n from "../packages/n8n-nodes-openpost/package.json" with { type: "json" };
+import sdk from "../packages/sdk/package.json" with { type: "json" };
+import { escapeXML, writeSvgs } from "./readme-svg.mjs";
 import { ditherThreshold } from "../packages/dither/src/paint.ts";
-import { readCatalogs, translationCoverage } from "./translation-coverage.mjs";
 
 const DEFAULT_REPOSITORY = "getopenpost/openpost";
-const BADGE_NAMES = ["downloads", "release", "stars", "translations", "follow-dev"];
-const NPM_PACKAGES = ["@getopenpost/sdk", "@getopenpost/cli", "@getopenpost/n8n-nodes-openpost"];
+const NPM_PACKAGES = [sdk.name, cli.name, n8n.name];
 // The npm downloads API only serves explicit ranges, so start at the registry
 // epoch and let the API clamp to each package's first published day. One point
 // call per package returns its all-time total.
 const NPM_DOWNLOADS_SINCE = "2015-01-01";
-const X_LOGO_PATH =
-  "M18.901 1.153h3.68l-8.04 9.19L24 22.847h-7.406l-5.8-7.584-6.64 7.584H.47l8.6-9.83L0 1.154h7.594l5.24 6.932Zm-1.291 19.492h2.04L6.486 3.24H4.298Z";
-
 const COLORS = {
   downloads: {
     light: ["#dff4e4", "#9ed9ad", "#173d24", "#102117"],
@@ -23,19 +20,37 @@ const COLORS = {
     light: ["#ffe5d0", "#f3b77f", "#4c210d", "#2a160b"],
     dark: ["#3b2416", "#ffad66", "#fff0e2", "#2a160b"],
   },
+  license: {
+    light: ["#e0ebff", "#a9c5fa", "#163052", "#101d31"],
+    dark: ["#1e2d4d", "#8fb8ff", "#e7f2ff", "#101d31"],
+  },
+  sdk: {
+    light: ["#eee3ff", "#cfb3fc", "#3c225c", "#250f3f"],
+    dark: ["#34254a", "#c5a5f8", "#f7eaff", "#250f3f"],
+  },
+  cli: {
+    light: ["#d9f4f3", "#94dfd8", "#134441", "#0c2d2b"],
+    dark: ["#123a39", "#72d3ca", "#d9faf7", "#0c2d2b"],
+  },
+  n8n: {
+    light: ["#ffe4e9", "#ffafbe", "#661934", "#411022"],
+    dark: ["#492130", "#ff95aa", "#ffe4eb", "#411022"],
+  },
   stars: {
     light: ["#fff1bc", "#ffd45c", "#382600", "#201500"],
     dark: ["#3c3214", "#ffd45c", "#fff7d6", "#211900"],
   },
-  translations: {
-    light: ["#e2e9ff", "#a9bdf5", "#16244a", "#0e1631"],
-    dark: ["#1b2440", "#86a5f7", "#e8eeff", "#0e1631"],
-  },
-  "follow-dev": {
-    light: ["#e8e8e8", "#d0d0d0", "#242424", "#111111"],
-    dark: ["#292929", "#e8e8e8", "#f4f4f4", "#111111"],
-  },
 };
+// Label, chip width, light fill, dark fill, and ink. Go's mark is the full wordmark.
+const STACK = {
+  svelte: ["SvelteKit", 94, "#ffddd0", "#ff996e", "#6a2408"],
+  typescript: ["TypeScript", 104, "#d9eaff", "#94c4ff", "#133562"],
+  go: ["Go", 57, "#c5f3fc", "#63d9ef", "#073946"],
+  postgresql: ["PostgreSQL", 111, "#d9e5f4", "#aeccec", "#163451"],
+  expo: ["Expo", 71, "#e4e0ff", "#bcb2ff", "#292055"],
+  bun: ["Bun", 64, "#f7e9db", "#f5d2af", "#452b1d"],
+};
+const BADGE_NAMES = [...Object.keys(COLORS), ...Object.keys(STACK)];
 
 function usage() {
   return "usage: bun scripts/generate-readme-badges.mjs [--repo owner/name] [--output-dir assets/badges]";
@@ -191,20 +206,6 @@ async function fetchNpmDownloads(fetchImpl = fetch) {
   return bodies.map((body) => body.downloads);
 }
 
-function escapeXML(value) {
-  return String(value).replace(
-    /[&<>"']/g,
-    (character) =>
-      ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&apos;",
-      })[character],
-  );
-}
-
 function textWidth(value) {
   return Math.max(28, [...String(value)].length * 7.2 + 16);
 }
@@ -225,72 +226,62 @@ function ditherPattern() {
   return `<pattern id="dither" width="8" height="28" patternUnits="userSpaceOnUse">${rects.join("")}</pattern>`;
 }
 
-export function formatTranslations({ languages, percent }) {
-  return `${languages} languages · ${percent}%`;
+function renderStackBadge(kind, mode) {
+  const [name, width, light, dark, ink] = STACK[kind];
+  const wordmark = kind === "go";
+  const size = wordmark ? width - 16 : 18;
+  const icon = readFileSync(new URL(`../assets/logos/${kind}.svg`, import.meta.url), "utf8")
+    .trim()
+    .replace(
+      "<svg ",
+      `<svg x="8" y="${(28 - size) / 2}" width="${size}" height="${size}" fill="${ink}" `,
+    );
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="28" viewBox="0 0 ${width} 28" role="img" aria-label="${name}">
+  <defs>${ditherPattern()}</defs>
+  <rect width="${width}" height="28" rx="6" fill="${mode === "dark" ? dark : light}"/>
+  <rect x=".5" y=".5" width="${width - 1}" height="27" rx="5.5" fill="url(#dither)" stroke="${ink}" stroke-opacity=".15"/>
+  ${icon}${wordmark ? "" : `<text x="32" y="14" fill="${ink}" font-family="Geist,Arial,sans-serif" font-size="12" font-weight="700" dominant-baseline="middle">${name}</text>`}
+</svg>`;
 }
 
 export function renderBadge(kind, value, mode, detail) {
   if (!BADGE_NAMES.includes(kind)) throw new Error(`Unknown badge: ${kind}`);
-  const isFollowBadge = kind === "follow-dev";
-  const label = isFollowBadge ? "follow" : kind;
-  const displayValue = isFollowBadge ? "X" : String(value);
-  const titleValue =
-    typeof detail === "string" && detail && !isFollowBadge
-      ? `${displayValue} (${detail})`
-      : displayValue;
-  const description =
-    typeof detail === "string" && detail && !isFollowBadge
-      ? `OpenPost ${label} badge (${detail})`
-      : `OpenPost ${label} badge`;
-  const labelWidth = textWidth(label);
-  const valueWidth = isFollowBadge ? 28 : textWidth(displayValue);
+  if (Object.hasOwn(STACK, kind)) return renderStackBadge(kind, mode);
+  const displayValue = String(value);
+  const suffix = detail ? ` (${detail})` : "";
+  const titleValue = displayValue + suffix;
+  const description = `OpenPost ${kind} badge${suffix}`;
+  const labelWidth = textWidth(kind);
+  const valueWidth = textWidth(displayValue);
   const width = labelWidth + valueWidth;
   const palette = COLORS[kind][mode];
   if (!palette) throw new Error(`Unknown ${kind} value: ${displayValue}`);
   const [labelBackground, valueBackground, labelInk, valueInk] = palette;
   const valueX = labelWidth;
-  const valueMarkup = isFollowBadge
-    ? `<path d="${X_LOGO_PATH}" transform="translate(${valueX + 5} 5) scale(0.75)" fill="${valueInk}"/>`
-    : `<text x="${valueX + valueWidth / 2}" y="14" fill="${valueInk}" font-family="Geist,Arial,sans-serif" font-size="12" font-weight="700" text-anchor="middle" dominant-baseline="middle">${escapeXML(displayValue)}</text>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(width)}" height="28" viewBox="0 0 ${Math.ceil(width)} 28" role="img" aria-labelledby="title desc" shape-rendering="crispEdges"><title id="title">${escapeXML(label)}: ${escapeXML(titleValue)}</title><desc id="desc">${escapeXML(description)}</desc><defs><clipPath id="badge-clip"><rect width="${Math.ceil(width)}" height="28" rx="6"/></clipPath>${ditherPattern()}</defs><g clip-path="url(#badge-clip)"><rect width="${Math.ceil(width)}" height="28" fill="${labelBackground}"/><rect x="${valueX}" width="${valueWidth}" height="28" fill="${valueBackground}"/><rect x="${valueX}" width="${valueWidth}" height="28" fill="url(#dither)"/></g><rect x='0.5' y='0.5' width='${Math.ceil(width) - 1}' height='27' rx='5.5' fill='none' stroke='#000' stroke-opacity='0.12'/><g fill="${labelInk}" font-family="Geist,Arial,sans-serif" font-size="12" font-weight="600" dominant-baseline="middle"><text x="8" y="14">${escapeXML(label)}</text></g>${valueMarkup}</svg>`;
-}
-
-async function writeBadges(data, outputDir) {
-  const destination = resolve(outputDir);
-  const files = [];
-  const detailFor = (kind) =>
-    kind === "downloads" &&
-    Number.isSafeInteger(data.downloadsGithub) &&
-    Number.isSafeInteger(data.downloadsNpm) &&
-    Number.isSafeInteger(data.downloadsDocker)
-      ? `GitHub ${data.downloadsGithub} + npm ${data.downloadsNpm} + Docker ${data.downloadsDocker}`
-      : undefined;
-  for (const kind of BADGE_NAMES) {
-    for (const mode of ["light", "dark"]) {
-      files.push({
-        path: `${destination}/${kind}-${mode}.svg`,
-        content: renderBadge(kind, data[kind], mode, detailFor(kind)),
-      });
-    }
-  }
-  await mkdir(destination, { recursive: true });
-  await Promise.all(files.map(({ path, content }) => writeFile(path, `${content}\n`, "utf8")));
-  return files.map(({ path }) => path);
+  const valueMarkup = `<text x="${valueX + valueWidth / 2}" y="14" fill="${valueInk}" font-family="Geist,Arial,sans-serif" font-size="12" font-weight="700" text-anchor="middle" dominant-baseline="middle">${escapeXML(displayValue)}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(width)}" height="28" viewBox="0 0 ${Math.ceil(width)} 28" role="img" aria-labelledby="title desc" shape-rendering="crispEdges"><title id="title">${escapeXML(kind)}: ${escapeXML(titleValue)}</title><desc id="desc">${escapeXML(description)}</desc><defs><clipPath id="badge-clip"><rect width="${Math.ceil(width)}" height="28" rx="6"/></clipPath>${ditherPattern()}</defs><g clip-path="url(#badge-clip)"><rect width="${Math.ceil(width)}" height="28" fill="${labelBackground}"/><rect x="${valueX}" width="${valueWidth}" height="28" fill="${valueBackground}"/><rect x="${valueX}" width="${valueWidth}" height="28" fill="url(#dither)"/></g><rect x='0.5' y='0.5' width='${Math.ceil(width) - 1}' height='27' rx='5.5' fill='none' stroke='#000' stroke-opacity='0.12'/><g fill="${labelInk}" font-family="Geist,Arial,sans-serif" font-size="12" font-weight="600" dominant-baseline="middle"><text x="8" y="14">${escapeXML(kind)}</text></g>${valueMarkup}</svg>`;
 }
 
 if (import.meta.main) {
   try {
     const options = parseArguments(process.argv.slice(2));
     if (!options) process.exit(0);
-    const { baseLocale, catalogs } = await readCatalogs(
-      resolve(dirname(fileURLToPath(import.meta.url)), ".."),
-    );
     const data = {
       ...(await fetchBadgeData(options.repository)),
-      translations: formatTranslations(translationCoverage(catalogs, baseLocale)),
+      license: "AGPL-3.0",
+      sdk: "v" + sdk.version,
+      cli: "v" + cli.version,
+      n8n: "v" + n8n.version,
     };
-    await writeBadges(data, options.outputDir);
-    console.log(`Updated ${BADGE_NAMES.length * 2} README badges for ${options.repository}.`);
+    const downloads = [data.downloadsGithub, data.downloadsNpm, data.downloadsDocker].every(
+      Number.isSafeInteger,
+    )
+      ? `GitHub ${data.downloadsGithub} + npm ${data.downloadsNpm} + Docker ${data.downloadsDocker}`
+      : undefined;
+    const count = await writeSvgs(options.outputDir, BADGE_NAMES, (kind, mode) =>
+      renderBadge(kind, data[kind], mode, kind === "downloads" ? downloads : undefined),
+    );
+    console.log(`Updated ${count} README badges for ${options.repository}.`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

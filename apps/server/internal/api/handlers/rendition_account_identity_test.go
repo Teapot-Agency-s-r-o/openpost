@@ -6,7 +6,7 @@ import (
 	"github.com/openpost/backend/internal/models"
 )
 
-func TestRenditionAccountDisplayNameIsHumanReadable(t *testing.T) {
+func TestHistoryDestinationLabelIsHumanReadable(t *testing.T) {
 	rendition := models.Rendition{Platform: "instagram"}
 	cases := []struct {
 		name    string
@@ -21,7 +21,7 @@ func TestRenditionAccountDisplayNameIsHumanReadable(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := renditionAccountDisplayName(tc.account, rendition); got != tc.want {
+			if got := historyDestinationLabel(tc.account, rendition); got != tc.want {
 				t.Fatalf("display name = %q, want %q", got, tc.want)
 			}
 		})

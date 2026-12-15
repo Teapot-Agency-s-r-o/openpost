@@ -15,6 +15,7 @@ import (
 	"github.com/openpost/backend/internal/platform"
 	"github.com/openpost/backend/internal/services/dataretention"
 	"github.com/openpost/backend/internal/services/organizationguard"
+	"github.com/openpost/backend/internal/services/publishingconnections"
 	"github.com/openpost/backend/internal/services/tokenmanager"
 	"github.com/openpost/backend/internal/services/youtubeprofile"
 	"github.com/uptrace/bun"
@@ -36,30 +37,20 @@ func (h *OAuthHandler) DisconnectAccount(api huma.API) {
 		Summary:     "Disconnect one social destination without revoking its provider grant",
 		Tags:        []string{tagAccounts},
 		Middlewares: huma.Middlewares{middleware.AuthMiddleware(api, h.auth)},
-		Errors:      []int{404, 409},
+		Errors:      []int{403, 404, 409},
 	}, func(ctx context.Context, input *DisconnectAccountInput) (*struct{}, error) {
 		account, err := h.getEditableAccount(ctx, input.AccountID, middleware.GetUserID(ctx))
 		if err != nil {
 			return nil, err
 		}
-		if account.OAuthGrantID == "" {
+		if account.OAuthGrantID == "" && account.PublishingConnectionID == "" {
 			return nil, huma.Error409Conflict(lastGrantDestinationMessage)
 		}
 
 		err = h.db.RunInTx(ctx, &sql.TxOptions{}, func(txCtx context.Context, tx bun.Tx) error {
-			if account.Platform == "youtube" {
-				if err := organizationguard.LockWorkspace(txCtx, tx, account.WorkspaceID); err != nil {
-					return err
-				}
-			}
-			if err := lockActiveAccountGrant(txCtx, tx, account); err != nil {
+			if err := prepareDisconnect(txCtx, tx, account); err != nil {
 				return err
 			}
-
-			if err := requireOtherActiveGrantDestination(txCtx, tx, account); err != nil {
-				return err
-			}
-
 			result, err := tx.NewUpdate().Model((*models.SocialAccount)(nil)).
 				Set("is_active = ?", false).
 				Where("id = ? AND workspace_id = ? AND oauth_grant_id = ? AND is_active = ?", account.ID, account.WorkspaceID, account.OAuthGrantID, true).
@@ -79,6 +70,9 @@ func (h *OAuthHandler) DisconnectAccount(api huma.API) {
 			}
 			return nil
 		})
+		if errors.Is(err, publishingconnections.ErrForbidden) {
+			return nil, huma.Error403Forbidden(err.Error())
+		}
 		if errors.Is(err, errLastGrantDestination) {
 			return nil, huma.Error409Conflict(lastGrantDestinationMessage)
 		}
@@ -91,6 +85,21 @@ func (h *OAuthHandler) DisconnectAccount(api huma.API) {
 
 		return nil, nil
 	})
+}
+
+func prepareDisconnect(ctx context.Context, tx bun.Tx, account models.SocialAccount) error {
+	if account.PublishingConnectionID != "" || account.Platform == "youtube" {
+		if err := organizationguard.LockWorkspace(ctx, tx, account.WorkspaceID); err != nil {
+			return err
+		}
+	}
+	if account.PublishingConnectionID != "" {
+		return publishingconnections.PrepareDisconnect(ctx, tx, workspaceActor(ctx, middleware.GetUserID(ctx)), account)
+	}
+	if err := lockActiveAccountGrant(ctx, tx, account); err != nil {
+		return err
+	}
+	return requireOtherActiveGrantDestination(ctx, tx, account)
 }
 
 func requireOtherActiveGrantDestination(ctx context.Context, db bun.IDB, account models.SocialAccount) error {
@@ -128,6 +137,9 @@ func (h *OAuthHandler) RevokeAccountGrant(api huma.API) {
 		account, err := h.getEditableAccount(ctx, input.AccountID, userID)
 		if err != nil {
 			return nil, err
+		}
+		if account.PublishingConnectionID != "" {
+			return nil, huma.Error409Conflict("Disconnect this account or remove its publishing connection.")
 		}
 		if err := h.revokeProviderAuthorization(ctx, account); err != nil {
 			log.Printf("failed to revoke provider authorization account=%s provider=%s: %v", account.ID, account.Platform, err)

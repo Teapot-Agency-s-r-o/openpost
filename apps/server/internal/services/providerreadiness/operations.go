@@ -17,6 +17,7 @@ type accountOperationRule struct {
 // accountOperationRules is the single registry of non-publishing account
 // operations governed by provider readiness.
 var accountOperationRules = []accountOperationRule{
+	{provider: capabilities.ProviderGoogleBusiness, operation: OperationAnalytics},
 	{provider: capabilities.ProviderPinterest, operation: OperationDiscover},
 	{provider: capabilities.ProviderPinterest, operation: OperationAnalytics},
 	{provider: capabilities.ProviderTelegram, operation: OperationObservation},
@@ -47,7 +48,7 @@ func AccountOperationSupported(provider, connectionMode string, operation Operat
 // empty connection mode does not match mode-scoped rules (e.g. a Discord
 // webhook without an instance URL never matches Discord bot analytics).
 func AccountOperationApplies(account models.SocialAccount, operation Operation) bool {
-	return operationMatchesRule(account.Platform, accountConfigurationRef(account), operation, false)
+	return account.PublishingConnectionID == "" && operationMatchesRule(account.Platform, accountConfigurationRef(account), operation, false)
 }
 
 func operationMatchesRule(provider, connectionMode string, operation Operation, wildcardEmptyMode bool) bool {

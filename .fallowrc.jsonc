@@ -44,8 +44,7 @@
     "packages/ui/src/lib/components/post-editor.svelte",
     // Same boundary for the dithered charts: `@openpost/ui/components/dither` resolves to dist.
     "packages/ui/src/lib/components/dither/index.ts",
-    // Same boundary for the color picker and the menu and tooltip barrels the
-    // web `ui/*` shims re-export.
+    // These public UI subpaths also resolve to dist.
     "packages/ui/src/lib/components/color-picker.svelte",
     "packages/ui/src/lib/components/{context-menu,dropdown-menu,menubar,tooltip}/index.ts",
     // Published and shared library surfaces.
@@ -62,7 +61,11 @@
     {
       "name": "openpost-tooling",
       "detection": { "type": "fileExists", "pattern": "scripts/tasks.mjs" },
-      "entryPoints": ["scripts/**/*.{js,mjs,ts}"],
+      "entryPoints": [
+        "scripts/**/*.{js,mjs,ts}",
+        "apps/web/scripts/render-video-editor-posters.ts",
+        "apps/marketing/scripts/sync-provider-reference-limits.mjs",
+      ],
       "entryPointRole": "support",
       "toolingDependencies": [
         "@iconify-json/heroicons",

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import type { components } from '#lib/api/types.js';
@@ -18,14 +18,14 @@
 		SETTINGS_INITIAL_LOAD_PARTICIPANT
 	} from '#lib/settings-initial-load.svelte.ts';
 	import { schedulingQueryAPI } from '#lib/query/scheduling.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
-	import * as RadioGroup from '#lib/components/ui/radio-group/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Input } from '@openpost/ui/components/input';
+	import { Label } from '@openpost/ui/components/label';
+	import * as RadioGroup from '@openpost/ui/components/radio-group';
 	import Disclosure from '#lib/components/disclosure.svelte';
-	import * as Select from '#lib/components/ui/select/index.ts';
-	import * as Tooltip from '#lib/components/ui/tooltip/index.ts';
+	import * as Select from '@openpost/ui/components/select';
+	import * as Tooltip from '@openpost/ui/components/tooltip';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import type { DestructiveActionOutcome } from '#lib/destructive-action-outcome.ts';
@@ -44,7 +44,7 @@
 	} from '#lib/utils.ts';
 	import { showToast } from '#lib/toast.ts';
 	import { getOptionalUnsavedChanges } from '#lib/unsaved-changes.svelte.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 
 	type RepostSettings = components['schemas']['SettingsResponse'];
 	type RepostAccount = components['schemas']['AccountOption'];
@@ -706,20 +706,15 @@
 										disabled={!settings.can_manage}
 										aria-label={m.repost_threshold_mode()}
 									>
-										{#each [['all', m.repost_require_all(), m.repost_require_all_body()], ['any', m.repost_require_any(), m.repost_require_any_body()]] as option (option[0])}
+										{#each [['all', m.repost_require_all_body()], ['any', m.repost_require_any_body()]] as [value, label] (value)}
 											<label
 												class={[
-													'flex min-h-11 cursor-pointer items-start gap-3 rounded-md border p-3',
-													policy.rule.threshold_mode === option[0] && 'border-primary bg-primary/5'
+													'flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2',
+													policy.rule.threshold_mode === value && 'border-primary bg-primary/5'
 												]}
 											>
-												<RadioGroup.Item value={option[0]} class="mt-0.5" />
-												<span>
-													<span class="block text-sm font-medium">{option[1]}</span>
-													<span class="block text-xs leading-5 text-muted-foreground"
-														>{option[2]}</span
-													>
-												</span>
+												<RadioGroup.Item {value} />
+												<span class="text-sm font-medium">{label}</span>
 											</label>
 										{/each}
 									</RadioGroup.Root>

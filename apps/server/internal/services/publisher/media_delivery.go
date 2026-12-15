@@ -23,15 +23,11 @@ import (
 	"github.com/openpost/backend/internal/services/mediastore"
 	"github.com/openpost/backend/internal/services/providerwrite"
 	"github.com/openpost/backend/internal/services/publicationauth"
+	"github.com/openpost/backend/internal/services/publicationtracking"
 	"github.com/openpost/backend/internal/services/publicurl"
 	"github.com/openpost/backend/internal/settingx"
 	"github.com/openpost/backend/internal/textutil"
 	"github.com/uptrace/bun"
-)
-
-const (
-	providerMediaStatusReady  = "ready"
-	providerMediaStatusFailed = "failed"
 )
 
 // mediaUploadTarget is one destination output's media delivery context. The
@@ -66,49 +62,56 @@ func (s *Service) platformMediaID(ctx context.Context, target *mediaUploadTarget
 		}
 		target.relations = &relations
 	}
-	relations := *target.relations
-	if uploader, ok := target.provider.(platform.ResumableMetadataMediaUploader); ok {
-		return s.resumablePlatformMediaID(ctx, target, uploader, media, relations, settings)
-	}
-	publication, rendition, account := target.publication, target.rendition, target.account
-	return cachedPlatformMediaID(media.ID,
-		func() (string, error) {
-			return s.loadReadyRenditionMediaDelivery(ctx, publication, rendition, account, media.ID, relations)
-		},
-		func() (string, error) {
-			return s.uploadRenditionMediaToPlatform(ctx, target, media, settings)
-		},
-		func(platformMediaID, status string, retryClassification platform.MediaRetryClassification, errorMessage string) error {
-			state := platform.ResumableMediaUploadState{
-				ProviderMediaID:     platformMediaID,
-				TotalBytes:          media.Size,
-				Status:              platform.MediaUploadStatus(status),
-				RetryClassification: retryClassification,
-			}
-			return s.saveRenditionMediaDelivery(ctx, publication, rendition, account, media.ID, relations, state, errorMessage)
-		})
-}
-
-func cachedPlatformMediaID(mediaID string, load func() (string, error), upload func() (string, error), save func(string, string, platform.MediaRetryClassification, string) error) (string, error) {
-	platformMediaID, err := load()
-	if err != nil || platformMediaID != "" {
-		return platformMediaID, err
-	}
-	platformMediaID, err = upload()
+	state, storedRelations, err := s.loadRenditionMediaDeliveryState(ctx, target, media.ID)
 	if err != nil {
-		retryClassification, classified := platform.MediaRetryClassificationForError(err)
-		if !classified || retryClassification == platform.MediaRetryNone {
-			retryClassification = platform.MediaRetrySafeResume
-		}
-		if saveErr := save("", providerMediaStatusFailed, retryClassification, err.Error()); saveErr != nil {
-			log.Printf("[Publisher] Failed to record provider media upload failure for media %s: %v", mediaID, saveErr)
-		}
 		return "", err
 	}
-	if saveErr := save(platformMediaID, providerMediaStatusReady, platform.MediaRetryNone, ""); saveErr != nil {
-		log.Printf("[Publisher] Failed to record provider media state for media %s: %v", mediaID, saveErr)
+	uploader, resumable := target.provider.(platform.ResumableMetadataMediaUploader)
+	if resumable && expiredReadyMedia(target.account.Platform, state) {
+		state = platform.ResumableMediaUploadState{TotalBytes: media.Size}
 	}
-	return platformMediaID, nil
+	if state.Status == platform.MediaUploadReady && state.ProviderMediaID != "" && storedRelations == *target.relations {
+		return state.ProviderMediaID, nil
+	}
+	if resumable {
+		return s.resumablePlatformMediaID(ctx, target, uploader, media, state, settings)
+	}
+	return s.nonResumablePlatformMediaID(ctx, target, media, state, settings)
+}
+
+func (s *Service) nonResumablePlatformMediaID(
+	ctx context.Context,
+	target *mediaUploadTarget,
+	media models.MediaAttachment,
+	previous platform.ResumableMediaUploadState,
+	settings map[string]any,
+) (string, error) {
+	if previous.Status == platform.MediaUploadFailed && previous.RetryClassification == platform.MediaRetryTerminal {
+		return "", &platform.MediaUploadError{
+			RetryClassification: platform.MediaRetryTerminal,
+			Err:                 errors.New("the previous provider media upload ended with an unknown or rejected outcome; OpenPost did not upload it again"),
+		}
+	}
+	id, err := s.uploadRenditionMediaToPlatform(ctx, target, media, settings)
+	state := platform.ResumableMediaUploadState{TotalBytes: media.Size}
+	message := ""
+	if err != nil {
+		classification, classified := platform.MediaRetryClassificationForError(err)
+		if !classified || classification == platform.MediaRetryNone {
+			classification = platform.MediaRetrySafeResume
+		}
+		state.Status = platform.MediaUploadFailed
+		state.RetryClassification = classification
+		message = err.Error()
+	} else {
+		state.ProviderMediaID = id
+		state.Status = platform.MediaUploadReady
+		state.RetryClassification = platform.MediaRetryNone
+	}
+	if saveErr := s.saveRenditionMediaDelivery(ctx, target, media.ID, state, message); saveErr != nil {
+		log.Printf("[Publisher] Failed to record provider media state for media %s (%s): %v", media.ID, state.Status, saveErr)
+	}
+	return state.ProviderMediaID, err
 }
 
 // validateRenditionMediaDeliveryOwner proves the media is attached to this
@@ -186,21 +189,12 @@ func (s *Service) resumablePlatformMediaID(
 	target *mediaUploadTarget,
 	uploader platform.ResumableMetadataMediaUploader,
 	media models.MediaAttachment,
-	relations renditionMediaRelations,
+	state platform.ResumableMediaUploadState,
 	settings map[string]any,
 ) (string, error) {
-	publication, rendition, account := target.publication, target.rendition, target.account
-	state, storedRelations, err := s.loadRenditionMediaDeliveryState(ctx, publication, rendition, account, media.ID)
-	if err != nil {
-		return "", err
-	}
-	if expiredReadyMedia(account.Platform, state) {
-		state = platform.ResumableMediaUploadState{TotalBytes: media.Size}
-	}
+	account := target.account
+	// A ready upload with changed related media needs reconciliation.
 	if state.Status == platform.MediaUploadReady && state.ProviderMediaID != "" {
-		if storedRelations == relations {
-			return state.ProviderMediaID, nil
-		}
 		state.Status = platform.MediaUploadUploaded
 		state.RetryClassification = platform.MediaRetryReconcile
 	}
@@ -212,16 +206,16 @@ func (s *Service) resumablePlatformMediaID(
 	}
 	checkpoint := func(next platform.ResumableMediaUploadState) error {
 		state = next
-		return s.saveRenditionMediaDelivery(ctx, publication, rendition, account, media.ID, relations, next, "")
+		return s.saveRenditionMediaDelivery(ctx, target, media.ID, next, "")
 	}
-	req, closeReaders, err := s.renditionUploadRequest(ctx, publication.WorkspaceID, rendition, media, settings, false)
+	req, closeReaders, err := s.renditionUploadRequest(ctx, target.publication.WorkspaceID, target.rendition, media, settings, false)
 	if err != nil {
 		return "", err
 	}
 	defer closeReaders()
 	providerMediaID, uploadErr := uploader.UploadMediaResumable(ctx, target.token, account.AccountID, req, state, checkpoint)
 	if uploadErr != nil {
-		return "", s.recordRenditionMediaUploadFailure(ctx, target, media.ID, relations, state, uploadErr)
+		return "", s.recordRenditionMediaUploadFailure(ctx, target, media.ID, state, uploadErr)
 	}
 	if providerMediaID == "" {
 		return "", fmt.Errorf("provider resumable upload returned an empty media id")
@@ -245,7 +239,6 @@ func (s *Service) recordRenditionMediaUploadFailure(
 	ctx context.Context,
 	target *mediaUploadTarget,
 	mediaID string,
-	relations renditionMediaRelations,
 	state platform.ResumableMediaUploadState,
 	uploadErr error,
 ) error {
@@ -267,7 +260,7 @@ func (s *Service) recordRenditionMediaUploadFailure(
 	default:
 		state.RetryClassification = platform.MediaRetryTerminal
 	}
-	if saveErr := s.saveRenditionMediaDelivery(ctx, target.publication, target.rendition, target.account, mediaID, relations, state, uploadErr.Error()); saveErr != nil {
+	if saveErr := s.saveRenditionMediaDelivery(ctx, target, mediaID, state, uploadErr.Error()); saveErr != nil {
 		log.Printf("[Publisher] Failed to checkpoint resumable media error for rendition %s media %s: %v", target.rendition.ID, mediaID, saveErr)
 	}
 	return uploadErr
@@ -351,24 +344,8 @@ func resumableStateStrings(value any) []string {
 	}
 }
 
-func (s *Service) loadReadyRenditionMediaDelivery(ctx context.Context, publication *models.Publication, rendition *models.Rendition, account *models.SocialAccount, mediaID string, expectedRelations renditionMediaRelations) (string, error) {
-	state, storedRelations, err := s.loadRenditionMediaDeliveryState(ctx, publication, rendition, account, mediaID)
-	if err != nil {
-		return "", err
-	}
-	if state.Status == platform.MediaUploadReady && storedRelations == expectedRelations {
-		return state.ProviderMediaID, nil
-	}
-	if state.Status == platform.MediaUploadFailed && state.RetryClassification == platform.MediaRetryTerminal {
-		return "", &platform.MediaUploadError{
-			RetryClassification: platform.MediaRetryTerminal,
-			Err:                 errors.New("the previous provider media upload ended with an unknown or rejected outcome; OpenPost did not upload it again"),
-		}
-	}
-	return "", nil
-}
-
-func (s *Service) loadRenditionMediaDeliveryState(ctx context.Context, publication *models.Publication, rendition *models.Rendition, account *models.SocialAccount, mediaID string) (platform.ResumableMediaUploadState, renditionMediaRelations, error) {
+func (s *Service) loadRenditionMediaDeliveryState(ctx context.Context, target *mediaUploadTarget, mediaID string) (platform.ResumableMediaUploadState, renditionMediaRelations, error) {
+	publication, rendition, account := target.publication, target.rendition, target.account
 	var delivery models.RenditionMediaDelivery
 	err := s.db.NewSelect().Model(&delivery).
 		Where("workspace_id = ?", publication.WorkspaceID).
@@ -425,14 +402,13 @@ func (s *Service) loadRenditionMediaDeliveryState(ctx context.Context, publicati
 
 func (s *Service) saveRenditionMediaDelivery(
 	ctx context.Context,
-	publication *models.Publication,
-	rendition *models.Rendition,
-	account *models.SocialAccount,
+	target *mediaUploadTarget,
 	mediaID string,
-	relations renditionMediaRelations,
 	state platform.ResumableMediaUploadState,
 	errorMessage string,
 ) error {
+	publication, rendition, account := target.publication, target.rendition, target.account
+	relations := *target.relations
 	var encryptedState []byte
 	if state.OpaqueState != "" {
 		if s.mediaStateEncryptor == nil {
@@ -522,6 +498,9 @@ func (s *Service) uploadRenditionMediaToPlatform(ctx context.Context, target *me
 	if err := publicationauth.RequireReview(ctx, s.db, rendition.PublicationID); err != nil {
 		return "", err
 	}
+	if err := publicationtracking.Require(ctx, s.db, rendition.PublicationID, rendition.ID); err != nil {
+		return "", err
+	}
 	if uploader, ok := target.provider.(platform.MetadataMediaUploader); ok {
 		req, closeReaders, err := s.renditionUploadRequest(ctx, target.publication.WorkspaceID, rendition, media, settings, true)
 		if err != nil {
@@ -586,6 +565,9 @@ func (s *Service) renditionUploadRequest(ctx context.Context, workspaceID string
 		// review gate and the worker lease immediately before the write.
 		BeforeWrite: func(writeCtx context.Context) error {
 			if err := publicationauth.RequireReview(writeCtx, s.db, rendition.PublicationID); err != nil {
+				return &platform.MediaUploadError{RetryClassification: platform.MediaRetrySafeResume, Err: err}
+			}
+			if err := publicationtracking.Require(writeCtx, s.db, rendition.PublicationID, rendition.ID); err != nil {
 				return &platform.MediaUploadError{RetryClassification: platform.MediaRetrySafeResume, Err: err}
 			}
 			if err := providerwrite.RequireCurrentJobExecution(writeCtx, s.db, ""); err != nil {

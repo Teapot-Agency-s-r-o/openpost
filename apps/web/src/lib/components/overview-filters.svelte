@@ -7,12 +7,12 @@
 
 <script lang="ts">
 	import AppSelect from '#lib/components/app-select.svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
-	import * as Sheet from '#lib/components/ui/sheet/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
+	import * as Sheet from '@openpost/ui/components/sheet';
+	import { Label } from '@openpost/ui/components/label';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { Snippet } from 'svelte';
 	import {

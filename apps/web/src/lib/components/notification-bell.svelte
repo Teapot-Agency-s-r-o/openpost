@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -14,16 +14,13 @@
 		presentNotification,
 		isSafeLocalNotificationHref
 	} from '#lib/notification-presentation.ts';
-	import * as Sidebar from '#lib/components/ui/sidebar/index.ts';
-	import * as Popover from '#lib/components/ui/popover/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import * as Popover from '@openpost/ui/components/popover';
+	import { Button } from '@openpost/ui/components/button';
 	import EmptyState from './empty-state.svelte';
 	import InlineNotice from './inline-notice.svelte';
 	import PageLoading from './page-loading.svelte';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 
-	let { compact = false, tipSide = 'bottom' }: { compact?: boolean; tipSide?: 'bottom' | 'right' } =
-		$props();
 	let open = $state(false);
 	let pending = $state('');
 	let content = $state<HTMLDivElement | null>(null);
@@ -112,55 +109,20 @@
 	}
 </script>
 
-{#snippet badge()}
-	{#if unreadCount > 0}
-		<span
-			class={compact
-				? 'ms-1 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-semibold text-primary-foreground'
-				: 'ms-auto min-w-5 rounded-full bg-primary px-1.5 py-0.5 text-center text-[10px] font-semibold text-primary-foreground'}
-			aria-hidden="true">{unreadCount > 99 ? '99+' : unreadCount}</span
-		>
-	{/if}
-{/snippet}
-
 <Popover.Root bind:open>
-	{#if compact}
-		<Tip
-			label={unreadCount > 0
-				? m.notifications_bell_label({ count: unreadCount })
-				: m.common_notifications()}
-			side={tipSide}
-		>
-			{#snippet trigger(tipProps)}
-				<Popover.Trigger
-					{...tipProps}
-					class="inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:h-8 md:min-w-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11"
-					aria-label={m.notifications_bell_label({ count: unreadCount })}
-					data-testid="sidebar-notifications"
-				>
-					<ThemeIcon role="notification" class="size-4" />
-					{@render badge()}
-				</Popover.Trigger>
-			{/snippet}
-		</Tip>
-	{:else}
-		<Sidebar.MenuItem>
-			<Popover.Trigger>
-				{#snippet child({ props })}
-					<Sidebar.MenuButton
-						{...props}
-						class="relative h-10 text-sm"
-						aria-label={m.notifications_bell_label({ count: unreadCount })}
-						tooltipContent={m.notifications_bell_label({ count: unreadCount })}
-					>
-						<ThemeIcon role="notification" class="size-4" />
-						<span>{m.common_notifications()}</span>
-						{@render badge()}
-					</Sidebar.MenuButton>
-				{/snippet}
-			</Popover.Trigger>
-		</Sidebar.MenuItem>
-	{/if}
+	<Popover.Trigger
+		class="inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:h-8 md:min-w-8 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11"
+		aria-label={m.notifications_bell_label({ count: unreadCount })}
+		data-testid="sidebar-notifications"
+	>
+		<ThemeIcon role="notification" class="size-4" />
+		{#if unreadCount > 0}
+			<span
+				class="ms-1 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-semibold text-primary-foreground"
+				aria-hidden="true">{unreadCount > 99 ? '99+' : unreadCount}</span
+			>
+		{/if}
+	</Popover.Trigger>
 	<Popover.Content
 		bind:ref={content}
 		align="start"

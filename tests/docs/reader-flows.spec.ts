@@ -119,6 +119,9 @@ const socialNetworks = [
   "piefed",
   "discord",
   "telegram",
+  "slack",
+  "whatsapp",
+  "snapchat",
   "linkedin",
   "x",
   "facebook",
@@ -135,18 +138,18 @@ test("social integration directory opens each network setup guide", async ({ pag
   await page.goto("/docs/self-hosting/integrations");
   await expect(page.getByRole("link", { name: "Image credits" })).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText("images from Postiz");
-  // The directory splits direct logins from networks that need a developer app.
   const directory = page.locator("#nd-page table");
-  await expect(directory.getByRole("link")).toHaveCount(socialNetworks.length);
+  await expect(directory.locator("tbody tr")).toHaveCount(socialNetworks.length);
   for (const network of socialNetworks) {
     await expect(directory.locator(`a[href$="/${network}"]`)).toHaveCount(1);
   }
-  await directory.locator(`a[href$="/${socialNetworks[0]}"]`).click();
-  await expect(page).toHaveURL(new RegExp(`/integrations/${socialNetworks[0]}$`));
-  for (const network of socialNetworks) {
-    if (network !== socialNetworks[0]) {
-      await page.goto(`/docs/self-hosting/integrations/${network}`);
-    }
+  await directory.getByRole("link", { name: "Facebook", exact: true }).click();
+  await expect(page).toHaveURL(/\/integrations\/facebook$/);
+  await page.getByRole("link", { name: "Connect through Zernio", exact: true }).first().click();
+  await expect(page.locator("#connect-through-zernio")).toBeInViewport();
+
+  for (const network of [...socialNetworks, "zernio"]) {
+    await page.goto(`/docs/self-hosting/integrations/${network}`);
     // Brand marks are images or inline SVG; either must actually render.
     const icon = page.locator(".docs-title-icon").locator("img, svg").first();
     await expect(icon, network).toBeVisible();
@@ -271,6 +274,23 @@ test("mobile sidebar closes with Escape and restores its trigger", async ({ page
   await expect(trigger).toBeFocused();
 });
 
+test("Escape closes mobile contents and returns focus from a section link", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/docs/guides/quickstart");
+  const contents = page.locator("[data-toc-popover]");
+  const trigger = contents.getByRole("button");
+  const panel = contents.locator("[data-toc-popover-content]");
+  await trigger.press("Enter");
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Tab");
+  await expect(panel.getByRole("link").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(panel).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
 test("phones switch sections from the header and list each section once", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -305,6 +325,7 @@ for (const scheme of ["light", "dark"] as const) {
     for (const route of [
       "/",
       "/guides/quickstart",
+      "/guides/tracked-links",
       "/self-hosting",
       "/mcp",
       "/mcp/mcp-guide",

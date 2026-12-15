@@ -5,11 +5,10 @@
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
-	import { mergeProps } from 'bits-ui';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
-	import * as Popover from '#lib/components/ui/popover/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
+	import { Button } from '@openpost/ui/components/button';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
+	import * as Popover from '@openpost/ui/components/popover';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import {
 		EditorSwitch,
@@ -19,7 +18,7 @@
 	} from '#lib/components/editor-density/index.ts';
 	import { previewPlaybackSettings } from '../../preview/playback-settings.svelte';
 	import SegmentedControl from '#lib/components/editor-density/segmented-control.svelte';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import type { TranscriptionModel } from '@openpost/editor-shared/transcript';
 	import { editorSelection } from '../../editor-selection.svelte';
 	import { editorSettings } from '../../settings/editor-settings.svelte';
@@ -263,19 +262,15 @@
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger>
 				{#snippet child({ props })}
-					<Tip label={m.video_editor_speech_menu()}>
-						{#snippet trigger(tipProps)}
-							<Button
-								{...mergeProps(props, tipProps)}
-								bind:ref={menuButton}
-								size="icon-xs"
-								variant="ghost"
-								aria-label={m.video_editor_speech_menu()}
-							>
-								<ThemeIcon role="more-horizontal" class="size-4" />
-							</Button>
-						{/snippet}
-					</Tip>
+					<Button
+						{...props}
+						bind:ref={menuButton}
+						size="icon-xs"
+						variant="ghost"
+						aria-label={m.video_editor_speech_menu()}
+					>
+						<ThemeIcon role="more-horizontal" class="size-4" />
+					</Button>
 				{/snippet}
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Content class="video-editor-theme w-56" align="end">

@@ -2,13 +2,13 @@
 	import { imageEditorMixedValue, useImageEditor } from '../editor.svelte';
 	import { defaultImageAdjustments } from '../document';
 	import { defaultTextCurve } from '../effects';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Input } from '@openpost/ui/components/input';
+	import { Button } from '@openpost/ui/components/button';
 	import { SliderRow } from '#lib/components/editor-density/index.ts';
 	import AppSelect from '#lib/components/app-select.svelte';
-	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
+	import * as Collapsible from '@openpost/ui/components/collapsible';
 	import IconTooltip from './icon-tooltip.svelte';
-	import ColorPicker from '#lib/components/color-picker.svelte';
+	import ColorPicker from '@openpost/ui/components/color-picker';
 	import ImageColorWorkspace from './image-color-workspace.svelte';
 	import LayerEffectsPanel from './layer-effects-panel.svelte';
 	import LensEffectProperties from './lens-effect-properties.svelte';
@@ -16,7 +16,7 @@
 	import PageBackgroundEditor from './page-background-editor.svelte';
 	import TextContentProperties from './text-content-properties.svelte';
 	import { textRunStyleAt } from '../text-runs';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	import {
 		EDITOR_COLOR_GRADE_PRESETS,
@@ -1011,20 +1011,15 @@
 									onValueCommit={(rotation) => updateSelectedTransform('rotation', rotation)}
 								/>
 							</div>
-							<IconTooltip label={m.common_reset_rotation()}>
-								{#snippet trigger(props)}
-									<Button
-										{...props}
-										variant="ghost"
-										size="icon-xs"
-										onclick={() => updateSelectedTransform('rotation', 0)}
-										disabled={!editor.canEdit || selectionLocked}
-										aria-label={m.common_reset_rotation()}
-									>
-										<ProtectedIcon icon="editor-rotate-left" />
-									</Button>
-								{/snippet}
-							</IconTooltip>
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								onclick={() => updateSelectedTransform('rotation', 0)}
+								disabled={!editor.canEdit || selectionLocked}
+								aria-label={m.common_reset_rotation()}
+							>
+								<ProtectedIcon icon="editor-rotate-left" />
+							</Button>
 						</div>
 						<div class="grid grid-cols-2 gap-2">
 							<Button
@@ -1103,53 +1098,33 @@
 							}}
 						/>
 						<div class="grid grid-cols-4 gap-1">
-							<IconTooltip label={m.image_editor_bring_front()}>
-								{#snippet trigger(props)}
-									<Button
-										{...props}
-										variant="outline"
-										size="icon-sm"
-										onclick={() => editor.reorderLayer(layer.id, 'front')}
-										aria-label={m.image_editor_bring_front()}
-										><ProtectedIcon icon="editor-arrange-front" /></Button
-									>
-								{/snippet}
-							</IconTooltip>
-							<IconTooltip label={m.image_editor_send_back()}>
-								{#snippet trigger(props)}
-									<Button
-										{...props}
-										variant="outline"
-										size="icon-sm"
-										onclick={() => editor.reorderLayer(layer.id, 'back')}
-										aria-label={m.image_editor_send_back()}
-										><ProtectedIcon icon="editor-arrange-back" /></Button
-									>
-								{/snippet}
-							</IconTooltip>
-							<IconTooltip label={m.common_duplicate()}>
-								{#snippet trigger(props)}
-									<Button
-										{...props}
-										variant="outline"
-										size="icon-sm"
-										onclick={() => editor.duplicateSelected()}
-										aria-label={m.common_duplicate()}><ThemeIcon role="copy" /></Button
-									>
-								{/snippet}
-							</IconTooltip>
-							<IconTooltip label={m.image_editor_delete_layer()}>
-								{#snippet trigger(props)}
-									<Button
-										{...props}
-										variant="destructive"
-										size="icon-sm"
-										disabled={selectionLocked}
-										onclick={() => editor.deleteSelected()}
-										aria-label={m.image_editor_delete_layer()}><ThemeIcon role="delete" /></Button
-									>
-								{/snippet}
-							</IconTooltip>
+							<Button
+								variant="outline"
+								size="icon-sm"
+								onclick={() => editor.reorderLayer(layer.id, 'front')}
+								aria-label={m.image_editor_bring_front()}
+								><ProtectedIcon icon="editor-arrange-front" /></Button
+							>
+							<Button
+								variant="outline"
+								size="icon-sm"
+								onclick={() => editor.reorderLayer(layer.id, 'back')}
+								aria-label={m.image_editor_send_back()}
+								><ProtectedIcon icon="editor-arrange-back" /></Button
+							>
+							<Button
+								variant="outline"
+								size="icon-sm"
+								onclick={() => editor.duplicateSelected()}
+								aria-label={m.common_duplicate()}><ThemeIcon role="copy" /></Button
+							>
+							<Button
+								variant="destructive"
+								size="icon-sm"
+								disabled={selectionLocked}
+								onclick={() => editor.deleteSelected()}
+								aria-label={m.image_editor_delete_layer()}><ThemeIcon role="delete" /></Button
+							>
 						</div>
 					</Collapsible.Content>
 				</Collapsible.Root>

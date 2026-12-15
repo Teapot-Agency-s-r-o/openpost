@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import AnalyticsDateRange from '#lib/components/analytics-date-range.svelte';
 	import type { AnalyticsRangeDays } from '@openpost/query-catalog';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import AnalyticsExportDialog from '#lib/components/analytics-export-dialog.svelte';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import Disclosure from '#lib/components/disclosure.svelte';
 	import {
 		accountFeaturesQueryOptions,
@@ -29,13 +29,14 @@
 	} from '#lib/query/authorization-boundary.ts';
 	import { reconcileQueryMutation } from '#lib/query/mutation-reconciliation.ts';
 	import { featureQueryAPI } from '#lib/query/features.ts';
+	import { sidebarPreferences } from '#lib/stores/sidebar-preferences.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { auth } from '#lib/stores/auth.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as Select from '#lib/components/ui/select/index.ts';
-	import * as Popover from '#lib/components/ui/popover/index.ts';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import * as Select from '@openpost/ui/components/select';
+	import * as Popover from '@openpost/ui/components/popover';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
 	import PageContainer from '#lib/components/page-container.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
@@ -54,6 +55,10 @@
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { analyticsMetricLabel } from '#lib/analytics-metric-label.ts';
+	import { postReference } from '#lib/scratchpad/save-reference.ts';
+	import { resolveAppPath } from '#lib/app-path.ts';
+	import { referenceSaver } from '#lib/scratchpad/client.ts';
+	import { showToast } from '#lib/toast.ts';
 
 	import {
 		formatSocialAccountLabel,
@@ -259,7 +264,9 @@
 		(overview?.accounts?.length ?? 0) > 0 &&
 			allFeatureEffectiveDisabled(analyticsFeatures, 'analytics')
 	);
-	const analyticsReason = $derived(collectiveDisabledReason(analyticsFeatures, 'analytics'));
+	const analyticsReason = $derived(
+		collectiveDisabledReason(analyticsFeatures, 'analytics', { includeGeneric: false })
+	);
 	const analyticsEmptyIsFeatureDisabled = $derived(
 		analyticsAllDisabled && !hasMeasurements && !initialLoading && !error
 	);
@@ -364,9 +371,11 @@
 	const summaryLine = $derived(
 		[
 			rangeLabel,
-			scopedAccounts.length === 1
-				? m.common_1_account()
-				: m.analytics_account_total({ count: scopedAccounts.length }),
+			chartMetric === 'followers' && activeCoverageLine
+				? ''
+				: scopedAccounts.length === 1
+					? m.common_1_account()
+					: m.analytics_account_total({ count: scopedAccounts.length }),
 			overview?.publication_total === undefined
 				? ''
 				: overview.publication_total === 1
@@ -582,6 +591,7 @@
 			}
 			if (currentWorkspaceID !== requestedWorkspaceID) return;
 			ui.setRepurposeHandoff(response.data);
+			sidebarPreferences.requestComposer();
 			await goto(resolve('/'));
 		} catch (cause) {
 			if (currentWorkspaceID !== requestedWorkspaceID) return;
@@ -589,6 +599,32 @@
 			toastMessage = toUserMessage(cause, m.analytics_repurpose_failed());
 		} finally {
 			repurposingReferenceKey = '';
+		}
+	}
+
+	let savingInspirationID = $state('');
+
+	/** Keeps the post as Scratchpad inspiration for a follow-up, beside Repurpose. */
+	const saveReference = referenceSaver();
+	async function saveInspiration(item: AnalyticsContent, id: string) {
+		const requestedWorkspaceID = currentWorkspaceID;
+		const body = postReference(requestedWorkspaceID, item);
+		if (!canEdit || !body) return;
+		savingInspirationID = id;
+		try {
+			const note = await saveReference(`analytics:${id}`, body);
+			if (currentWorkspaceID !== requestedWorkspaceID) return;
+			showToast(m.create_follow_saved(), 'success', {
+				actionLabel: m.create_follow_view(),
+				onAction: () => void goto(resolveAppPath(`/ideate#scratch-${note.id}`))
+			});
+		} catch (cause) {
+			if (cause instanceof DOMException && cause.name === 'AbortError') return;
+			if (currentWorkspaceID !== requestedWorkspaceID) return;
+			toastTone = 'error';
+			toastMessage = toUserMessage(cause, m.create_follow_failed());
+		} finally {
+			if (savingInspirationID === id) savingInspirationID = '';
 		}
 	}
 
@@ -879,62 +915,62 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 
 {#snippet actions()}
 	{#if accounts.length > 0}
-		<div class="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-			<SocialSetControl
-				mode="filter"
-				workspaceId={currentWorkspaceID}
-				accounts={pickerAccounts}
-				selectedAccountIds={queryAccountIDs}
-				bind:selectedSetId={selectedSetID}
-				onApply={(set) => {
-					selectedAccountIDs = (set?.accounts ?? []).map((item) => item.social_account_id);
-				}}
-				onToggle={(account) =>
-					selectAccounts(
-						queryAccountIDs.includes(account.id)
-							? queryAccountIDs.filter((id) => id !== account.id)
-							: [...queryAccountIDs, account.id]
-					)}
-				onClearAll={() => selectAccounts([])}
-			/>
-			<AnalyticsDateRange days={rangeDays} from={rangeFrom} to={rangeTo} onchange={setDateRange} />
-			<Tip label={m.common_export()}>
-				{#snippet trigger(tipProps)}
-					<Button
-						{...tipProps}
-						variant="outline"
-						size="icon-sm"
-						class="hidden sm:inline-flex"
-						aria-label={m.common_export()}
-						disabled={!overview || filterAccounts.length === 0}
-						onclick={() => (exportOpen = true)}
-						data-testid="analytics-export"
-					>
-						<ThemeIcon role="download" class="size-4" />
-					</Button>
-				{/snippet}
-			</Tip>
+		<div class="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:justify-end">
+			<div class="min-w-0 basis-full sm:basis-auto">
+				<SocialSetControl
+					mode="filter"
+					workspaceId={currentWorkspaceID}
+					accounts={pickerAccounts}
+					selectedAccountIds={queryAccountIDs}
+					bind:selectedSetId={selectedSetID}
+					onApply={(set) => {
+						selectedAccountIDs = (set?.accounts ?? []).map((item) => item.social_account_id);
+					}}
+					onToggle={(account) =>
+						selectAccounts(
+							queryAccountIDs.includes(account.id)
+								? queryAccountIDs.filter((id) => id !== account.id)
+								: [...queryAccountIDs, account.id]
+						)}
+					onClearAll={() => selectAccounts([])}
+				/>
+			</div>
+			<div class="min-w-0 flex-1 sm:flex-none">
+				<AnalyticsDateRange
+					days={rangeDays}
+					from={rangeFrom}
+					to={rangeTo}
+					onchange={setDateRange}
+				/>
+			</div>
+			<Button
+				variant="outline"
+				size="icon-sm"
+				class="hidden sm:inline-flex"
+				aria-label={m.common_export()}
+				disabled={!overview || filterAccounts.length === 0}
+				onclick={() => (exportOpen = true)}
+				data-testid="analytics-export"
+			>
+				<ThemeIcon role="download" class="size-4" />
+			</Button>
 			<Popover.Root bind:open={warningsOpen}>
-				<Tip label={warningCount ? m.analytics_warnings() : m.analytics_data_notes()}>
-					{#snippet trigger(tipProps)}
-						<Popover.Trigger {...tipProps}>
-							{#snippet child({ props })}
-								<Button
-									{...props}
-									variant="outline"
-									size="icon-sm"
-									aria-label={warningCount
-										? `${m.analytics_warnings()}: ${warningCount}`
-										: m.analytics_data_notes()}
-									disabled={!overview || filterAccounts.length === 0}
-									data-testid="analytics-warnings"
-								>
-									<ProtectedIcon icon={warningCount ? 'warning' : 'info'} class="size-4" />
-								</Button>
-							{/snippet}
-						</Popover.Trigger>
+				<Popover.Trigger>
+					{#snippet child({ props })}
+						<Button
+							{...props}
+							variant="outline"
+							size="icon-sm"
+							aria-label={warningCount
+								? `${m.analytics_warnings()}: ${warningCount}`
+								: m.analytics_data_notes()}
+							disabled={!overview || filterAccounts.length === 0}
+							data-testid="analytics-warnings"
+						>
+							<ProtectedIcon icon={warningCount ? 'warning' : 'info'} class="size-4" />
+						</Button>
 					{/snippet}
-				</Tip>
+				</Popover.Trigger>
 				<Popover.Content
 					align="end"
 					collisionPadding={8}
@@ -1080,27 +1116,22 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>
 
-			<Tip label={refreshing ? m.analytics_refreshing() : m.analytics_refresh()}>
-				{#snippet trigger(tipProps)}
-					<Button
-						{...tipProps}
-						variant="outline"
-						size="icon-sm"
-						class="hidden sm:inline-flex"
-						onclick={refreshAnalytics}
-						disabled={!overview || accounts.length === 0 || analyticsAllDisabled}
-						aria-busy={refreshing}
-						aria-disabled={refreshing || undefined}
-						aria-label={refreshing ? m.analytics_refreshing() : m.analytics_refresh()}
-						data-testid="analytics-refresh"
-					>
-						<ThemeIcon
-							role="refresh"
-							class={refreshing ? 'size-4 animate-spin motion-reduce:animate-none' : 'size-4'}
-						/>
-					</Button>
-				{/snippet}
-			</Tip>
+			<Button
+				variant="outline"
+				size="icon-sm"
+				class="hidden sm:inline-flex"
+				onclick={refreshAnalytics}
+				disabled={!overview || accounts.length === 0 || analyticsAllDisabled}
+				aria-busy={refreshing}
+				aria-disabled={refreshing || undefined}
+				aria-label={refreshing ? m.analytics_refreshing() : m.analytics_refresh()}
+				data-testid="analytics-refresh"
+			>
+				<ThemeIcon
+					role="refresh"
+					class={refreshing ? 'size-4 animate-spin motion-reduce:animate-none' : 'size-4'}
+				/>
+			</Button>
 		</div>
 	{/if}
 {/snippet}
@@ -1229,6 +1260,9 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 					<SectionHeading level={2} size="section" id="analytics-chart-heading">
 						{chartTitle}
 					</SectionHeading>
+					{#if chartMetric === 'visibility'}
+						<p class="mt-1 text-sm text-muted-foreground">{m.analytics_visibility_help()}</p>
+					{/if}
 				</div>
 				<AnalyticsPerformanceChart
 					points={chartPoints}
@@ -1336,7 +1370,7 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 											{contentLabel(insight.content)}
 										</p>{/if}
 								{:else}
-									<p class="mt-2 line-clamp-3 text-sm leading-5 text-muted-foreground">
+									<p class="mt-2 text-sm leading-5 text-muted-foreground">
 										{insightBody(insight)}
 									</p>
 								{/if}
@@ -1345,7 +1379,11 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 									summaryClass="text-xs text-muted-foreground hover:text-foreground"
 									class="mt-2 border-t border-border pt-1"
 								>
-									<p class="pb-2 text-xs leading-5 text-muted-foreground">{insightBody(insight)}</p>
+									{#if insightHasRanking(insight)}
+										<p class="pb-2 text-xs leading-5 text-muted-foreground">
+											{insightBody(insight)}
+										</p>
+									{/if}
 									<dl class="space-y-1 pb-2 text-xs leading-5 text-muted-foreground">
 										<div class="flex flex-wrap gap-x-1">
 											<dt>{m.analytics_evidence_availability()}:</dt>
@@ -1453,7 +1491,7 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 					<div class="overflow-hidden rounded-xl border border-border">
 						<div
 							data-testid="analytics-content-table-header"
-							class="analytics-content-grid analytics-content-table-header hidden gap-4 border-b border-border bg-muted/30 px-4 py-2.5 text-xs font-medium text-muted-foreground"
+							class="analytics-content-grid analytics-content-table-header hidden gap-3 border-b border-border bg-muted/30 px-3 py-2.5 text-xs font-medium text-muted-foreground"
 							aria-hidden="true"
 						>
 							<span class="analytics-post">{m.common_post()}</span>
@@ -1533,7 +1571,9 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 											<span class="analytics-row-label">{m.analytics_table_published()}: </span>
 											{formatDate(item.published_at)}
 										</div>
-										<div class="analytics-actions flex w-full items-center justify-end gap-1">
+										<div
+											class="analytics-actions flex w-full min-w-0 flex-wrap items-center justify-end gap-1"
+										>
 											{#if canEdit}
 												<Button
 													variant="ghost"
@@ -1546,6 +1586,19 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 														? m.analytics_repurposing()
 														: m.analytics_repurpose()}
 												</Button>
+												{#if postReference(currentWorkspaceID, item)}
+													<Button
+														variant="ghost"
+														size="sm"
+														disabled={savingInspirationID === id}
+														onclick={() => saveInspiration(item, id)}
+														data-testid={`analytics-save-inspiration-${id}`}
+													>
+														{savingInspirationID === id
+															? m.common_saving()
+															: m.scratchpad_save_inspiration()}
+													</Button>
+												{/if}
 											{/if}
 											<Button
 												variant="ghost"
@@ -1654,7 +1707,7 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 				{/if}
 			</section>
 
-			{#if overview?.last_synced_at}
+			{#if overview?.last_synced_at && Date.parse(overview.last_synced_at) > 0}
 				<p class="text-xs text-muted-foreground">
 					{m.common_last_updated({ date: formatDateTime(overview.last_synced_at) })}
 				</p>
@@ -1670,7 +1723,7 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 
 	.analytics-content-grid {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-		grid-template-areas: 'post post' 'destination actions' 'engagement views';
+		grid-template-areas: 'post post' 'destination destination' 'engagement views' 'actions actions';
 		align-items: center;
 	}
 	.analytics-post {
@@ -1692,9 +1745,15 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 		grid-area: actions;
 	}
 
-	@container (min-width: 40rem) {
+	@container (min-width: 32rem) {
 		.analytics-content-grid {
-			grid-template-columns: minmax(0, 1fr) 7rem 5.5rem 4rem 9rem;
+			grid-template-areas: 'post destination' 'engagement views' 'actions actions';
+		}
+	}
+
+	@container (min-width: 52rem) {
+		.analytics-content-grid {
+			grid-template-columns: minmax(0, 1fr) 7rem 5.5rem 4rem 18rem;
 			grid-template-areas: 'post destination engagement views actions';
 		}
 		.analytics-content-table-header {
@@ -1716,9 +1775,9 @@ FORM: Server-owned insights and content rows preserve source, period, sample, an
 			border: 0;
 		}
 	}
-	@container (min-width: 58rem) {
+	@container (min-width: 61rem) {
 		.analytics-content-grid {
-			grid-template-columns: minmax(0, 2fr) minmax(7rem, 1fr) 5.5rem 4rem 7rem 9rem;
+			grid-template-columns: minmax(0, 2fr) minmax(7rem, 1fr) 5.5rem 4rem 7rem 18rem;
 			grid-template-areas: 'post destination engagement views published actions';
 		}
 		.analytics-mobile-date {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import MediaPreviewImage from '#lib/components/media-preview-image.svelte';
 	import { getAuthenticatedMediaURL } from '#lib/media-url.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { channelCode } from '#lib/publications/overview-status.ts';
 	import { cn, getPlatformName } from '#lib/utils.ts';
 

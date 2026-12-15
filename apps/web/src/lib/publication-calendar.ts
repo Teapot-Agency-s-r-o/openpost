@@ -62,6 +62,15 @@ export function publicationPlannedOccurrence(publication: CalendarPublication): 
 	return publication.scheduled_at || null;
 }
 
+/**
+ * Tentative Calendar placement for a draft with an authored date. A dated
+ * draft is a plan, not a schedule: it is never queued or published until
+ * someone schedules it, so callers must show it as tentative.
+ */
+export function publicationTentativeOccurrence(publication: CalendarPublication): string | null {
+	return publication.status === 'draft' ? publication.scheduled_at || null : null;
+}
+
 export function publicationActivityOccurrence(publication: CalendarPublication): string {
 	const planned = publicationCalendarOccurrence(publication);
 	if (planned) return planned;
@@ -85,6 +94,11 @@ export function publicationCalendarDayKey(
 	const occurrence = publicationCalendarOccurrence(publication);
 	if (!occurrence) return '';
 	return new Date(occurrence)
-		.toLocaleDateString('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+		.toLocaleDateString('en-CA', {
+			timeZone,
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit'
+		})
 		.replace(/\//g, '-');
 }

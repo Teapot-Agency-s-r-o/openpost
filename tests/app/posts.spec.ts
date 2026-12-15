@@ -42,9 +42,14 @@ test.describe("calendar date selection", () => {
     );
     await authenticatePage(page, auth.token);
     await page.goto("/calendar");
-    const width = 1168;
-    await page.setViewportSize({ width, height: 850 });
-    await page.goto("/calendar");
+    await page.setViewportSize({ width: 1168, height: 850 });
+    await expect(
+      page.locator('[data-calendar-day="2026-09-28"] [data-calendar-item]'),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Week", exact: true }).click();
+    await expect(page.locator("[data-calendar-week-item]:visible")).toHaveCount(1);
+    await page.getByRole("button", { name: "Month", exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 850 });
     const picker = page.getByTestId("calendar-date-picker");
     const chosenDate = picker.getByRole("button", { name: "Monday, Sep 28", exact: true });
     await chosenDate.click();
@@ -81,6 +86,68 @@ test.describe("calendar date selection", () => {
     await page.getByRole("button", { name: "Create post", exact: true }).click();
     await expect(page).toHaveURL(/date=2026-10-01/);
     expect(errors).toEqual([]);
+  });
+
+  test.describe("touch tablet", () => {
+    test.use({ hasTouch: true });
+    test("Calendar keeps simultaneous posts reachable in Month and Week", async ({
+      page,
+      request,
+    }) => {
+      await page.clock.setFixedTime(new Date("2026-09-30T12:00:00Z"));
+      await page.setViewportSize({ width: 1024, height: 768 });
+      const auth = await registerUser(request, `busy-week-${randomUUID()}@example.com`);
+      const workspace = await createWorkspace(request, auth.token, "Product updates");
+      const headers = { Authorization: `Bearer ${auth.token}` };
+      expect(
+        (
+          await request.patch(`/api/v1/workspaces/${workspace.id}/settings`, {
+            headers,
+            data: { timezone: "UTC" },
+          })
+        ).ok(),
+      ).toBe(true);
+      const titles = ["A new editor", "Seven improvements", "From the team", "September recap"];
+      for (const title of titles) {
+        const post = await createPublication(request, auth.token, workspace.id, title);
+        execute(
+          `UPDATE publications SET status='published',actual_run_at='2026-09-30 11:58:00+00:00' WHERE id='${post.id}';`,
+        );
+      }
+      await authenticatePage(page, auth.token);
+      await page.goto("/calendar");
+      const drawer = page.getByTestId("calendar-day-drawer");
+      for (const [view, more] of [
+        ["Month", "+1 more"],
+        ["Week", "+3 more"],
+      ]) {
+        await page.getByRole("button", { name: view, exact: true }).click();
+        const overflow = page.getByText(more, { exact: true });
+        const cards = page.locator(
+          "[data-calendar-item]:visible, [data-calendar-week-item]:visible",
+        );
+        await expect(cards.first()).toBeVisible();
+        await expect(overflow).toBeVisible();
+        const card = await cards.last().boundingBox();
+        const moreButton = await overflow.boundingBox();
+        expect(card!.y + card!.height).toBeLessThanOrEqual(moreButton!.y);
+        if (view === "Month") {
+          const day = page.locator('[data-calendar-day="2026-09-30"]');
+          const date = await day.getByRole("button").first().boundingBox();
+          const first = await day.locator("[data-calendar-item]").first().boundingBox();
+          expect(date!.y + date!.height).toBeLessThanOrEqual(first!.y);
+        }
+        await overflow.click();
+        for (const title of titles)
+          await expect(drawer.getByText(title, { exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(drawer).toBeHidden();
+      }
+      await page.getByRole("button", { name: "Month", exact: true }).click();
+      const day = page.locator('[data-calendar-day="2026-10-01"]');
+      await day.getByRole("button", { name: /Create post/ }).click();
+      await expect(page).toHaveURL(/date=2026-10-01/);
+    });
   });
 
   test("Calendar marks a scheduled post that needs approval after review becomes required", async ({
@@ -124,11 +191,13 @@ test.describe("calendar date selection", () => {
     expect(enable.ok(), await enable.text()).toBe(true);
 
     await authenticatePage(page, auth.token);
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.setViewportSize({ width: 1220, height: 755 });
+    await page.addInitScript(() => localStorage.setItem("mode-watcher-mode", "dark"));
     await page.goto("/calendar");
     const chip = page
       .locator("[data-calendar-item]")
       .filter({ hasText: "Scheduled before review" });
+    await expect(chip).toBeVisible();
     await expect(chip).toHaveAccessibleName(
       `Scheduled before review was required · ${needsApproval} · Scheduled`,
     );
@@ -257,6 +326,67 @@ test.describe("post list and details", () => {
     await grid.locator("summary").click();
     await expect(grid.getByText("Target first-channel", { exact: true })).toBeVisible();
     await expect(grid.getByText("Target second-channel", { exact: true })).toBeVisible();
+  });
+
+  test("the copied delivery report identifies a failed carousel item without sharing its URL", async ({
+    page,
+    request,
+  }) => {
+    const auth = await registerUser(request, `media-report-${randomUUID()}@example.com`);
+    const workspace = await createWorkspace(request, auth.token, "Media report");
+    const post = await createPublication(request, auth.token, workspace.id, "Carousel");
+    await authenticatePage(page, auth.token);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.route("**/api/v1/publications?**", (route) =>
+      route.fulfill({
+        json: [
+          {
+            ...post,
+            status: "failed",
+            renditions: [
+              {
+                id: "carousel",
+                social_account_id: "threads",
+                platform: "threads",
+                status: "failed",
+                error_message: "Threads could not download carousel item 7.",
+                delivery: {
+                  state: "rejected",
+                  error_code: "meta:media_download_failed:1:2207052:subcode:2207052",
+                  media_failure: { operation: "create_container", item: 7, trace_id: "fb-7" },
+                  external_url: "https://example.com/private.jpg?key=secret",
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    await page.goto("/publications?tab=failed");
+    await page.getByRole("button", { name: "Copy diagnostic report" }).click();
+    let report = "";
+    await expect
+      .poll(async () => {
+        report = await page.evaluate(() => navigator.clipboard.readText());
+        return report;
+      })
+      .toContain("2207052");
+    expect(report).toContain("media_item=7");
+    expect(report).toContain("create_container");
+    expect(report).toContain("fb-7");
+    expect(report).not.toContain("private.jpg");
+
+    execute(`
+      UPDATE publications SET status='published', actual_run_at=CURRENT_TIMESTAMP WHERE id='${post.id}';
+      INSERT INTO publication_lifecycle_events(id, workspace_id, publication_id, type, status, metadata_json)
+      VALUES ('${randomUUID()}', '${workspace.id}', '${post.id}', 'failed', 'failed',
+        '{"error_code":"meta:media_download_failed:1:2207052","media_failure":{"operation":"create_container","item":7,"trace_id":"fb-7"}}');
+    `);
+    await page.goto(`/publications/${post.id}`);
+    const failure = page.getByRole("listitem").filter({ hasText: "Provider delivery failed" });
+    await expect(failure).toContainText("2207052");
+    await failure.getByText("Delivery details", { exact: true }).click();
+    await expect(failure.getByText(/media_item=7.*fb-7/)).toBeVisible();
   });
 
   test("published records show a confirmed local removal action", async ({ page, request }) => {

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { isAbortError, toUserMessage } from '#lib/errors.ts';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { resolveAppPath } from '#lib/app-path.ts';
@@ -8,12 +8,12 @@
 	import EditorFormatButton from '#lib/components/editor-format-button.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PageLoading from '#lib/components/page-loading.svelte';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Input } from '@openpost/ui/components/input';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { showToast } from '#lib/toast.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import type { BundleProgress } from '@openpost/editor-shared/project-bundle';
 	import { onPermissionLost } from '@openpost/editor-shared/workspace';
@@ -592,7 +592,7 @@
 <div
 	class="video-editor-theme flex min-h-dvh flex-col bg-[var(--video-editor-canvas)] text-[var(--video-editor-text)]"
 >
-	<EditorStart title={m.editor_start_video_title()} description="">
+	<EditorStart title={m.editor_start_video_title()}>
 		{#snippet center()}
 			{#if gate.state === 'ready'}<WorkspaceIndicator {gate} />{/if}
 		{/snippet}
@@ -610,12 +610,18 @@
 				<Tip
 					label={gate.state !== 'ready'
 						? m.video_editor_project_bundle_folder_required()
-						: m.video_editor_project_import()}
+						: operation
+							? m.video_editor_command_reason_busy()
+							: ''}
 					side="bottom"
 				>
 					{#snippet trigger(props)}
 						<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-						<span {...props} class="inline-flex" tabindex={gate.state !== 'ready' ? 0 : undefined}>
+						<span
+							{...props}
+							class="inline-flex"
+							tabindex={gate.state !== 'ready' || operation ? 0 : undefined}
+						>
 							<Button
 								variant="outline"
 								class="max-sm:size-9 max-sm:px-0"
@@ -655,7 +661,7 @@
 					width={4}
 					height={3}
 					custom
-					detail={m.common_custom_size()}
+					detail={`${m.image_editor_width()} × ${m.common_height()}`}
 					onclick={() => openNewVideo('custom')}
 				/>
 			</div>
@@ -711,16 +717,19 @@
 			{/if}
 			{#if loading}
 				<PageLoading label={m.editors_loading()} />
-			{:else if entries.length === 0}
-				<p class="py-10 text-center text-sm text-[var(--video-editor-muted)]">
-					{m.video_editor_projects_none()}
-				</p>
-			{:else}
+			{:else if entries.length > 0}
 				<ProjectList
 					{entries}
 					busyKey={operation ? operation.key : null}
 					actions={workspaceId ? listActions : { ...listActions, moveToCloud: undefined }}
 				/>
+			{:else if !showGate && !cloudError && !projectCatalog.error}
+				<div class="rounded-xl border border-dashed px-5 py-8 text-center">
+					<p class="text-sm font-medium">{m.video_editor_projects_none()}</p>
+					<p class="mt-1 text-sm text-[var(--video-editor-muted)]">
+						{m.video_editor_first_video()}
+					</p>
+				</div>
 			{/if}
 
 			{#if showGate}

@@ -3,8 +3,8 @@
 Generated from the canonical OpenAPI `x-openpost-automation` metadata.
 
 - Source version: 1.0.0
-- Actions emitted: 22
-- Checksum: 6c962fbad3b4d3f10e175e8f9f011b89af6cff5c9f59f3848fee59270114ccc3
+- Actions emitted: 27
+- Checksum: 5a8dcd7b884b0a80b9697ac0984922d33a73d3ba00935567885d05d403634eec
 
 ## Actions
 
@@ -31,8 +31,13 @@ Generated from the canonical OpenAPI `x-openpost-automation` metadata.
 | Post             | Publish Now             | publish-publication-now                                    | external-action | idempotent-transient | required    |
 | Post             | Retry Failed Variants   | retry-failed-publication-renditions                        | external-action | idempotent-transient | required    |
 | Post             | Get Events              | list-publication-events                                    | query           | transient            | none        |
+| Tracked Link     | Get Many                | list-tracked-links                                         | query           | transient            | none        |
+| Tracked Link     | Create                  | create-tracked-links                                       | local-mutation  | idempotent-transient | required    |
+| Tracked Link     | Update                  | update-tracked-link                                        | local-mutation  | never                | none        |
+| Tracked Link     | Get QR Code             | get-tracked-link-qr                                        | query           | transient            | none        |
+| Tracked Link     | Get Report              | get-link-report                                            | query           | transient            | none        |
 | Job              | Get                     | get-job                                                    | query           | transient            | none        |
 
 ## Findings
 
-No findings.
+- warning: selector-metadata-missing: get-link-report relies on n8n presentation metadata for publication_id; the automation catalog does not provide a selector hint.

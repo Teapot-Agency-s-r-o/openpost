@@ -17,11 +17,11 @@
 	import { getOptionalUnsavedChanges } from '#lib/unsaved-changes.svelte.ts';
 	import { showToast } from '#lib/toast.ts';
 	import { writeClipboardText } from '#lib/clipboard.ts';
-	import * as Select from '#lib/components/ui/select/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import * as Select from '@openpost/ui/components/select';
+	import { Button } from '@openpost/ui/components/button';
 	import AsyncActionButton from '#lib/components/async-action-button.svelte';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Input } from '@openpost/ui/components/input';
+	import { Label } from '@openpost/ui/components/label';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
 	import type { DestructiveActionOutcome } from '#lib/destructive-action-outcome.ts';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
@@ -43,7 +43,7 @@
 		registerSettingsInitialLoad,
 		SETTINGS_INITIAL_LOAD_PARTICIPANT
 	} from '#lib/settings-initial-load.svelte.ts';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import ConnectedApplicationsSettings from './ConnectedApplicationsSettings.svelte';
 
 	const authState = $derived($auth);
@@ -102,10 +102,6 @@
 	);
 	$effect(() => reportAPITokensInitialLoad(apiTokensLoading && !apiTokensReady));
 	$effect(() => reportMCPActivityInitialLoad(mcpActivityLoading && !mcpActivityReady));
-
-	function notify(message: string, tone: 'success' | 'error' = 'success') {
-		showToast(message, tone);
-	}
 
 	function resetAPITokenCopyFeedback(): void {
 		clearTimeout(apiTokenCopyResetTimer);
@@ -326,16 +322,14 @@
 			await writeClipboardText(token);
 			if (!isCurrentRequest()) return;
 			apiTokenCopyState = 'copied';
-			apiTokenError = '';
 			clearTimeout(apiTokenCopyResetTimer);
 			apiTokenCopyResetTimer = setTimeout(() => {
 				if (isCurrentRequest()) apiTokenCopyState = 'idle';
 			}, apiTokenCopySuccessLifetime);
-			notify(m.settings_token_copy_success());
 		} catch {
 			if (!isCurrentRequest()) return;
+			clearTimeout(apiTokenCopyResetTimer);
 			apiTokenCopyState = 'failed';
-			apiTokenError = m.settings_token_copy_failed();
 		}
 	}
 
@@ -367,7 +361,7 @@
 				activeDeveloperUserID !== userID
 			)
 				return false;
-			notify(m.settings_token_revoked());
+			showToast(m.settings_token_revoked(), 'success');
 			return true;
 		} catch (e) {
 			if (
@@ -683,7 +677,7 @@
 			announce={false}
 			onclick={copyCreatedAPIToken}
 		/>
-		<p class="sr-only" aria-live="polite">
+		<p class={apiTokenCopyState === 'failed' ? 'mt-2' : 'sr-only'} aria-live="polite">
 			{apiTokenCopyState === 'copied'
 				? m.settings_token_copy_success()
 				: apiTokenCopyState === 'failed'

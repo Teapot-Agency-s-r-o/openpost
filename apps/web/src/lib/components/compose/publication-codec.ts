@@ -20,6 +20,7 @@ import type {
 } from './composer-host';
 import { firstComposerURL } from './composer-links';
 import type { PostItem, VariantPost } from './draft-utils';
+import { trackedLinksForSave } from './tracked-links';
 import {
 	buildPublicationPayload,
 	parseComposerSettingOptionalString,
@@ -314,7 +315,10 @@ export function hydrateCanonicalPublication(
 	};
 }
 
-export type ComposerCodecAccount = Pick<SocialAccount, 'id' | 'platform' | 'account_username'>;
+export type ComposerCodecAccount = Pick<
+	SocialAccount,
+	'id' | 'platform' | 'account_username' | 'publishing_backend'
+>;
 
 export type ComposerCodecCapability = Pick<
 	ResolvedAccountCapabilityWithReadiness,
@@ -418,7 +422,8 @@ export function buildComposerPublicationPayload<
 		accounts: selectedAccounts.map((account) => ({
 			id: account.id,
 			platform: account.platform,
-			account_username: account.account_username
+			account_username: account.account_username,
+			publishing_backend: account.publishing_backend
 		})),
 		fields: {
 			postText: posts[0]?.content ?? '',
@@ -431,6 +436,11 @@ export function buildComposerPublicationPayload<
 			mentions: post.mentions,
 			poll: post.poll,
 			link: post.link,
+			trackedLinks: trackedLinksForSave(
+				post.trackedLinks,
+				selectedAccounts.map((account) => account.id),
+				(accountId) => getVariantContent(accountId, post.key) ?? post.content
+			),
 			url: index === 0 ? linkUrl : '',
 			media: publicationMedia(post.mediaIds),
 			settingsByAccount: segmentSettingsByPost[post.key] ?? {}

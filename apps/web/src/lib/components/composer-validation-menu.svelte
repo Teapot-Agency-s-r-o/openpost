@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as Popover from '#lib/components/ui/popover/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import * as Popover from '@openpost/ui/components/popover';
 	import { cn } from '#lib/utils.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ProtectedIcon } from '#lib/themes/icons/index.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { isTextLimitIssue, type ComposerIssue } from './compose/validation';
 
 	interface Props {
@@ -59,7 +59,8 @@
 					data-testid="composer-validation-control"
 				>
 					<ProtectedIcon icon="warning" class="size-4 shrink-0" />
-					<span>{m.compose_issue_count({ count: issues.length })}</span>
+					<span class="sm:hidden">{issues.length}</span>
+					<span class="hidden sm:inline">{m.compose_issue_count({ count: issues.length })}</span>
 				</Button>
 			{/snippet}
 		</Popover.Trigger>
@@ -100,13 +101,24 @@
 									<span class="block text-xs font-semibold">{issue.targetLabel}</span>
 								{/if}
 								<span class="block">{issue.message}</span>
-								{#if issue.mediaId && onSelect}<span
+								{#if issue.recoveryHref}
+									<span class="mt-1 block text-xs font-medium underline underline-offset-2"
+										>{m.compose_recovery_open_account()}</span
+									>
+								{:else if issue.mediaId && onSelect}<span
 										class="mt-1 block text-xs font-medium underline underline-offset-2"
 										>{m.compose_edit_media()}</span
 									>{/if}
 							</span>
 						{/snippet}
-						{#if onSelect && hasTarget(issue)}
+						{#if issue.recoveryHref}
+							<a
+								href={issue.recoveryHref}
+								class="flex min-h-11 w-full gap-2 rounded-md px-2 py-2 text-start hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+							>
+								{@render issueContent()}
+							</a>
+						{:else if onSelect && hasTarget(issue)}
 							<button
 								type="button"
 								class="flex min-h-11 w-full gap-2 rounded-md px-2 py-2 text-start hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"

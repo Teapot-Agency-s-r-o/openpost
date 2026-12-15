@@ -15,6 +15,9 @@ const providerIcons: Record<string, string> = {
   threads: docsPath("/assets/logos/threads.svg"),
   bluesky: docsPath("/assets/logos/bluesky.svg"),
   devnull: docsPath("/assets/logos/devnull.svg"),
+  slack: docsPath("/assets/logos/slack.svg"),
+  whatsapp: docsPath("/assets/logos/whatsapp-glyph.svg"),
+  snapchat: docsPath("/assets/logos/snapchat.svg"),
   telegram: docsPath("/assets/logos/telegram.svg"),
   mastodon: docsPath("/assets/logos/mastodon.svg"),
   pixelfed: docsPath("/assets/logos/pixelfed.svg"),
@@ -22,7 +25,7 @@ const providerIcons: Record<string, string> = {
   lemmy: docsPath("/assets/logos/lemmy.svg"),
   piefed: docsPath("/assets/logos/piefed.svg"),
   discord: docsPath("/assets/logos/discord.svg"),
-  youtube: docsPath("/assets/logos/youtube.svg"),
+  youtube: docsPath("/assets/logos/youtube-glyph.svg"),
 };
 
 /**
@@ -48,6 +51,7 @@ const serviceIcons: Record<string, string> = {
   nixos: docsPath("/assets/logos/nixos.svg"),
   portainer: docsPath("/assets/logos/portainer.svg"),
   umbrelos: docsPath("/assets/logos/umbrelos.png"),
+  zernio: docsPath("/assets/logos/zernio.svg"),
   zimaos: docsPath("/assets/logos/zimaos.png"),
 };
 

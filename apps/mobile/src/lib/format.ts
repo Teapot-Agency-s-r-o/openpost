@@ -16,6 +16,9 @@ export function statusColor(
 }
 
 const PLATFORM_LABEL: Record<string, string> = {
+  slack: "Slack",
+  snapchat: "Snapchat",
+  whatsapp: "WhatsApp",
   x: "X",
   twitter: "X",
   mastodon: "Mastodon",
@@ -89,7 +92,10 @@ export function platformKey(platform: string): string {
  * `apps/web/src/lib/utils.ts` (same palette shade, e.g. sky-500 → #0ea5e9);
  * unknown platforms fall back to gray-500.
  */
-export const PLATFORM_COLORS = {
+const PLATFORM_COLORS = {
+  slack: "#6b21a8",
+  snapchat: "#facc15",
+  whatsapp: "#16a34a",
   x: "#000000",
   mastodon: "#6366f1",
   pixelfed: "#8b5cf6",
@@ -111,8 +117,6 @@ export const PLATFORM_COLORS = {
   googlebusiness: "#2563eb",
 } as const;
 
-export const PLATFORM_COLOR_FALLBACK = "#6b7280";
-
 export function platformColor(platform: string): string {
   const key = platformKey(platform);
   if (Object.hasOwn(PLATFORM_COLORS, key)) {
@@ -120,7 +124,7 @@ export function platformColor(platform: string): string {
     // so narrowing to its key union cannot yield a missing entry.
     return PLATFORM_COLORS[key as keyof typeof PLATFORM_COLORS];
   }
-  return PLATFORM_COLOR_FALLBACK;
+  return "#6b7280";
 }
 
 export function accountHandle(
@@ -171,7 +175,7 @@ export function formatDateTime(iso: string | null | undefined): string {
  * When a publication counts on the calendar, using the same status-to-field
  * rule as the web owner `publicationCalendarOccurrence` in
  * `apps/web/src/lib/publication-calendar.ts` (separate bundle, so this is an
- * adapter, not an import): scheduled/publishing use the authored
+ * adapter, not an import): dated drafts and scheduled/publishing use the authored
  * `scheduled_at`; published prefers `actual_run_at`; every other status has
  * no occurrence. Keep the two in sync when statuses change.
  */
@@ -197,7 +201,7 @@ function occurrenceIso(pub: {
 }): string | null {
   // Planned views retain the authored schedule; queued dispatch may be
   // randomized, so actual_run_at is never used for scheduled/publishing.
-  if (pub.status === "scheduled" || pub.status === "publishing") {
+  if (pub.status === "draft" || pub.status === "scheduled" || pub.status === "publishing") {
     return pub.scheduled_at || null;
   }
   if (pub.status === "published") {

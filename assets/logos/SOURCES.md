@@ -2,6 +2,17 @@
 
 Brand names and logos belong to their respective owners.
 
+The README stack badges use the Svelte, TypeScript, Go, PostgreSQL, Expo, and Bun
+marks from [Simple Icons 16.40.0](https://github.com/simple-icons/simple-icons/tree/16.40.0/icons).
+The generators apply the badge colors to the original paths.
+
+Zernio's [brand kit](https://zernio.com/press) provides the
+[standalone mark](https://zernio.com/brand/mark-primary.svg) (`zernio.svg`),
+[primary wordmark](https://zernio.com/brand/logo-primary.svg) (`zernio-logo.svg`) and
+[white wordmark](https://zernio.com/brand/logo-white.svg) (`zernio-logo-white.svg`).
+Keep these SVGs unchanged and separate from text and other logos. Leave at least
+the height of the wordmark's "Z" clear on all sides.
+
 `youtube.svg` preserves the paths, colors and clear space of the official full-color
 icon downloaded from [YouTube's brand site](https://brand.youtube/youtube-icon/) on
 2 November 2026. The supplied Illustrator artwork was converted to SVG without
@@ -15,8 +26,13 @@ rows of single-colour platform glyphs. `../postiz-socials/YouTube.svg` places th
 glyph in white on a `#FF0033` tile to match the other coloured tiles in that folder.
 The app keeps `youtube.svg`.
 
+`whatsapp-glyph.svg` uses the outline and handset paths from `whatsapp.svg` for monochrome navigation.
+
 | Asset               | Source                                                                                                                                                                   |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `slack.svg`         | [Slack mark from SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/slack-icon.svg)                                                                          |
+| `whatsapp.svg`      | [WhatsApp mark from SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/whatsapp-icon.svg)                                                                    |
+| `snapchat.svg`      | [Snapchat from Simple Icons](https://simpleicons.org/?q=snapchat), using currentColor. The README uses the same mark on a yellow tile in `snapchat-badge.svg`            |
 | `casaos.svg`        | [CasaOS UI favicon](https://github.com/IceWhaleTech/CasaOS-UI/blob/main/public/favicon.svg)                                                                              |
 | `coolify.svg`       | [Simple Icons: Coolify](https://simpleicons.org/?q=coolify)                                                                                                              |
 | `docker.svg`        | [Simple Icons: Docker](https://simpleicons.org/?q=docker)                                                                                                                |

@@ -1,19 +1,20 @@
 <script lang="ts">
 	import type { SocialAccount } from '#lib/api/client.ts';
 	import type { components } from '#lib/api/types.js';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import { Textarea } from '#lib/components/ui/textarea/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import * as Dialog from '@openpost/ui/components/dialog';
+	import { Input } from '@openpost/ui/components/input';
+	import { Textarea } from '@openpost/ui/components/textarea';
 	import Disclosure from '#lib/components/disclosure.svelte';
 	import { countPlatformText, YOUTUBE_DESCRIPTION_MAX_BYTES } from '@openpost/platform-text';
 	import AppSelect from './app-select.svelte';
 	import DestinationOptionCombobox from './destination-option-combobox.svelte';
 	import SocialAccountIdentity from './social-account-identity.svelte';
-	import { formatSocialAccountName, getPlatformName } from '#lib/utils.ts';
+	import { destinationPlatformName } from './account-presentation';
+	import { formatSocialAccountName } from '#lib/utils.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { onDestroy } from 'svelte';
 	import InlineNotice from './inline-notice.svelte';
 	import SocialSetDefaultFormat from './social-set-default-format.svelte';
@@ -24,7 +25,8 @@
 		type GeneratedCoverFrame
 	} from './video-cover-frame-picker.svelte';
 	import type { ComposerSettingValue } from '#lib/components/compose/modes.ts';
-	import { settingLabel } from '#lib/setting-label.ts';
+	import { requiredFieldIsMissing } from './compose/required-destination-fields';
+	import { settingLabel, staticAudienceLabel } from '#lib/setting-label.ts';
 	import { showToast } from '#lib/toast.ts';
 	import DiscordEmbedEditor from './discord-embed-editor.svelte';
 	import type { TextCardResult } from '#lib/text-cards.ts';
@@ -65,6 +67,7 @@
 		optionsError?: string;
 		scopeLabel?: string;
 		emptySettingsHint?: string;
+		onAddMedia?: () => void;
 		formatValue?: string;
 		formatOptions?: Array<{ value: string; label: string }>;
 		formatRequired?: boolean;
@@ -109,6 +112,7 @@
 		optionsError = '',
 		scopeLabel = '',
 		emptySettingsHint = '',
+		onAddMedia,
 		formatValue = '',
 		formatOptions = [],
 		formatRequired = false,
@@ -140,7 +144,7 @@
 		account
 			? formatSocialAccountName(account.account_username, account.platform, account.alias) ||
 					account.slug ||
-					getPlatformName(account.platform)
+					destinationPlatformName(account)
 			: ''
 	);
 
@@ -326,6 +330,8 @@
 					(optionGroups[setting.options_source]?.length ?? 0) === 0
 				)
 					return false;
+				if (account?.publishing_backend === 'zernio')
+					return requiredFieldIsMissing(setting, values);
 				const value = values[setting.key];
 				return value === undefined || value === null || String(value).trim() === '';
 			});
@@ -365,6 +371,8 @@
 	}
 
 	function optionLabel(setting: SettingDefinition, option: string): string {
+		const audience = staticAudienceLabel(setting, option);
+		if (audience) return audience;
 		if (setting.key === 'mention_policy') {
 			if (option === 'none') return m.compose_setting_mention_none();
 			if (option === 'everyone') return m.compose_setting_mention_everyone();
@@ -442,7 +450,7 @@
 			validationKey = missing.key;
 			validationMessage = m.compose_destination_setting_required({
 				setting: settingLabel(missing),
-				platform: account ? getPlatformName(account.platform) : ''
+				platform: account ? destinationPlatformName(account) : ''
 			});
 			if (missing.unavailable_reason) {
 				validationMessage += ` ${missing.unavailable_reason}`;
@@ -473,7 +481,8 @@
 	});
 
 	$effect(() => {
-		if (validationKey && validationKey !== '__format__' && valueAsString(validationKey).trim()) {
+		if (!validationKey || validationKey === '__format__') return;
+		if (missingRequiredSetting()?.key !== validationKey) {
 			validationKey = '';
 			validationMessage = '';
 		}
@@ -532,7 +541,7 @@
 		<Dialog.Header class="shrink-0 border-b px-5 py-4 text-start">
 			<Dialog.Title>
 				{account
-					? m.compose_account_settings({ platform: getPlatformName(account.platform) })
+					? m.compose_account_settings({ platform: destinationPlatformName(account) })
 					: m.compose_platform_settings()}
 			</Dialog.Title>
 			{#if account}
@@ -540,6 +549,7 @@
 					class="mt-2"
 					name={accountName}
 					platform={account.platform}
+					platformLabel={destinationPlatformName(account)}
 					avatarUrl={account.account_avatar_url}
 				/>
 				{#if postingAs}
@@ -548,18 +558,29 @@
 					</p>
 				{/if}
 			{/if}
-			<Dialog.Description>
-				{account
-					? m.compose_account_settings_body({ account: accountName })
-					: m.compose_platform_settings_body()}
-				{#if scopeLabel}
-					<span class="mt-1 block font-medium text-foreground">{scopeLabel}</span>
-				{/if}
-			</Dialog.Description>
+			{#if account || scopeLabel}
+				<Dialog.Description>
+					{#if account}{m.compose_account_settings_scope()}{/if}
+					{#if scopeLabel}
+						<span class="block font-medium text-foreground">{scopeLabel}</span>
+					{/if}
+				</Dialog.Description>
+			{/if}
 		</Dialog.Header>
 
 		<div class="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-			{#if emptySettingsHint}<InlineNotice tone="info" message={emptySettingsHint} />{/if}
+			{#if emptySettingsHint}
+				<InlineNotice tone="info" message={emptySettingsHint}>
+					{#snippet actions()}
+						{#if onAddMedia}
+							<Button type="button" variant="outline" size="sm" onclick={onAddMedia}>
+								<ThemeIcon role="image" class="size-3.5" />
+								{m.media_picker_add_media()}
+							</Button>
+						{/if}
+					{/snippet}
+				</InlineNotice>
+			{/if}
 			{#if validationMessage}
 				<InlineNotice tone="error" message={validationMessage}>
 					{#snippet actions()}

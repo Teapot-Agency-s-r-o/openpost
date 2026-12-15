@@ -1,17 +1,17 @@
 <script lang="ts">
-	import * as Avatar from '#lib/components/ui/avatar/index.ts';
-	import * as Select from '#lib/components/ui/select/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
+	import * as Avatar from '@openpost/ui/components/avatar';
+	import * as Select from '@openpost/ui/components/select';
+	import { Button } from '@openpost/ui/components/button';
+	import { resolveAppPath } from '#lib/app-path.ts';
+	import { Label } from '@openpost/ui/components/label';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Input } from '@openpost/ui/components/input';
 	import FormField from '#lib/components/form-field.svelte';
-	import ColorPicker from '#lib/components/color-picker.svelte';
+	import ColorPicker from '@openpost/ui/components/color-picker';
 	import MediaPicker from '#lib/components/media-picker.svelte';
 	import SectionHeader from '#lib/components/section-header.svelte';
 	import SettingsSaveBar from '#lib/components/settings-save-bar.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { workspaceDeletionPreviewQueryOptions } from '@openpost/query-catalog';
 	import { toUserMessage } from '#lib/errors.ts';
@@ -23,7 +23,7 @@
 	import { getOptionalUnsavedChanges } from '#lib/unsaved-changes.svelte.ts';
 	import { showToast } from '#lib/toast.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import TimezoneSelect from '#lib/components/timezone-select.svelte';
 
 	let {
@@ -181,19 +181,10 @@
 						<span class="font-normal text-muted-foreground">({m.common_optional()})</span>
 					</p>
 					<div class="flex flex-wrap gap-2">
-						<Tip label={m.settings_workspace_image_hint()}>
-							{#snippet trigger(tipProps)}
-								<Button
-									{...tipProps}
-									type="button"
-									variant="outline"
-									onclick={() => (imagePickerOpen = true)}
-								>
-									<ThemeIcon role="image" class="size-4" />
-									{m.settings_change_workspace_image()}
-								</Button>
-							{/snippet}
-						</Tip>
+						<Button type="button" variant="outline" onclick={() => (imagePickerOpen = true)}>
+							<ThemeIcon role="image" class="size-4" />
+							{m.settings_change_workspace_image()}
+						</Button>
 						{#if workspaceCtx.settings.avatar_url}
 							<Button
 								type="button"
@@ -269,6 +260,13 @@
 					</Select.Root>
 				</div>
 			</div>
+		</section>
+
+		<section id="link-domains" class="flex scroll-mt-24 items-center justify-between gap-3">
+			<SectionHeader title={m.links_domains()} />
+			<Button variant="outline" size="sm" href={resolveAppPath('/analytics/links?domains')}>
+				{m.links_manage()}
+			</Button>
 		</section>
 
 		{#if isAdmin && (workspaceCtx.currentWorkspace?.client_reviews_enabled || workspaceCtx.savedSettings.require_client_review || workspaceCtx.savedSettings.approver_review_only)}

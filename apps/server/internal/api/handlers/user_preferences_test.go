@@ -10,12 +10,13 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humaecho"
 	"github.com/labstack/echo/v4"
 	"github.com/openpost/backend/internal/models"
+	"github.com/openpost/backend/internal/testdb"
 	"github.com/stretchr/testify/require"
 )
 
 func TestUserPreferencesRememberClientsPerUserAndKeepRecentOrder(t *testing.T) {
 	t.Parallel()
-	db := createHandlerTestDB(t, (*models.User)(nil))
+	db := testdb.New(t)
 	seedHandlerUsers(t, db, "user-1", "user-2")
 	e := echo.New()
 	api := humaecho.NewV4WithGroup(e, e.Group("/api/v1"), huma.DefaultConfig("Test", "1.0.0"))
@@ -67,7 +68,7 @@ func TestUserPreferencesRememberClientsPerUserAndKeepRecentOrder(t *testing.T) {
 
 func TestUserPreferencesRefuseWorkspaceBoundCredentials(t *testing.T) {
 	t.Parallel()
-	db := createHandlerTestDB(t, (*models.User)(nil))
+	db := testdb.New(t)
 	seedHandlerUsers(t, db, "user-1")
 	e := echo.New()
 	api := humaecho.NewV4WithGroup(e, e.Group("/api/v1"), huma.DefaultConfig("Test", "1.0.0"))

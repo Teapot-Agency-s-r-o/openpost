@@ -4,6 +4,7 @@ import type { AccountImageChoice } from "@/components/account-image-fit";
 import type { Publication } from "@/lib/query-cache";
 import type { RenditionTextEdits } from "@/lib/publication-renditions";
 import type { PendingAttachment } from "@/lib/media";
+import { anchoredTrackedLinks } from "@/lib/tracked-links";
 import type { Attachment } from "./attachments";
 
 function attachmentsFromPublication(pub: Publication): Attachment[] {
@@ -38,13 +39,16 @@ export function useComposerDraft(
   publication: Publication,
   initialPendingAttachments: readonly PendingAttachment[],
 ) {
-  const editorDirty = useRef(initialPendingAttachments.length > 0);
+  const hasInitialAttachments = initialPendingAttachments.length > 0;
+  const editorDirty = useRef(false);
+  const generation = useRef<AbortController | null>(null);
   const [snapshot, setSnapshot] = useState(publication);
   const [body, setBody] = useState(() => bodyFromPublication(publication));
   const [canonicalTextEdits, setCanonicalTextEdits] = useState<Record<string, PostTextValue>>({});
   const [annotatedRenditionEdits, setAnnotatedRenditionEdits] = useState<
     Record<string, Record<string, PostTextValue>>
   >({});
+  const [trackedLinks, setTrackedLinks] = useState(() => anchoredTrackedLinks(publication));
   const [scheduledAt, setScheduledAt] = useState<Date | null>(
     publication.scheduled_at ? new Date(publication.scheduled_at) : null,
   );
@@ -77,7 +81,7 @@ export function useComposerDraft(
   }
 
   useEffect(() => {
-    if (editorDirty.current) return;
+    if (editorDirty.current || hasInitialAttachments) return;
     // Refresh all authored fields with the same response as the revision.
     setSnapshot(publication);
     setBody(bodyFromPublication(publication));
@@ -88,20 +92,31 @@ export function useComposerDraft(
     setRenditionTextEdits({});
     setCanonicalTextEdits({});
     setAnnotatedRenditionEdits({});
+    setTrackedLinks(anchoredTrackedLinks(publication));
     setImageChoices({});
     setAttachments((current) => [
       ...attachmentsFromPublication(publication),
       ...current.filter((attachment) => !attachment.mediaId),
     ]);
-  }, [publication]);
+  }, [publication, hasInitialAttachments]);
 
-  function markEditorDirty() {
+  function beginGeneration(mode: "automatic" | "manual") {
+    if (mode === "automatic" && editorDirty.current) return null;
+    generation.current?.abort();
+    generation.current = new AbortController();
+    return generation.current.signal;
+  }
+
+  function markEditorDirty(acceptedGeneration?: AbortSignal) {
     editorDirty.current = true;
+    if (generation.current?.signal !== acceptedGeneration) generation.current?.abort();
+    generation.current = null;
   }
 
   return {
     snapshot,
     acceptSnapshot,
+    beginGeneration,
     markEditorDirty,
     body,
     setBody,
@@ -119,6 +134,8 @@ export function useComposerDraft(
     setRenditionTextEdits,
     annotatedRenditionEdits,
     setAnnotatedRenditionEdits,
+    trackedLinks,
+    setTrackedLinks,
     imageChoices,
     setImageChoices,
     attachments,

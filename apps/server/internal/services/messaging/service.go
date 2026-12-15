@@ -45,6 +45,7 @@ type FeatureGate interface {
 }
 
 type Service struct {
+	ConnectionFeatures    platform.FeatureResolver
 	messagingTokens       SupplementalMessagingTokens
 	messagingNotConnected error
 	db                    *bun.DB
@@ -88,6 +89,9 @@ func (s *Service) isMessagingEnabled(ctx context.Context, accountID string) bool
 }
 
 func (s *Service) provider(account models.SocialAccount) Provider {
+	if account.PublishingConnectionID != "" {
+		return s.ConnectionFeatures.For(account)
+	}
 	s.providersMu.RLock()
 	defer s.providersMu.RUnlock()
 	return s.providers[providerKey(account)]
@@ -241,6 +245,9 @@ func (s *Service) enqueue(ctx context.Context, workspaceID, jobType, payload str
 }
 
 func providerKey(account models.SocialAccount) string {
+	if account.PublishingConnectionID != "" {
+		return account.PublishingBackend + ":" + account.Platform
+	}
 	key := strings.ToLower(strings.TrimSpace(account.Platform))
 	return platform.AccountProviderKey(key, account.InstanceURL, account.CapabilityState)
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { previewLabels } from "../labels";
   import Home from "@lucide/svelte/icons/house";
   import Search from "@lucide/svelte/icons/search";
   import User from "@lucide/svelte/icons/user-round";
@@ -9,6 +10,7 @@
   import { brand, search, bottom } from "./PageChrome.svelte";
   import "./page-shell.css";
   import type { PageShellProps } from "./types";
+  const t = previewLabels();
 
   let { model, scheme }: PageShellProps = $props();
 </script>
@@ -18,7 +20,7 @@
     {@render brand(model.platform)}<strong aria-hidden="true">Home</strong><span
       class="desktop"
       aria-hidden="true">Create</span
-    >{@render search("Search")}
+    >{@render search(t().search)}
     <div class="top-icons" aria-hidden="true">
       <Bell /><MessageCircle /><User /><ChevronDown />
     </div>
@@ -141,26 +143,6 @@
   }
 
   @container social-page (max-width: 40rem) {
-    .pinterest :global(.bottom) {
-      display: flex;
-      align-items: center;
-      justify-content: space-around;
-      min-height: 56px;
-      position: sticky;
-      bottom: 0;
-      background: var(--native-panel);
-      border-top: 1px solid var(--native-border);
-    }
-
-    .pinterest :global(.brand) {
-      font-size: 19px;
-    }
-
-    .pinterest :global(.brand svg) {
-      width: 27px;
-      height: 27px;
-    }
-
     .desktop {
       display: none;
     }
@@ -178,16 +160,10 @@
     .pinterest-topbar :global(.search) {
       min-height: 40px;
     }
-  }
 
-  @container social-page (max-width: 40rem) {
     .pinterest {
       display: flex;
       flex-direction: column;
-    }
-
-    .pinterest :global(.bottom) {
-      margin-top: auto;
     }
   }
 </style>

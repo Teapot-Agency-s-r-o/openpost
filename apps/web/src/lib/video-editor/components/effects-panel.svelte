@@ -4,15 +4,15 @@
 -->
 <script lang="ts">
 	import { isAbortError } from '#lib/errors.ts';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { onDestroy, onMount } from 'svelte';
-	import * as ContextMenu from '#lib/components/ui/context-menu/index.ts';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
+	import * as ContextMenu from '@openpost/ui/components/context-menu';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
 	import { m } from '#lib/paraglide/messages.js';
-	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Input } from '@openpost/ui/components/input';
 	import { SliderRow } from '#lib/components/editor-density/index.ts';
 	import AppSelect from '#lib/components/app-select.svelte';
-	import { ThemeIcon, ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon, ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import type { GpuEffect, ItemEffect } from '#lib/video-editor/effects/types.ts';
 	import { timelineStore } from '#lib/video-editor/timeline/stores/timeline-store.svelte.ts';
 	import { autoKeyframeStore } from '#lib/video-editor/timeline/stores/auto-keyframe-store.svelte.ts';
@@ -39,7 +39,7 @@
 	import GpuCurvesEditor from '#lib/components/editor-color-curves.svelte';
 	import GpuGradientMapPanel from './gpu-gradient-map-panel.svelte';
 	import GpuParamControl from './gpu-param-control.svelte';
-	import { executeAtomic } from '#lib/video-editor/timeline/commands/command-store.svelte.ts';
+	import { execute } from '#lib/video-editor/timeline/commands/command-store.svelte.ts';
 	import GpuPowerWindowPanel from './gpu-power-window-panel.svelte';
 	import GpuQualifierPanel from './gpu-qualifier-panel.svelte';
 	import EffectPicker, { type EffectPickerOption } from './effect-picker.svelte';
@@ -60,7 +60,7 @@
 	} from '#lib/video-editor/effects/effect-presets.ts';
 	import {
 		removeKeyframe,
-		setAnimatedProperty,
+		setAnimatedProperties,
 		setKeyframe
 	} from '#lib/video-editor/timeline/actions/keyframes.ts';
 	import {
@@ -156,7 +156,7 @@
 	/** Runs an edit on the real effect; a pending one is created in the same undo step. */
 	function withRealEffect(effect: GpuEffect, edit: (real: GpuEffect) => void): boolean {
 		if (effect.id !== PENDING_EFFECT_ID) return false;
-		executeAtomic('ADD_EFFECT', () => {
+		execute('ADD_EFFECT', () => {
 			const real = materialize(effect);
 			if (real) edit(real);
 			return real !== null;
@@ -380,6 +380,24 @@
 		return timelineStore.currentFrame - item.from;
 	}
 
+	function applyGpuParam(
+		id: string,
+		effect: GpuEffect,
+		paramName: string,
+		value: GpuParamValue
+	): boolean {
+		const property = getGpuEffectKeyframeProperty(effect, paramName);
+		const encoded = property ? effectKeyframeValue(effect, paramName, value) : null;
+		return property && encoded !== null && effectRelativeFrame() !== null
+			? setAnimatedProperties(
+					id,
+					timelineStore.currentFrame,
+					{ [property]: encoded },
+					() => autoKeyframeStore.recording
+				)
+			: setGpuEffectParam(id, effect.id, paramName, value);
+	}
+
 	function commitGpuParam(effect: GpuEffect, paramName: string, value: GpuParamValue): void {
 		if (withRealEffect(effect, (real) => commitGpuParam(real, paramName, value))) return;
 		clearCurveDraft();
@@ -392,19 +410,7 @@
 			}
 			return;
 		}
-		const property = getGpuEffectKeyframeProperty(effect, paramName);
-		const encoded = property ? effectKeyframeValue(effect, paramName, value) : null;
-		const updated =
-			property && encoded !== null && effectRelativeFrame() !== null
-				? setAnimatedProperty(
-						itemId,
-						property,
-						timelineStore.currentFrame,
-						encoded,
-						autoKeyframeStore.recording
-					)
-				: setGpuEffectParam(itemId, effect.id, paramName, value);
-		if (updated) onedit();
+		if (applyGpuParam(itemId, effect, paramName, value)) onedit();
 	}
 
 	function commitGpuParams(effect: GpuEffect, updates: Record<string, GpuParamValue>): void {
@@ -418,23 +424,11 @@
 		const apply = (): boolean => {
 			let changed = false;
 			for (const [paramName, value] of Object.entries(updates)) {
-				const property = getGpuEffectKeyframeProperty(effect, paramName);
-				const encoded = property ? effectKeyframeValue(effect, paramName, value) : null;
-				const updated =
-					property && encoded !== null && effectRelativeFrame() !== null
-						? setAnimatedProperty(
-								itemId,
-								property,
-								timelineStore.currentFrame,
-								encoded,
-								autoKeyframeStore.recording
-							)
-						: setGpuEffectParam(itemId, effect.id, paramName, value);
-				changed = updated || changed;
+				if (applyGpuParam(itemId, effect, paramName, value)) changed = true;
 			}
 			return changed;
 		};
-		if (executeAtomic('SET_GPU_EFFECT_PARAMS', apply)) onedit();
+		if (execute('SET_GPU_EFFECT_PARAMS', apply)) onedit();
 	}
 
 	function draftCurveParams(effect: GpuEffect, params: Record<string, GpuParamValue> | null): void {
@@ -723,29 +717,20 @@
 						</button>
 					{/snippet}
 				</Tip>
-				<Tip
-					label={allEffectsEnabled
+				<button
+					type="button"
+					class="flex size-7 shrink-0 items-center justify-center rounded border border-[var(--video-editor-border)] bg-[var(--video-editor-control)] hover:bg-[var(--video-editor-control-hover)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)] [@media(pointer:coarse)]:size-11"
+					disabled={selectedEffectItemIds.length === 0}
+					aria-label={allEffectsEnabled
 						? m.video_editor_effects_disable_all()
 						: m.video_editor_effects_enable_all()}
+					onclick={toggleAllEffects}
 				>
-					{#snippet trigger(props)}
-						<button
-							{...props}
-							type="button"
-							class="flex size-7 shrink-0 items-center justify-center rounded border border-[var(--video-editor-border)] bg-[var(--video-editor-control)] hover:bg-[var(--video-editor-control-hover)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)] [@media(pointer:coarse)]:size-11"
-							disabled={selectedEffectItemIds.length === 0}
-							aria-label={allEffectsEnabled
-								? m.video_editor_effects_disable_all()
-								: m.video_editor_effects_enable_all()}
-							onclick={toggleAllEffects}
-						>
-							{#if allEffectsEnabled}<ThemeIcon role="eye-off" class="size-3.5" />{:else}<ThemeIcon
-									role="eye"
-									class="size-3.5"
-								/>{/if}
-						</button>
-					{/snippet}
-				</Tip>
+					{#if allEffectsEnabled}<ThemeIcon role="eye-off" class="size-3.5" />{:else}<ThemeIcon
+							role="eye"
+							class="size-3.5"
+						/>{/if}
+				</button>
 			{/if}
 		</div>
 	{/if}
@@ -842,29 +827,20 @@
 										</span>
 									{:else}
 										<div class="flex shrink-0 items-center">
-											<Tip
-												label={effect.enabled
+											<button
+												type="button"
+												class="flex size-[22px] items-center justify-center rounded hover:bg-[var(--video-editor-control-hover)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)]"
+												aria-label={effect.enabled
 													? m.video_editor_effects_disable()
 													: m.video_editor_effects_enable()}
+												onclick={() => toggleStackEffect(effect)}
 											>
-												{#snippet trigger(props)}
-													<button
-														{...props}
-														type="button"
-														class="flex size-[22px] items-center justify-center rounded hover:bg-[var(--video-editor-control-hover)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)]"
-														aria-label={effect.enabled
-															? m.video_editor_effects_disable()
-															: m.video_editor_effects_enable()}
-														onclick={() => toggleStackEffect(effect)}
-													>
-														{#if effect.enabled}
-															<ThemeIcon role="eye" class="size-3.5" />
-														{:else}
-															<ThemeIcon role="eye-off" class="size-3.5" />
-														{/if}
-													</button>
-												{/snippet}
-											</Tip>
+												{#if effect.enabled}
+													<ThemeIcon role="eye" class="size-3.5" />
+												{:else}
+													<ThemeIcon role="eye-off" class="size-3.5" />
+												{/if}
+											</button>
 											<DropdownMenu.Root>
 												<DropdownMenu.Trigger>
 													{#snippet child({ props })}
@@ -990,18 +966,13 @@
 												: m.video_editor_effects_choose_lut()}</button
 										>
 										{#if typeof effect.params.lutName === 'string' && effect.params.lutName.length > 0}
-											<Tip label={m.video_editor_effects_lut_reset()}>
-												{#snippet trigger(props)}
-													<button
-														{...props}
-														type="button"
-														class="flex size-[22px] shrink-0 items-center justify-center rounded hover:bg-[var(--video-editor-control-hover)]"
-														aria-label={m.video_editor_effects_lut_reset()}
-														onclick={() => resetLut(effect)}
-														><ThemeIcon role="undo" class="size-3" /></button
-													>
-												{/snippet}
-											</Tip>
+											<button
+												type="button"
+												class="flex size-[22px] shrink-0 items-center justify-center rounded hover:bg-[var(--video-editor-control-hover)]"
+												aria-label={m.video_editor_effects_lut_reset()}
+												onclick={() => resetLut(effect)}
+												><ThemeIcon role="undo" class="size-3" /></button
+											>
 										{/if}
 									</div>
 									{#if lutStatusEffectId === effect.id && lutStatus}

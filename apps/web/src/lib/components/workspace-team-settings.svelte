@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
-	import * as Avatar from '#lib/components/ui/avatar/index.ts';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import * as Avatar from '@openpost/ui/components/avatar';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
+	import { Button } from '@openpost/ui/components/button';
 	import CopyButton from '#lib/components/copy-button.svelte';
-	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Input } from '@openpost/ui/components/input';
 	import AppSelect from '#lib/components/app-select.svelte';
 	import FormField from '#lib/components/form-field.svelte';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
@@ -46,7 +46,7 @@
 		WorkspaceInvitation,
 		WorkspaceTeam
 	} from '#lib/settings/settings-data.ts';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 
 	type WorkspaceRole = 'admin' | 'editor' | 'approver' | 'viewer';
 	type InvitationStatus = WorkspaceInvitation['status'];
@@ -666,7 +666,10 @@
 
 	function roleDescription(role: string) {
 		if (role === 'admin') return m.settings_role_admin_description();
-		if (role === 'approver') return m.settings_role_approver_description();
+		if (role === 'approver')
+			return workspaceCtx.savedSettings.approver_review_only
+				? m.settings_approver_review_only_description()
+				: m.settings_role_approver_description();
 		if (role === 'viewer') return m.settings_role_viewer_description();
 		return m.settings_role_editor_description();
 	}
@@ -847,6 +850,7 @@
 						{id}
 						ariaInvalid={invalid}
 						bind:value={inviteRole}
+						ariaDescribedBy="invite-role-help"
 						options={editableRoleOptions}
 						ariaLabel={m.settings_role()}
 					/>
@@ -866,6 +870,13 @@
 					{m.settings_send_invite()}
 				</Button>
 			</div>
+			<p
+				id="invite-role-help"
+				aria-live="polite"
+				class="text-sm text-muted-foreground sm:col-span-full"
+			>
+				{roleDescription(inviteRole)}
+			</p>
 		</form>
 	{:else}
 		<p class="mb-6 text-sm text-muted-foreground">{m.settings_team_read_only()}</p>

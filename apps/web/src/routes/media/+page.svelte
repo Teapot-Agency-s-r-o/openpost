@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import type { Snapshot } from '@sveltejs/kit';
@@ -9,9 +9,9 @@
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { auth } from '#lib/stores/auth.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Tabs, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
+	import { Button } from '@openpost/ui/components/button';
+	import { Tabs, TabsList, TabsTrigger } from '@openpost/ui/components/tabs';
 	import PageContainer from '#lib/components/page-container.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
@@ -94,6 +94,13 @@
 			: trash
 				? m.media_lifecycle_trash_body()
 				: ''
+	);
+	const searchResults = $derived(
+		discovery.appliedSearch && library.list.isSuccess && !library.list.isPlaceholderData
+			? library.total === 1
+				? m.media_search_result_one({ query: discovery.appliedSearch })
+				: m.common_results_for({ count: library.total, query: discovery.appliedSearch })
+			: ''
 	);
 
 	export const snapshot: Snapshot<MediaDiscoverySnapshot> = {
@@ -193,6 +200,13 @@
 						label: m.media_edit_image_editor(),
 						icon: 'image',
 						run: () => mediaActions.openInImageEditor(media)
+					},
+					{
+						kind: 'item',
+						id: 'crop',
+						label: m.image_editor_crop(),
+						icon: 'edit',
+						run: () => mediaActions.openInImageEditor(media, 'crop')
 					},
 					{
 						kind: 'item',
@@ -430,17 +444,19 @@
 	{#if lifecycleNote}
 		<p class="pb-3 text-sm text-muted-foreground">{lifecycleNote}</p>
 	{/if}
-	{#if discovery.appliedSearch && library.list.isSuccess && !library.list.isPlaceholderData}
-		<p class="pb-3 text-sm text-muted-foreground" role="status" data-testid="media-result-count">
-			{library.total === 1
-				? m.media_search_result_one({ query: discovery.appliedSearch })
-				: m.common_results_for({ count: library.total, query: discovery.appliedSearch })}
+	{#if searchResults && library.items.length > 0}
+		<p
+			class="pb-3 text-sm wrap-anywhere text-muted-foreground"
+			role="status"
+			data-testid="media-result-count"
+		>
+			{searchResults}
 		</p>
 	{/if}
 
 	{#if library.selecting}
 		<div
-			class="fixed start-3 end-3 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-40 rounded-2xl bg-popover p-2 text-popover-foreground shadow-lg ring-1 ring-border md:sticky md:start-auto md:end-auto md:bottom-4 md:mb-3"
+			class="fixed start-3 end-3 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-40 rounded-2xl bg-popover p-2 text-popover-foreground shadow-lg ring-1 ring-border md:sticky md:start-auto md:end-auto md:top-2 md:bottom-auto md:mb-3"
 			role="toolbar"
 			aria-label={m.media_selection_actions()}
 		>
@@ -555,14 +571,20 @@
 		</InlineNotice>
 	{:else if library.items.length === 0 && library.list.data}
 		{#if library.filtered}
-			<EmptyState
-				themeIconRole="search"
-				title={m.media_empty_filtered_title()}
-				actionLabel={m.media_show_all()}
-				onAction={() => library.resetFilters()}
-				variant="dashed"
-				size="lg"
-			/>
+			<div
+				class="wrap-anywhere"
+				role="status"
+				data-testid={searchResults ? 'media-result-count' : undefined}
+			>
+				<EmptyState
+					themeIconRole="search"
+					title={searchResults || m.media_empty_filtered_title()}
+					actionLabel={m.common_clear_filters()}
+					onAction={() => library.resetFilters()}
+					variant="dashed"
+					size="lg"
+				/>
+			</div>
 		{:else if library.discovery.page > 0 && library.total > 0}
 			<EmptyState
 				themeIconRole="image"
@@ -635,6 +657,7 @@
 						onFavorite={(item) => void mediaActions.toggleFavorite(item)}
 						onRestore={(item) => void mediaActions.restore([item.id])}
 						onRetry={(item) => void mediaActions.retryAnalysis(item)}
+						onFilterTag={(tagID) => library.toggleTag(tagID)}
 					/>
 				{/each}
 			</div>

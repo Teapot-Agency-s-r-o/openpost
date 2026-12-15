@@ -14,6 +14,15 @@ export type InboxPublication = components["schemas"]["PublicationResponse"];
 
 export type EngagementKind = "comment" | "mention" | "review";
 
+export function isReplyWindowClosed(
+  required: boolean | undefined,
+  expiresAt: string | undefined,
+  now: number,
+): boolean {
+  const expiry = expiresAt ? Date.parse(expiresAt) : NaN;
+  return Number.isNaN(expiry) ? required === true : expiry <= now;
+}
+
 export interface EngagementFilters {
   readonly kind?: EngagementKind | undefined;
   readonly platform?: string;
@@ -21,6 +30,7 @@ export interface EngagementFilters {
   readonly publicationId?: string;
   readonly search?: string;
   readonly unreadOnly?: boolean;
+  readonly followUpOnly?: boolean;
   readonly archived?: boolean;
   readonly limit?: number;
 }
@@ -217,6 +227,7 @@ export function normalizeEngagementFilters(filters: EngagementFilters) {
     publicationId: filters.publicationId?.trim() ?? "",
     search: filters.search?.trim() ?? "",
     unreadOnly: filters.unreadOnly ?? false,
+    followUpOnly: filters.followUpOnly ?? false,
     archived: filters.archived ?? false,
     limit: filters.limit ?? 100,
   } as const;

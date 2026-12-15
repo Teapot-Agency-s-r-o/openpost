@@ -1,53 +1,83 @@
-# Development Setup
+# Run OpenPost locally
 
-This page is for contributors setting up the OpenPost repository.
+Install Git and the Bun version pinned in `package.json`. For the full app, use
+Devenv or put Node.js 24, Go and PostgreSQL 17 (including the server tools) on
+your PATH. The server's `go.mod` sets the required Go version. The root commands
+default to `GOTOOLCHAIN=auto` so Go can fetch it.
 
-OpenPost's root Devenv configuration pins Go, Bun, Node, and the supporting
-tools used by the repository. On Hermes, provision Nix, Devenv, direnv, and the
-direnv shell hook through the durable host configuration so they return after a
-reboot; do not install project tools globally.
-
-## Enter the project environment
+For frontend, marketing or docs work with just Git, Bun and Node.js, use
+[scoped setup](#prepare-a-single-site) instead.
 
 ```bash
 git clone https://github.com/getopenpost/openpost.git
 cd openpost
-direnv allow
-setup
+bun dev
 ```
 
-`setup` installs locked Bun dependencies and the pinned Playwright Chromium,
-then copies `apps/server/.env.example` to `apps/server/.env` only when that
-file is missing, so rerunning it never overwrites local credentials. Go, Bun
-and Playwright keep their caches in their usual per-user locations, so every
-worktree shares them.
+Open the URL printed after `OpenPost ready`. Vite serves the app and forwards
+requests to the Go API. Both listen on loopback. Each checkout gets its own
+hostname, ports and data under `.devenv/state/app/`. The server starts a private
+PostgreSQL instance and creates its own credentials. Press Ctrl+C to stop the
+app and database. Run `bun dev` again to reopen the same data.
 
-The same shell works on macOS and Linux. On Linux it adds the Nix Chromium for
-Playwright and exposes Nix's libstdc++ to prebuilt npm addons such as `sharp`.
-On NixOS, also enable `programs.nix-ld` so downloaded executables such as
-esbuild can start.
+The first run installs locked dependencies. To prepare for tests or refresh
+dependencies after switching branches, run `bun run setup`. It also generates
+translations, synchronizes both SvelteKit apps and installs Playwright Chromium.
+Use `bun run doctor` to check the tool paths and browser installation.
 
-The backend reads `apps/server/.env` with its non-executing dotenv loader. Do not
-`source` or `eval` dotenv files, and do not put credentials in Nix expressions.
+The default pair uses local storage, its own database and its own signing and
+encryption keys. To use your own database, keys or storage, run `bun dev backend` and
+`bun dev frontend` in separate terminals. The API reads `apps/server/.env`
+without executing it. Keep credentials there and leave that file untracked.
+Register provider OAuth callbacks for the URL printed by the frontend.
 
-Run repository commands from the root:
+## Prepare a single site
 
-```bash
-bun run dev
-```
+From a fresh checkout, linked worktree or cloud agent, choose one command.
+Each installs the locked workspace dependencies and prepares the shared UI.
+These scopes skip Go, PostgreSQL and the Chromium download.
 
-For concurrent checkouts, first run `bun run build -- frontend` in each checkout
-to prepare the backend's frontend artifact. Then use `devenv up -d`. The frontend
-hostname is available from `devenv eval processes.frontend.proxy.hostname`.
-Each checkout gets its own hostname, allocated ports, PostgreSQL 17 server
-(role `openpost`, a superuser, with the `openpost_dev` database and the
-`openpost` admin database used by tests) and media under `.devenv/state/`.
-`devenv up` always starts PostgreSQL, and the shell exports
-`OPENPOST_TEST_POSTGRES_URL`; the dev backend gets its own
-`OPENPOST_DATABASE_URL`. Stop it with `devenv down`. This isolated
-data is separate from the database used by `bun run dev`. The proxy requires
-devenv 2.4 or newer; on Linux it may request sudo to bind port 80. Provider
-OAuth callbacks must be registered for the displayed URL.
+| Command                   | Additional preparation                                      |
+| ------------------------- | ----------------------------------------------------------- |
+| `bun run setup frontend`  | Generate translations and sync the app with SvelteKit.      |
+| `bun run setup marketing` | Generate translations and sync the marketing site.          |
+| `bun run setup docs`      | Prepare documentation from the checked-in OpenAPI contract. |
+
+Use the same scope with `bun run doctor` to check your tools or `bun dev` to
+start that site. For example, `bun dev docs` starts the documentation server.
+The frontend alone needs a running API for data. Set
+`OPENPOST_DEV_BACKEND_URL` to point it at another development server.
+Use `bun run setup --help` to list scopes and `bun run setup docs --plan`
+to inspect the steps without running them.
+
+`bun run check -- docs` and `bun run check -- marketing` use the JavaScript
+toolchain. `bun run check -- frontend` and `bun run build -- docs` also need
+Go to regenerate contracts. Browser suites need Chromium.
+
+## Use the pinned tools
+
+Root commands look for the local Devenv profile. A linked worktree can reuse
+the main checkout's binaries when its toolchain inputs match. Database files,
+uploads and environment files stay in the current checkout. If the server
+tools are missing, `bun dev` and `bun run setup` can start Devenv themselves.
+`bun run doctor` shows the resolved versions and paths. It can run before
+dependencies are installed.
+
+If Bun is unavailable, enter the project with `devenv shell` first. For automatic
+shell activation, configure the direnv hook and run `direnv allow` once per checkout.
+On Hermes, provision Nix, Devenv and direnv through the host configuration.
+On Linux, use the shell for Nix Chromium and the shared libraries required by
+prebuilt Node modules. On NixOS, enable `programs.nix-ld` so downloaded
+executables such as esbuild can start.
+
+## Run the Devenv services
+
+Use `devenv up -d` for the Devenv proxy and its separate PostgreSQL 17
+service. Find the app hostname with `devenv eval processes.frontend.proxy.hostname`.
+The proxy needs Devenv 2.4 or newer and can request sudo on Linux to bind port 80.
+The app uses `openpost_dev` and tests use the `openpost` admin database.
+These services keep their own data separate from `bun dev`. Stop them with
+`devenv down`.
 
 `devenv up --profile hosted -d postgres rustfs` adds S3-compatible storage to
 the default PostgreSQL. Run

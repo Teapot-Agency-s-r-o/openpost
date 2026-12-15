@@ -10,14 +10,14 @@
 	import { createImageDesignFromFrame } from '../preview/frame-image-editor';
 	import { m } from '#lib/paraglide/messages.js';
 	import { mergeProps } from 'bits-ui';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Tip } from '@openpost/ui/components/tooltip';
+	import { Input } from '@openpost/ui/components/input';
 	import { parseTimecodeInput } from '../timeline/utils/parse-timecode';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
-	import * as Popover from '#lib/components/ui/popover/index.ts';
-	import { Slider } from '#lib/components/ui/slider/index.ts';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
+	import * as Popover from '@openpost/ui/components/popover';
+	import { Slider } from '@openpost/ui/components/slider';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { editorSession } from '#lib/video-editor/editor.svelte.ts';
 	import { timelineStore } from '#lib/video-editor/timeline/stores/timeline-store.svelte.ts';
 	import { playhead } from '#lib/video-editor/preview/playhead.svelte.ts';
@@ -215,143 +215,98 @@
 	data-voiceover-active={voiceoverRecorder.sessionOpen}
 >
 	<div class="flex shrink-0 items-center gap-1">
-		<Tip label={m.video_editor_go_to_start()} shortcut={shortcut('GO_TO_START')}>
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					class="hidden @min-[520px]/program:inline-flex"
-					size="icon-xs"
-					variant="ghost"
-					disabled={timelineStore.seekLocked}
-					aria-label={m.video_editor_go_to_start()}
-					onclick={() => setCurrentFrame(0)}
-				>
-					<ProtectedIcon icon="editor-skip-back" />
-				</Button>
-			{/snippet}
-		</Tip>
-		<Tip label={m.video_editor_step_back()} shortcut={shortcut('PREVIOUS_FRAME')}>
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					class="hidden @min-[520px]/program:inline-flex"
-					size="icon-xs"
-					variant="ghost"
-					disabled={timelineStore.seekLocked}
-					aria-label={m.video_editor_step_back()}
-					onclick={() => setCurrentFrame(timelineStore.currentFrame - 1)}
-				>
-					<ThemeIcon role="chevron-left" />
-				</Button>
-			{/snippet}
-		</Tip>
-		<Tip
-			label={playing ? m.video_editor_pause() : m.video_editor_play()}
-			shortcut={shortcut('PLAY_PAUSE')}
+		<Button
+			class="hidden @min-[520px]/program:inline-flex"
+			size="icon-xs"
+			variant="ghost"
+			disabled={timelineStore.seekLocked}
+			aria-label={m.video_editor_go_to_start()}
+			onclick={() => setCurrentFrame(0)}
 		>
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					class="voiceover-secondary"
-					variant="ghost"
-					size="icon-xs"
-					aria-label={playing ? m.video_editor_pause() : m.video_editor_play()}
-					onclick={() =>
-						playing
-							? editorSession.pausePlayback()
-							: editorSession.startPlayback({
-									start: timelineStore.inPoint ?? 0,
-									end: timelineStore.outPoint ?? Math.max(totalFrames, 1),
-									loop: true
-								})}
-				>
-					{#if playing}<ProtectedIcon icon="pause" />{:else}<ProtectedIcon icon="play" />{/if}
-				</Button>
-			{/snippet}
-		</Tip>
-		<Tip label={m.video_editor_stop()}>
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					class="hidden @min-[520px]/program:inline-flex"
-					size="icon-xs"
-					variant="ghost"
-					disabled={timelineStore.seekLocked}
-					aria-label={m.video_editor_stop()}
-					onclick={() => editorSession.stopPlayback()}
-				>
-					<ProtectedIcon icon="editor-stop" />
-				</Button>
-			{/snippet}
-		</Tip>
-		<Tip label={m.video_editor_step_forward()} shortcut={shortcut('NEXT_FRAME')}>
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					class="hidden @min-[520px]/program:inline-flex"
-					size="icon-xs"
-					variant="ghost"
-					disabled={timelineStore.seekLocked}
-					aria-label={m.video_editor_step_forward()}
-					onclick={() => setCurrentFrame(timelineStore.currentFrame + 1)}
-				>
-					<ThemeIcon role="chevron-right" />
-				</Button>
-			{/snippet}
-		</Tip>
+			<ProtectedIcon icon="editor-skip-back" />
+		</Button>
+		<Button
+			class="hidden @min-[520px]/program:inline-flex"
+			size="icon-xs"
+			variant="ghost"
+			disabled={timelineStore.seekLocked}
+			aria-label={m.video_editor_step_back()}
+			onclick={() => setCurrentFrame(timelineStore.currentFrame - 1)}
+		>
+			<ThemeIcon role="chevron-left" />
+		</Button>
+		<Button
+			class="voiceover-secondary"
+			variant="ghost"
+			size="icon-xs"
+			aria-label={playing ? m.video_editor_pause() : m.video_editor_play()}
+			onclick={() =>
+				playing
+					? editorSession.pausePlayback()
+					: editorSession.startPlayback({
+							start: timelineStore.inPoint ?? 0,
+							end: timelineStore.outPoint ?? Math.max(totalFrames, 1),
+							loop: true
+						})}
+		>
+			{#if playing}<ProtectedIcon icon="pause" />{:else}<ProtectedIcon icon="play" />{/if}
+		</Button>
+		<Button
+			class="hidden @min-[520px]/program:inline-flex"
+			size="icon-xs"
+			variant="ghost"
+			disabled={timelineStore.seekLocked}
+			aria-label={m.video_editor_stop()}
+			onclick={() => editorSession.stopPlayback()}
+		>
+			<ProtectedIcon icon="editor-stop" />
+		</Button>
+		<Button
+			class="hidden @min-[520px]/program:inline-flex"
+			size="icon-xs"
+			variant="ghost"
+			disabled={timelineStore.seekLocked}
+			aria-label={m.video_editor_step_forward()}
+			onclick={() => setCurrentFrame(timelineStore.currentFrame + 1)}
+		>
+			<ThemeIcon role="chevron-right" />
+		</Button>
 		<TimelineVoiceoverControl {projectId} oninserted={onvoiceoverinserted} />
 
 		<div class="voiceover-secondary contents">
 			<Popover.Root>
 				<Popover.Trigger>
 					{#snippet child({ props: popoverProps })}
-						<Tip
-							label={previewPlaybackSettings.muted
-								? m.video_editor_monitor_muted()
-								: m.video_editor_monitor_percent({ percent: monitorPercent })}
+						<Button
+							{...popoverProps}
+							size="icon-xs"
+							variant="ghost"
+							aria-label={m.video_editor_monitor_volume()}
 						>
-							{#snippet trigger(tipProps)}
-								<Button
-									{...mergeProps(popoverProps, tipProps)}
-									size="icon-xs"
-									variant="ghost"
-									aria-label={m.video_editor_monitor_volume()}
-								>
-									{#if previewPlaybackSettings.muted || previewPlaybackSettings.volume === 0}
-										<ProtectedIcon icon="editor-volume-muted" />
-									{:else if previewPlaybackSettings.volume < 0.5}
-										<ProtectedIcon icon="editor-volume-low" />
-									{:else}
-										<ProtectedIcon icon="editor-volume-high" />
-									{/if}
-								</Button>
-							{/snippet}
-						</Tip>
+							{#if previewPlaybackSettings.muted || previewPlaybackSettings.volume === 0}
+								<ProtectedIcon icon="editor-volume-muted" />
+							{:else if previewPlaybackSettings.volume < 0.5}
+								<ProtectedIcon icon="editor-volume-low" />
+							{:else}
+								<ProtectedIcon icon="editor-volume-high" />
+							{/if}
+						</Button>
 					{/snippet}
 				</Popover.Trigger>
 				<Popover.Content side="top" class="video-editor-theme w-56 space-y-2 p-3">
 					<div class="flex items-center gap-2">
-						<Tip
-							label={previewPlaybackSettings.muted
+						<Button
+							size="icon-xs"
+							variant="ghost"
+							aria-label={previewPlaybackSettings.muted
 								? m.video_editor_monitor_unmute()
 								: m.video_editor_monitor_mute()}
+							onclick={() => previewPlaybackSettings.toggleMute()}
 						>
-							{#snippet trigger(props)}
-								<Button
-									{...props}
-									size="icon-xs"
-									variant="ghost"
-									aria-label={previewPlaybackSettings.muted
-										? m.video_editor_monitor_unmute()
-										: m.video_editor_monitor_mute()}
-									onclick={() => previewPlaybackSettings.toggleMute()}
-								>
-									{#if previewPlaybackSettings.muted}<ProtectedIcon
-											icon="editor-volume-muted"
-										/>{:else}<ProtectedIcon icon="editor-volume-high" />{/if}
-								</Button>
-							{/snippet}
-						</Tip>
+							{#if previewPlaybackSettings.muted}<ProtectedIcon
+									icon="editor-volume-muted"
+								/>{:else}<ProtectedIcon icon="editor-volume-high" />{/if}
+						</Button>
 						<Slider
 							value={previewPlaybackSettings.muted ? 0 : previewPlaybackSettings.volume}
 							min={0}
@@ -409,18 +364,14 @@
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger>
 				{#snippet child({ props: menuProps })}
-					<Tip label={m.video_editor_preview_options()}>
-						{#snippet trigger(tipProps)}
-							<Button
-								{...mergeProps(menuProps, tipProps)}
-								size="icon-xs"
-								variant="ghost"
-								aria-label={m.video_editor_preview_options()}
-							>
-								<ThemeIcon role="more-horizontal" />
-							</Button>
-						{/snippet}
-					</Tip>
+					<Button
+						{...menuProps}
+						size="icon-xs"
+						variant="ghost"
+						aria-label={m.video_editor_preview_options()}
+					>
+						<ThemeIcon role="more-horizontal" />
+					</Button>
 				{/snippet}
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Content
@@ -558,21 +509,16 @@
 				</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
-		<Tip label={m.video_editor_preview_zoom_out()}>
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					class="hidden @min-[520px]/program:inline-flex"
-					size="icon-xs"
-					variant="ghost"
-					aria-label={m.video_editor_preview_zoom_out()}
-					onclick={() =>
-						previewPlaybackSettings.setZoom(zoomPreview(previewPlaybackSettings.zoom, 'out'))}
-				>
-					<ProtectedIcon icon="editor-zoom-out" />
-				</Button>
-			{/snippet}
-		</Tip>
+		<Button
+			class="hidden @min-[520px]/program:inline-flex"
+			size="icon-xs"
+			variant="ghost"
+			aria-label={m.video_editor_preview_zoom_out()}
+			onclick={() =>
+				previewPlaybackSettings.setZoom(zoomPreview(previewPlaybackSettings.zoom, 'out'))}
+		>
+			<ProtectedIcon icon="editor-zoom-out" />
+		</Button>
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger>
 				{#snippet child({ props })}
@@ -604,38 +550,26 @@
 				{/each}
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
-		<Tip label={m.video_editor_preview_zoom_in()}>
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					class="hidden @min-[520px]/program:inline-flex"
-					size="icon-xs"
-					variant="ghost"
-					aria-label={m.video_editor_preview_zoom_in()}
-					onclick={() =>
-						previewPlaybackSettings.setZoom(zoomPreview(previewPlaybackSettings.zoom, 'in'))}
-				>
-					<ProtectedIcon icon="editor-zoom-in" />
-				</Button>
-			{/snippet}
-		</Tip>
-		<Tip label={fullscreen ? m.video_editor_exit_fullscreen() : m.video_editor_enter_fullscreen()}>
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					size="icon-xs"
-					variant="ghost"
-					aria-label={fullscreen
-						? m.video_editor_exit_fullscreen()
-						: m.video_editor_enter_fullscreen()}
-					onclick={() => void toggleFullscreen()}
-				>
-					{#if fullscreen}<ProtectedIcon icon="editor-exit-fullscreen" />{:else}<ProtectedIcon
-							icon="editor-fullscreen"
-						/>{/if}
-				</Button>
-			{/snippet}
-		</Tip>
+		<Button
+			class="hidden @min-[520px]/program:inline-flex"
+			size="icon-xs"
+			variant="ghost"
+			aria-label={m.video_editor_preview_zoom_in()}
+			onclick={() =>
+				previewPlaybackSettings.setZoom(zoomPreview(previewPlaybackSettings.zoom, 'in'))}
+		>
+			<ProtectedIcon icon="editor-zoom-in" />
+		</Button>
+		<Button
+			size="icon-xs"
+			variant="ghost"
+			aria-label={fullscreen ? m.video_editor_exit_fullscreen() : m.video_editor_enter_fullscreen()}
+			onclick={() => void toggleFullscreen()}
+		>
+			{#if fullscreen}<ProtectedIcon icon="editor-exit-fullscreen" />{:else}<ProtectedIcon
+					icon="editor-fullscreen"
+				/>{/if}
+		</Button>
 		<Tip
 			label={theaterActive
 				? m.video_editor_exit_theater_mode()

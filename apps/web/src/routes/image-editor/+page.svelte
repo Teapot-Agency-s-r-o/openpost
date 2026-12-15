@@ -22,9 +22,9 @@
 		instantiateImageEditorTemplate
 	} from '#lib/image-editor/api.ts';
 	import { migrateGuestImageEditorDesign } from '#lib/image-editor/guest-migration.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Button } from '@openpost/ui/components/button';
 	import AppSelect from '#lib/components/app-select.svelte';
-	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Input } from '@openpost/ui/components/input';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
 	import type { DestructiveActionOutcome } from '#lib/destructive-action-outcome.ts';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
@@ -55,7 +55,7 @@
 	import { imageEditorTemplateName as templateName } from '#lib/image-editor/template-name.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { showToast } from '#lib/toast.ts';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 
 	let authState = $derived($auth);
 	let storageChoice = $state<'cloud' | 'local' | null>(null);
@@ -499,7 +499,7 @@
 				</div>
 
 				{#if workspaceID && cloudDesignsQuery.isError}<div class="mt-3" role="alert">
-						<p class="text-sm text-destructive">{m.image_editor_public_load_failed()}</p>
+						<p class="text-sm text-destructive">{m.image_editor_cloud_designs_load_failed()}</p>
 						<Button variant="ghost" onclick={() => cloudDesignsQuery.refetch()}
 							>{m.common_retry()}</Button
 						>
@@ -603,7 +603,7 @@
 						</p>{/if}
 					{#if trashedDesignsQuery.isError}<InlineNotice
 							tone="error"
-							message={m.image_editor_public_load_failed()}
+							message={m.image_editor_trash_load_failed()}
 						>
 							{#snippet actions()}<Button
 									variant="outline"

@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { resolve } from '$app/paths';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { publicationMasonry } from '#lib/publication-masonry.ts';
 	import { publicationPreviewMedia } from '#lib/publication-preview.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Label } from '@openpost/ui/components/label';
 	import BatchScheduleDialog from '#lib/components/batch-schedule-dialog.svelte';
 	import BatchReviewDialog from './batch-review-dialog.svelte';
 	import { canSendForReview, reviewPostLabel } from './batch-review';
@@ -28,7 +28,7 @@
 		type OverviewStatus
 	} from '#lib/publications/overview-status.ts';
 	import { goto } from '$app/navigation';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { page } from '$app/state';
 	import { onDestroy, untrack } from 'svelte';
 	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -45,8 +45,8 @@
 		parseListTab,
 		type PublicationListTab
 	} from '#lib/stores/publication-view.svelte.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as Tooltip from '#lib/components/ui/tooltip/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import * as Tooltip from '@openpost/ui/components/tooltip';
 	import PageContainer from '#lib/components/page-container.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
@@ -56,10 +56,13 @@
 	import { buildDeliveryReport } from '#lib/delivery-report.ts';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { createComposerPublicationClient } from '#lib/composer/publication-client.ts';
-	import * as ContextMenu from '#lib/components/ui/context-menu/index.ts';
+	import * as ContextMenu from '@openpost/ui/components/context-menu';
 	import ObjectActionsMenu from '#lib/components/object-actions-menu.svelte';
 	import ObjectMenuEntries from '#lib/components/object-menu-entries.svelte';
+	import type { ObjectMenuEntry } from '#lib/components/object-menu-entries.svelte';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
+	import PlanDraftDialog from '#lib/calendar/plan-draft-dialog.svelte';
+	import type { PlannableDraft } from '#lib/calendar/draft-plan.ts';
 	import type { DestructiveActionOutcome } from '#lib/destructive-action-outcome.ts';
 	import { requestDestructiveAction } from '#lib/destructive-action.ts';
 	import {
@@ -553,7 +556,7 @@
 		});
 	}
 
-	function threadPostCount(count: number) {
+	function postCountLabel(count: number) {
 		return count === 1
 			? m.activity_thread_post_one({ count })
 			: m.calendar_day_posts_summary({ count });
@@ -574,11 +577,16 @@
 
 	function activityItem(publication: Publication): ActivityItem {
 		const segments = publication.segments ?? [];
-		const content =
+		const body =
 			publication.source_text.trim() ||
 			segments.find((segment) => segment.body.trim())?.body.trim() ||
 			publication.title.trim() ||
 			m.common_untitled_post();
+		const title = publication.title.trim();
+		const content =
+			publication.status === 'published' && title && !body.startsWith(title)
+				? `${title} · ${body}`
+				: body;
 		const isThread = publication.intent === 'thread' || segments.length > 1;
 		const destinations = publication.renditions ?? [];
 		return {
@@ -615,8 +623,8 @@
 		}
 	}
 
-	function postText(post: ActivityItem) {
-		return post.isThread ? `${post.content} · ${threadPostCount(post.postCount)}` : post.content;
+	function postActionTitle(post: ActivityItem) {
+		return post.isThread ? `${post.content} · ${postCountLabel(post.postCount)}` : post.content;
 	}
 
 	function truncate(value: string, max = 180) {
@@ -856,6 +864,47 @@
 		deleteTarget ? publicationDeleteKind(deleteTarget, canEditPosts) : null
 	);
 
+	let planDialogOpen = $state(false);
+	let draftToPlan = $state.raw<PlannableDraft | null>(null);
+	// Planning needs this workspace's loaded timezone, as in the sidebar planner.
+	const canPlanDrafts = $derived(
+		canEditPosts &&
+			Boolean(currentWorkspaceID) &&
+			workspaceCtx.settingsWorkspaceID === currentWorkspaceID
+	);
+	const planTimeZone = $derived(
+		workspaceCtx.settingsWorkspaceID === currentWorkspaceID
+			? workspaceCtx.settings.timezone || 'UTC'
+			: 'UTC'
+	);
+
+	$effect(() => {
+		void currentWorkspaceID;
+		planDialogOpen = false;
+	});
+
+	function planDraftEntry(publication: Publication): ObjectMenuEntry[] {
+		if (!canPlanDrafts || publication.status !== 'draft') return [];
+		return [
+			{
+				kind: 'item',
+				id: 'plan',
+				label: m.calendar_plan_draft_action(),
+				icon: 'calendar',
+				run: () => {
+					draftToPlan = {
+						id: publication.id,
+						workspaceId: publication.workspace_id,
+						revision: publication.revision,
+						title: publication.title.trim() || m.common_untitled_post(),
+						scheduledAt: publication.scheduled_at ?? ''
+					};
+					planDialogOpen = true;
+				}
+			}
+		];
+	}
+
 	function postMenuEntries(post: ActivityItem) {
 		return publicationMenuEntries(post.publication, {
 			canEdit: canEditPosts,
@@ -863,7 +912,8 @@
 			onDuplicate: () => void duplicatePost(post.publication),
 			duplicating: duplicatingId === post.publication.id,
 			onCopyLink: () => void copyPublicationLink(post.publication),
-			onDelete: (event) => requestPostDelete(event, post.publication)
+			onDelete: (event) => requestPostDelete(event, post.publication),
+			extra: planDraftEntry(post.publication)
 		});
 	}
 
@@ -1106,17 +1156,17 @@
 			title={hasDestinationFilters
 				? m.posts_filter_empty()
 				: searchTerm
-					? m.common_results_for({ count: 0, query: searchTerm })
+					? m.engagement_no_posts_found()
 					: emptyTitle}
 			actionLabel={hasDestinationFilters
 				? m.common_clear_filters()
 				: searchTerm
-					? m.posts_clear_search()
+					? undefined
 					: m.common_new_post()}
 			onAction={hasDestinationFilters
 				? clearDestinationFilters
 				: searchTerm
-					? () => (searchQuery = '')
+					? undefined
 					: () => ui.startNewPost()}
 			variant="muted"
 		/>
@@ -1189,8 +1239,8 @@
 												class="ms-auto -me-1.5 shrink-0 text-muted-foreground hover:text-foreground"
 												onclick={() => goto(resolveAppPath(post.href))}
 												aria-label={!canEditPosts || post.status === 'published' || post.status === 'publishing'
-													? m.activity_view_post({ title: truncate(postText(post), 40) })
-													: m.activity_edit_post({ title: truncate(postText(post), 40) })}
+													? m.activity_view_post({ title: truncate(postActionTitle(post), 40) })
+													: m.activity_edit_post({ title: truncate(postActionTitle(post), 40) })}
 											>
 												<ThemeIcon
 													role={!canEditPosts || post.status === 'published' || post.status === 'publishing'
@@ -1206,7 +1256,7 @@
 										dir="auto"
 										class="mt-1.5 line-clamp-6 block rounded-sm text-sm leading-6 break-words whitespace-pre-line text-foreground focus-visible:outline-2 focus-visible:outline-ring"
 									>
-										{postText(post)}
+										{post.content}
 									</a>
 									{#if gridMedia && !missingRowMedia.has(gridMedia.id)}
 										<OverviewThumbnail
@@ -1252,7 +1302,7 @@
 													{/snippet}
 												</Tip>
 											{/if}
-											{#if post.isThread}<span>{threadPostCount(post.postCount)}</span>{/if}
+											{#if post.isThread}<span>{postCountLabel(post.postCount)}</span>{/if}
 											{#if post.clientNames.length}<span class="font-medium text-foreground/80"
 													>{post.clientNames.join(', ')}</span
 												>{/if}
@@ -1292,7 +1342,7 @@
 												dir="auto"
 												class="block truncate rounded-sm text-sm font-medium text-foreground focus-visible:outline-2 focus-visible:outline-ring"
 											>
-												{truncate(postText(post), 140)}
+												{truncate(post.content, 140)}
 											</a>
 											{#if post.clientNames.length}
 												<span
@@ -1313,14 +1363,14 @@
 													{formatDateTime(publicationActivityOccurrence(post))}
 												</time>
 												{#if post.isThread}
-													<span class="shrink-0 sm:hidden">{threadPostCount(post.postCount)}</span>
+													<span class="shrink-0 sm:hidden">{postCountLabel(post.postCount)}</span>
 												{/if}
 												{@render destinationMarks(post, accountDestinations, 'meta')}
 											</div>
 										</div>
 										{#if post.isThread}
 											<span class="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-												{threadPostCount(post.postCount)}
+												{postCountLabel(post.postCount)}
 											</span>
 										{/if}
 										{@render destinationMarks(post, accountDestinations)}
@@ -1334,11 +1384,11 @@
 											<Button
 												variant="ghost"
 												size="icon-sm"
-												class="shrink-0"
+												class="shrink-0 [@media(pointer:coarse)]:size-11"
 												onclick={() => goto(resolveAppPath(post.href))}
 												aria-label={!canEditPosts || post.status === 'published' || post.status === 'publishing'
-													? m.activity_view_post({ title: truncate(postText(post), 40) })
-													: m.activity_edit_post({ title: truncate(postText(post), 40) })}
+													? m.activity_view_post({ title: truncate(postActionTitle(post), 40) })
+													: m.activity_edit_post({ title: truncate(postActionTitle(post), 40) })}
 											>
 												{#if !canEditPosts || post.status === 'published' || post.status === 'publishing'}
 													<ThemeIcon role="eye" class="size-4" />
@@ -1349,7 +1399,7 @@
 										{/if}
 										<ObjectActionsMenu
 											label={m.publication_menu_actions_for({
-												title: truncate(postText(post), 40)
+												title: truncate(postActionTitle(post), 40)
 											})}
 											entries={postMenuEntries(post)}
 											class="shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100"
@@ -1397,6 +1447,8 @@
 					<ListSearch
 						bind:value={searchQuery}
 						label={m.common_search_posts()}
+						onclear={() => (searchQuery = '')}
+						clearLabel={m.posts_clear_search()}
 						class="min-w-0 flex-1 sm:max-w-72"
 					/>
 					<OverviewFilters
@@ -1516,11 +1568,6 @@
 							: m.posts_results_count({ shown: activePosts.length, total: visibleResultsCount })}
 					</p>
 				</div>
-				{#if searchQuery}
-					<Button variant="ghost" size="sm" class="shrink-0" onclick={() => (searchQuery = '')}
-						>{m.posts_clear_search()}</Button
-					>
-				{/if}
 			</div>
 		{/if}
 		{#if currentViewLoaded}
@@ -1636,6 +1683,8 @@
 		{/if}
 	</PageContainer>
 </div>
+
+<PlanDraftDialog bind:open={planDialogOpen} draft={draftToPlan} timeZone={planTimeZone} />
 
 <DestructiveConfirmDialog
 	bind:open={deleteDialogOpen}

@@ -1,8 +1,8 @@
 <script lang="ts">
 	/** One property in the keyframe editor's property column: lock, label, value, `‹ ◆ ›`. */
 	import { ScrubField } from '#lib/components/editor-density/index.ts';
-	import { ThemeIcon } from '#lib/themes/icons/index.ts';
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { TimelineItem } from '#lib/video-editor/project/types.ts';
 	import { createPropertyGesture } from '#lib/video-editor/timeline/actions/property-gesture.ts';
@@ -78,29 +78,20 @@
 	onclick={onactivate}
 >
 	{#if !compact}
-		<Tip
-			label={locked
+		<button
+			type="button"
+			class="lock"
+			aria-pressed={locked}
+			aria-label={locked
 				? m.video_editor_keyframe_sheet_unlock({ property: row.label })
 				: m.video_editor_keyframe_sheet_lock({ property: row.label })}
+			onclick={(event) => {
+				event.stopPropagation();
+				ontogglelock();
+			}}
 		>
-			{#snippet trigger(props)}
-				<button
-					{...props}
-					type="button"
-					class="lock"
-					aria-pressed={locked}
-					aria-label={locked
-						? m.video_editor_keyframe_sheet_unlock({ property: row.label })
-						: m.video_editor_keyframe_sheet_lock({ property: row.label })}
-					onclick={(event) => {
-						event.stopPropagation();
-						ontogglelock();
-					}}
-				>
-					<ThemeIcon role="lock" class="size-3" />
-				</button>
-			{/snippet}
-		</Tip>
+			<ThemeIcon role="lock" class="size-3" />
+		</button>
 	{/if}
 	<span class="label">{row.label}</span>
 	<div class="value">

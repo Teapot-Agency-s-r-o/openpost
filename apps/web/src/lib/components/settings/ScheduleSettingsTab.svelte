@@ -1,9 +1,9 @@
 <script lang="ts">
-	import * as Select from '#lib/components/ui/select/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
-	import * as Collapsible from '#lib/components/ui/collapsible/index.ts';
+	import * as Select from '@openpost/ui/components/select';
+	import { Button } from '@openpost/ui/components/button';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Input } from '@openpost/ui/components/input';
+	import * as Collapsible from '@openpost/ui/components/collapsible';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import FieldFeedback from '#lib/components/field-feedback.svelte';
@@ -40,7 +40,7 @@
 		type PostingSchedule,
 		type ScheduleRow
 	} from '#lib/settings/settings-data.ts';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 
 	const unsavedChanges = getOptionalUnsavedChanges();
 	const weekdayFormatter = $derived(
@@ -370,7 +370,7 @@
 			await loadSchedules(view.workspaceID);
 			if (!scheduleMutationViewIsCurrent(view)) return;
 			if (autosave) autosave.markSaved();
-			else notify(m.settings_schedule_deleted());
+			else notify(m.settings_time_removed());
 		} catch (e) {
 			if (!scheduleMutationViewIsCurrent(view)) return;
 			notify(toUserMessage(e, m.settings_schedule_update_failed()), 'error');
@@ -390,7 +390,7 @@
 			if (isCurrentWorkspace(workspaceID)) {
 				await loadSchedules(workspaceID, true);
 				if (autosave) autosave.markSaved();
-				else notify(m.settings_schedule_updated());
+				else notify(m.settings_time_added());
 			}
 		} catch (e) {
 			notify(toUserMessage(e, m.settings_schedule_update_failed()), 'error');
@@ -432,6 +432,7 @@
 			newTimeDays = newTimeDays.filter((value) => value !== dayOfWeek);
 			return;
 		}
+		if (!newTimeDays.length) newTimeError = '';
 		newTimeDays = [...newTimeDays, dayOfWeek].sort((a, b) => a - b);
 	}
 
@@ -585,14 +586,16 @@ the parent's section rhythm because display: contents would drop it. -->
 						<label class="text-sm font-medium" for="posts-per-day"
 							>{m.settings_suggested_posts_day()}</label
 						>
-						<p class="text-xs text-muted-foreground">
-							{m.settings_suggest_uses_days({
-								days: dayOrder
-									.filter((day) => newTimeDays.includes(day))
-									.map((day) => localizedWeekday(day))
-									.join(', ')
-							})}
-						</p>
+						{#if newTimeDays.length}
+							<p class="text-xs text-muted-foreground">
+								{m.settings_suggest_uses_days({
+									days: dayOrder
+										.filter((day) => newTimeDays.includes(day))
+										.map((day) => localizedWeekday(day))
+										.join(', ')
+								})}
+							</p>
+						{/if}
 						<Select.Root
 							type="single"
 							value={String(suggestedPostsPerDay)}
@@ -750,11 +753,8 @@ the parent's section rhythm because display: contents would drop it. -->
 		<Collapsible.Trigger
 			class="group flex min-h-14 w-full items-center gap-3 rounded-lg px-4 py-3 text-start transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 		>
-			<span class="min-w-0 flex-1">
-				<span class="block text-sm font-medium">{m.common_more_options()}</span>
-				<span class="block text-sm text-muted-foreground">
-					{m.settings_schedule_more_options_help()}
-				</span>
+			<span class="min-w-0 flex-1 text-sm font-medium">
+				{m.settings_schedule_more_options_help()}
 			</span>
 			<ThemeIcon
 				role="chevron-down"

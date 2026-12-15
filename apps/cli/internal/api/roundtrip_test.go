@@ -1,24 +1,12 @@
 package api
 
-// Regression test for getopenpost/openpost#386.
-//
-// `openpost <command> --json` re-encodes the CLI's own decoded structs, so
-// any API field the hand-written Go structs do not declare silently
-// disappears from machine-readable output. This test decodes a full
-// response-shaped payload into each CLI wire struct, re-marshals it (the
-// same decode-then-encode path the --json printers use), and asserts that
-// every property the OpenAPI schema declares survives the round trip.
-//
-// The expected key sets are read from apps/web/openapi.json at test time,
-// so adding a field to the served schema without widening the CLI struct
-// fails this test. Intentional omissions are allowlisted per schema with
-// the reason recorded next to them.
+// #386: --json re-encodes CLI structs. Check fixtures and their round trips
+// against the served schema so new fields cannot silently disappear.
 
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
-	"runtime"
+	"sync"
 	"testing"
 )
 
@@ -33,53 +21,39 @@ var intentionallyOmittedSchemaKeys = map[string]map[string]string{
 	"JobResponse":         {"$schema": "JSON-Schema document URL, not resource data"},
 }
 
-func openAPIProperties(t *testing.T, schemaName string) map[string]bool {
-	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	// This file lives in apps/cli/internal/api; the spec lives in
-	// apps/web/openapi.json.
-	specPath := filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "..", "apps", "web", "openapi.json")
-	specPath, err := filepath.Abs(specPath)
+type responseSchema struct {
+	Properties map[string]json.RawMessage `json:"properties"`
+}
+
+var readSchemas = sync.OnceValues(func() (map[string]responseSchema, error) {
+	raw, err := os.ReadFile("../../../web/openapi.json")
 	if err != nil {
-		t.Fatalf("resolve openapi.json path: %v", err)
-	}
-	raw, err := os.ReadFile(specPath)
-	if err != nil {
-		t.Fatalf("read OpenAPI spec at %s: %v (the CLI structs must stay a superset of the served schema)", specPath, err)
+		return nil, err
 	}
 	var spec struct {
 		Components struct {
-			Schemas map[string]struct {
-				Properties map[string]json.RawMessage `json:"properties"`
-			} `json:"schemas"`
+			Schemas map[string]responseSchema `json:"schemas"`
 		} `json:"components"`
 	}
-	if err := json.Unmarshal(raw, &spec); err != nil {
-		t.Fatalf("parse OpenAPI spec: %v", err)
+	err = json.Unmarshal(raw, &spec)
+	return spec.Components.Schemas, err
+})
+
+func openAPIProperties(t *testing.T, schemaName string) map[string]json.RawMessage {
+	t.Helper()
+	schemas, err := readSchemas()
+	if err != nil {
+		t.Fatalf("load OpenAPI spec: %v", err)
 	}
-	schema, ok := spec.Components.Schemas[schemaName]
+	schema, ok := schemas[schemaName]
 	if !ok {
 		t.Fatalf("OpenAPI schema %q not found", schemaName)
 	}
-	props := make(map[string]bool, len(schema.Properties))
-	for name := range schema.Properties {
-		props[name] = true
-	}
-	return props
+	return schema.Properties
 }
 
-// roundTrip decodes payload into v (the CLI wire struct) and re-marshals
-// it, returning the re-emitted top-level key set. This mirrors what the
-// --json printers do: client decode followed by output.PrintJSON.
 func roundTrip(t *testing.T, payload string, v any) map[string]any {
 	t.Helper()
-	var fixture map[string]any
-	if err := json.Unmarshal([]byte(payload), &fixture); err != nil {
-		t.Fatalf("fixture is not valid JSON: %v", err)
-	}
 	if err := json.Unmarshal([]byte(payload), v); err != nil {
 		t.Fatalf("decode into %T: %v", v, err)
 	}
@@ -103,29 +77,9 @@ func assertFaithfulProjection(t *testing.T, schemaName, payload string, v any) m
 	if err := json.Unmarshal([]byte(payload), &fixture); err != nil {
 		t.Fatalf("fixture is not valid JSON: %v", err)
 	}
-	want := openAPIProperties(t, schemaName)
-	omitted := intentionallyOmittedSchemaKeys[schemaName]
-	for key := range want {
-		if omitted[key] != "" {
-			continue
-		}
-		if _, ok := fixture[key]; !ok {
-			t.Fatalf("fixture for %s does not cover schema property %q: extend the fixture before trusting this test", schemaName, key)
-		}
-	}
+	assertKeysPresent(t, schemaName, fixture, "fixture")
 	out := roundTrip(t, payload, v)
-	var dropped []string
-	for key := range want {
-		if omitted[key] != "" {
-			continue
-		}
-		if _, ok := out[key]; !ok {
-			dropped = append(dropped, key)
-		}
-	}
-	if len(dropped) > 0 {
-		t.Fatalf("%T drops %s %v: widen the struct so --json is a faithful projection", v, schemaName, dropped)
-	}
+	assertKeysPresent(t, schemaName, out, "CLI JSON")
 	return out
 }
 
@@ -251,7 +205,7 @@ const fullPublicationFixture = `{
 			"id": "rend_1",
 			"publication_id": "pub_1",
 			"social_account_id": "acc_1",
- "account": {"platform": "x", "display_name": "@founder", "avatar_url": "https://cdn.example/founder.jpg"},
+			"account": {"platform": "x", "display_name": "@founder", "username": "founder", "avatar_url": "https://cdn.example/founder.jpg"},
 			"target_key": "x:handle",
 			"platform": "x",
 			"profile": "post",
@@ -273,6 +227,7 @@ const fullPublicationFixture = `{
 				"error_kind": "provider",
 				"error_code": "E_TIMEOUT",
 				"error_http_status": 502,
+				"media_failure": {"operation": "container_status", "item": 7, "trace_id": "ref-7"},
 				"external_id": "ext_1",
 				"external_url": "https://x.com/i/1",
 				"last_reconciled_at": "2026-07-04T21:05:00Z",
@@ -376,8 +331,10 @@ func TestPublicationJSONProjectionMatchesOpenAPI(t *testing.T) {
 	rendition := nestedArrayItem(t, out, "renditions")
 	assertKeysPresent(t, "RenditionResponse", rendition, "publication.renditions[0]")
 	assertKeysPresent(t, "RenditionAccountIdentity", nestedObject(t, rendition, "account"), "publication.renditions[0].account")
-	assertKeysPresent(t, "ProviderDeliveryResponse",
-		nestedObject(t, rendition, "delivery"), "publication.renditions[0].delivery")
+	delivery := nestedObject(t, rendition, "delivery")
+	assertKeysPresent(t, "ProviderDeliveryResponse", delivery, "publication.renditions[0].delivery")
+	assertKeysPresent(t, "ProviderMediaFailure",
+		nestedObject(t, delivery, "media_failure"), "publication.renditions[0].delivery.media_failure")
 
 	segment := nestedArrayItem(t, rendition, "segments")
 	assertKeysPresent(t, "RenditionSegmentResponse", segment,
@@ -418,16 +375,17 @@ func TestSocialAccountJSONProjectionMatchesOpenAPI(t *testing.T) {
 	t.Parallel()
 	const fixture = `{
 		"id": "acc_1",
-		"slug": "main-x",
-		"platform": "x",
-		"account_id": "x_handle",
+		"slug": "main-instagram",
+		"platform": "instagram",
+		"publishing_backend": "zernio",
+		"account_id": "ig_handle",
 		"account_username": "@rodrigo",
 		"account_kind": "person",
 		"account_avatar_url": "https://example.com/avatar.png",
 		"alias": "Main",
 		"instance_url": "",
 		"is_active": true,
-		"thread_replies_supported": true,
+		"thread_replies_supported": false,
 		"messaging_supported": false,
 		"messages_enabled": false,
 		"limit_profile": "standard",

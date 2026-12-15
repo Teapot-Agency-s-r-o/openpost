@@ -129,11 +129,31 @@ If a step fails, see [troubleshooting](/self-hosting/maintenance#troubleshoot).
 
 ## What must be reachable
 
-- **OAuth callbacks** must match the provider portal exactly, including scheme, host, path and trailing slash. Copy the path from the [provider guide](/self-hosting/integrations).
-- **Media URLs** must return the file without a sign-in or an expiring link. Threads, Facebook, Instagram and TikTok fetch media from `OPENPOST_MEDIA_URL`, and OpenPost blocks the post if that points to a private host. TikTok also needs proof that you own the domain or URL prefix.
+- **Direct OAuth callbacks** must match the provider portal exactly, including scheme, host, path and trailing slash. Copy the path from the [provider guide](/self-hosting/integrations). For Zernio sign-in, OpenPost builds the return URL from `OPENPOST_APP_URL`. Preserve the query string on `/accounts` so OpenPost can verify the sign-in.
+- **Media URLs** must return the file without a sign-in or an expiring link. Direct connections to Threads, Facebook, Instagram and TikTok fetch media from `OPENPOST_MEDIA_URL`, and OpenPost blocks the post if that points to a private host. TikTok also needs proof that you own the domain or URL prefix. [Zernio](/self-hosting/integrations/zernio) accepts uploads from OpenPost, so the media URL can stay private.
 - **Webhooks and MCP** must stay reachable at their documented paths when you use them.
 
 Do not put an extra login wall, such as Cloudflare Access or a platform sign-in, in front of callbacks, webhooks or `/media/`.
+
+## Serve short links
+
+Use a dedicated hostname for redirects. Keep the app and its sign-in cookies on the app hostname. Configure the web and worker processes with the same link settings.
+
+```dotenv
+OPENPOST_LINK_SHARED_HOST=go.example.net
+OPENPOST_LINK_CNAME=links.example.net
+```
+
+1. Replace the examples with your own hostnames, without a scheme, port or path. The shared host issues generated URLs. The CNAME target lets workspaces connect branded subdomains. Omit either setting to skip that type of setup.
+2. Point DNS at your proxy. Provide HTTPS for the shared host and each customer hostname. Forward the original `Host` header and every path, including `/.well-known/openpost-link/`, to the OpenPost web service. Your proxy or certificate service must issue and renew the certificates.
+3. Disable caching for redirects. Limit request rates and avoid logging query strings. Confirm that the app still loads at its usual address and that `/api/v1` on the short host returns 404.
+4. [Create a link](/guides/tracked-links) and open it. Check the destination and the click report after the worker runs. If you split web and worker roles, leave both running.
+
+If you use Caddy for customer certificates, point its on-demand TLS permission check at `http://127.0.0.1:8080/api/v1/internal/link-certificate` on your OpenPost web port. Keep this endpoint private. It accepts the loopback host and checks the workspace claim, TXT record and CNAME before allowing issuance. Allow the public HTTPS verification request through the proxy.
+
+For country reports, set `OPENPOST_LINK_COUNTRY_DB` on the web process to a local MaxMind-compatible country database. Update the file and restart the web process to load a new version. Without a database, country appears as unknown.
+
+The worker rechecks branded domains. A domain can return to pending after 36 hours of failed checks. Check DNS and the certificate, then choose **Verify** again. To stop issuing new shared links while preserving existing redirects, keep the shared host configured and set `OPENPOST_LINK_STOP_SHARED_ISSUANCE=true`.
 
 ## Large uploads
 

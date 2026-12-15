@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"io"
@@ -32,6 +33,7 @@ import (
 	"github.com/openpost/backend/internal/services/mediastore"
 	"github.com/openpost/backend/internal/services/usage"
 	"github.com/openpost/backend/internal/services/videoprocessing"
+	"github.com/openpost/backend/internal/testdb"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
 )
@@ -50,10 +52,6 @@ func TestAudioProjectAssetUploadsPersistMetadata(t *testing.T) {
 			require.NoError(t, err)
 			storage := newFakeDirectUploadStorage()
 			srv := newMediaDirectUploadTestServer(t, storage, entitlements.NewSelfHostedService())
-			for _, model := range []any{(*models.Organization)(nil), (*models.Job)(nil)} {
-				_, err := srv.db.NewCreateTable().Model(model).IfNotExists().Exec(t.Context())
-				require.NoError(t, err)
-			}
 			_, err = srv.db.NewInsert().Model(&models.Organization{ID: "recording-org", Name: "Recording"}).Exec(t.Context())
 			require.NoError(t, err)
 			_, err = srv.db.NewUpdate().Model((*models.Workspace)(nil)).Set("organization_id = ?", "recording-org").Where("id = ?", "ws-1").Exec(t.Context())
@@ -195,7 +193,7 @@ func (s *fakeDirectUploadStorage) GetURL(id string) string {
 func (s *fakeDirectUploadStorage) Open(_ context.Context, id string) (io.ReadCloser, error) {
 	data, ok := s.objects[id]
 	if !ok {
-		return nil, errMediaNotFoundForTest{}
+		return nil, errors.New("media not found")
 	}
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
@@ -214,10 +212,17 @@ func (s *fakeDirectUploadStorage) CreateDirectUploadSession(_ context.Context, i
 	}, nil
 }
 
-type errMediaNotFoundForTest struct{}
-
-func (errMediaNotFoundForTest) Error() string {
-	return "media not found"
+func newMediaTestDB(t *testing.T, workspaceID, role string) *bun.DB {
+	t.Helper()
+	db := testdb.New(t)
+	seedHandlerUsers(t, db, "user-1")
+	_, err := db.NewInsert().Model(&models.Workspace{ID: workspaceID, Name: "Launch"}).Exec(t.Context())
+	require.NoError(t, err)
+	_, err = db.NewInsert().Model(&models.WorkspaceMember{
+		WorkspaceID: workspaceID, UserID: "user-1", Role: role,
+	}).Exec(t.Context())
+	require.NoError(t, err)
+	return db
 }
 
 func newMediaDirectUploadTestServer(t *testing.T, storage mediastore.BlobStorage, entitlement entitlements.Service) *mediaDirectUploadTestServer {
@@ -232,30 +237,7 @@ func newMediaDirectUploadTestServerWithAuthenticator(
 ) *mediaDirectUploadTestServer {
 	t.Helper()
 
-	db := createHandlerTestDB(
-		t,
-		(*models.Workspace)(nil),
-		(*models.WorkspaceMember)(nil),
-		(*models.MediaAttachment)(nil),
-		(*models.UsageCounter)(nil),
-		(*models.VideoProject)(nil),
-		(*models.VideoProjectRevision)(nil),
-		(*models.VideoProjectMutation)(nil),
-		(*models.VideoProjectConflict)(nil),
-		(*models.VideoProjectCheckpoint)(nil),
-		(*models.ProjectAsset)(nil),
-	)
-	ctx := context.Background()
-	_, err := db.NewInsert().Model(&models.Workspace{ID: "ws-1", Name: "Launch"}).Exec(ctx)
-	require.NoError(t, err)
-	seedHandlerUsers(t, db, "user-1")
-	_, err = db.NewInsert().Model(&models.WorkspaceMember{
-		WorkspaceID: "ws-1",
-		UserID:      "user-1",
-		Role:        models.WorkspaceRoleAdmin,
-	}).Exec(ctx)
-	require.NoError(t, err)
-
+	db := newMediaTestDB(t, "ws-1", models.WorkspaceRoleAdmin)
 	e := echo.New()
 	api := humaecho.NewV4WithGroup(e, e.Group("/api/v1"), huma.DefaultConfig("Test", "1.0.0"))
 	usageSvc := usage.NewService(db)
@@ -553,27 +535,17 @@ func TestDirectUploadAdmissionHidesDatabaseFailures(t *testing.T) {
 
 func TestInvalidSignedUploadRetainsAccountingUntilCapabilityExpiry(t *testing.T) {
 	t.Parallel()
-	base := newMCPTestServer(t)
-	for _, model := range []any{(*models.VideoProjectRevision)(nil), (*models.VideoProjectMutation)(nil), (*models.VideoProjectCheckpoint)(nil), (*models.VideoProjectConflict)(nil)} {
-		_, err := base.db.NewCreateTable().Model(model).IfNotExists().Exec(t.Context())
-		require.NoError(t, err)
-	}
 	storage := newFakeDirectUploadStorage()
-	handler := NewMediaHandler(base.db, storage, nil, testAuthenticator{}, nil)
-	handler.SetEntitlement(entitlements.NewStaticService(entitlements.PlanSnapshot{Limits: map[entitlements.LimitKey]int64{entitlements.LimitMediaBytesStored: 13}}))
-	e := echo.New()
-	api := humaecho.NewV4WithGroup(e, e.Group("/api/v1"), huma.DefaultConfig("Tombstone", "1"))
-	handler.RegisterRoutes(api)
-	srv := &mediaDirectUploadTestServer{echo: e, db: base.db, storage: storage, handler: handler, usage: usage.NewService(base.db)}
+	quota := entitlements.NewStaticService(entitlements.PlanSnapshot{Limits: map[entitlements.LimitKey]int64{entitlements.LimitMediaBytesStored: 13}})
+	srv := newMediaDirectUploadTestServer(t, storage, quota)
 	mediaID := srv.createUploadSession(t, "copy.png", "image/png", 12)
 	key := mediaID + ".png"
 	storage.objects[key] = []byte("<svg></svg>!")
 	response := srv.postJSON(t, "/api/v1/media/upload-session/"+mediaID+"/complete", map[string]any{"workspace_id": "ws-1"})
 	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
-	var failed models.MediaAttachment
-	require.NoError(t, base.db.NewSelect().Model(&failed).Where("id = ?", mediaID).Scan(t.Context()))
+	failed := loadUploadRow(t, srv, mediaID)
 	require.Equal(t, mediaFailedStatus, failed.ProcessingStatus)
-	stored, err := medialifecycle.StoredBytes(t.Context(), base.db, "ws-1", "")
+	stored, err := medialifecycle.StoredBytes(t.Context(), srv.db, "ws-1", "")
 	require.NoError(t, err)
 	require.Equal(t, int64(12), stored)
 	sessionsBefore := storage.sessions
@@ -584,17 +556,17 @@ func TestInvalidSignedUploadRetainsAccountingUntilCapabilityExpiry(t *testing.T)
 	require.Equal(t, http.StatusBadRequest, response.Code)
 	// The already issued S3 capability can PUT again despite the application failure.
 	storage.objects[key] = []byte("hello direct")
-	lifecycle := medialifecycle.NewService(base.db, nil)
+	lifecycle := medialifecycle.NewService(srv.db, nil)
 	require.NoError(t, lifecycle.Sweep(t.Context(), "ws-1", failed.CreatedAt.Add(time.Hour)))
-	exists, err := base.db.NewSelect().Model((*models.MediaAttachment)(nil)).Where("id = ?", mediaID).Exists(t.Context())
+	exists, err := srv.db.NewSelect().Model((*models.MediaAttachment)(nil)).Where("id = ?", mediaID).Exists(t.Context())
 	require.NoError(t, err)
 	require.True(t, exists)
 	require.NoError(t, lifecycle.Sweep(t.Context(), "ws-1", failed.CreatedAt.Add(25*time.Hour)))
-	exists, err = base.db.NewSelect().Model((*models.MediaAttachment)(nil)).Where("id = ?", mediaID).Exists(t.Context())
+	exists, err = srv.db.NewSelect().Model((*models.MediaAttachment)(nil)).Where("id = ?", mediaID).Exists(t.Context())
 	require.NoError(t, err)
 	require.False(t, exists)
 	var jobs []models.Job
-	require.NoError(t, base.db.NewSelect().Model(&jobs).Where("type = ?", "storage_delete").Scan(t.Context()))
+	require.NoError(t, srv.db.NewSelect().Model(&jobs).Where("type = ?", "storage_delete").Scan(t.Context()))
 	durableKeys := make([]string, 0, len(jobs))
 	for _, job := range jobs {
 		var payload struct {

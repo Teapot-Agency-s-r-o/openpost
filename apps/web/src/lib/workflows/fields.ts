@@ -36,7 +36,7 @@ export function stepFields(kind: Step['kind'], inputs?: Step['inputs']): FieldSp
 		...required,
 		json: true
 	});
-	const condition = [
+	const condition = () => [
 		field('left', m.workflows_condition_value(), { ...required, preserveReferenceType: true }),
 		field('operator', m.workflows_operator(), {
 			...required,
@@ -51,6 +51,19 @@ export function stepFields(kind: Step['kind'], inputs?: Step['inputs']): FieldSp
 		}),
 		field('right', m.workflows_compare_with(), { ...required, preserveReferenceType: true })
 	];
+	const commentReply = () => [
+		field('engagement_id', m.workflows_comment_id(), required),
+		field('text', m.workflows_comment_saved(), { ...required, multiline: true }),
+		field('delivery', m.workflows_comment_delivery(), {
+			...required,
+			options: [
+				{ value: 'review', label: m.workflows_comment_review() },
+				{ value: 'automatic', label: m.workflows_comment_automatic() }
+			]
+		})
+	];
+	const minutes = () =>
+		field('minutes', m.workflows_minutes(), { ...required, numeric: true, max: 43200 });
 	const definitions = {
 		create_draft: () => [text, field('title', m.workflows_sample_title())],
 		build_draft: () => [
@@ -58,49 +71,16 @@ export function stepFields(kind: Step['kind'], inputs?: Step['inputs']): FieldSp
 			field('instructions', m.workflows_instructions(), { multiline: true })
 		],
 		comment_handoff: () => [field('engagement_id', m.workflows_comment_id(), required)],
-		private_comment_reply: () => [
-			field('engagement_id', m.workflows_comment_id(), required),
-			field('text', m.workflows_comment_saved(), { ...required, multiline: true }),
-			field('delivery', m.workflows_comment_delivery(), {
-				...required,
-				options: [
-					{ value: 'review', label: m.workflows_comment_review() },
-					{ value: 'automatic', label: m.workflows_comment_automatic() }
-				]
-			})
-		],
-		comment_reply: () => [
-			field('engagement_id', m.workflows_comment_id(), required),
-			field('text', m.workflows_comment_saved(), { ...required, multiline: true }),
-			field('delivery', m.workflows_comment_delivery(), {
-				...required,
-				options: [
-					{ value: 'review', label: m.workflows_comment_review() },
-					{ value: 'automatic', label: m.workflows_comment_automatic() }
-				]
-			})
-		],
+		private_comment_reply: commentReply,
+		comment_reply: commentReply,
 		approval: () => [post],
 		schedule: () => [
 			post,
-			field('revision', m.workflows_post_revision(), {
-				...required,
-				numeric: true
-			}),
-			field('minutes', m.workflows_minutes(), {
-				...required,
-				numeric: true,
-				max: 43200
-			})
+			field('revision', m.workflows_post_revision(), { ...required, numeric: true }),
+			minutes()
 		],
-		wait: () => [
-			field('minutes', m.workflows_minutes(), {
-				...required,
-				numeric: true,
-				max: 43200
-			})
-		],
-		condition: () => condition,
+		wait: () => [minutes()],
+		condition,
 		metrics: () => [
 			rendition,
 			field('max_age_minutes', m.workflows_metric_age(), { numeric: true })
@@ -191,7 +171,7 @@ export function stepFields(kind: Step['kind'], inputs?: Step['inputs']): FieldSp
 		list_filter: () => [
 			items,
 			field('field', m.workflows_item_field(), required),
-			...condition.slice(1)
+			...condition().slice(1)
 		],
 		list_sort: () => [
 			items,
@@ -228,6 +208,26 @@ export function stepFields(kind: Step['kind'], inputs?: Step['inputs']): FieldSp
 			}),
 			field('timezone', m.common_timezone())
 		],
+		create_tracked_link: () => [
+			field('destination', m.links_destination(), required),
+			field('title', m.workflows_sample_title()),
+			field('campaign', m.workflows_utm_campaign()),
+			field('tags', m.common_tags()),
+			field('domain', m.settings_sso_domain()),
+			field('slug', m.links_ending()),
+			field('expires_at', m.settings_expires())
+		],
+		link_report: () => [
+			field('link_id', m.workflows_link_id()),
+			field('publication_id', m.workflows_post()),
+			field('days', m.analytics_range_label(), {
+				numeric: true,
+				options: [7, 30, 90, 365].map((days) => ({
+					value: String(days),
+					label: m.analytics_range_days({ days })
+				}))
+			})
+		],
 		tracking_link: () => [
 			field('url', m.workflows_url(), required),
 			field('source', m.workflows_utm_source(), required),
@@ -258,6 +258,8 @@ const outputs = {
 	read_feed: ['items', 'count'],
 	text: ['text', 'length'],
 	date: ['text', 'timestamp'],
+	create_tracked_link: ['id', 'short_url', 'destination', 'domain', 'slug', 'status'],
+	link_report: ['clicks', 'partial', 'days', 'updated_at', 'daily', 'breakdowns'],
 	tracking_link: ['url'],
 	schedule: ['publication_id', 'job_id', 'scheduled_at', 'status', 'renditions'],
 	comment_handoff: ['engagement_id', 'status'],

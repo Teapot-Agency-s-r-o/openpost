@@ -1,13 +1,15 @@
 <script lang="ts">
-	import { Tip } from '#lib/components/ui/tooltip/index.ts';
+	import { createCollection } from '#lib/scratchpad/collection.svelte.ts';
+	import Undated from '#lib/scratchpad/undated.svelte';
+	import { Tip } from '@openpost/ui/components/tooltip';
 	import { formatClockHour, formatClockTime } from '#lib/relative-time.ts';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import PublicationViewSwitch from '#lib/components/publication-view-switch.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ThemeIcon, ProtectedIcon } from '#lib/themes/icons/index.ts';
+	import { ThemeIcon, ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { onDestroy, tick, untrack } from 'svelte';
-	import { SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
+	import { MediaQuery, SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { client, type SocialAccount } from '#lib/api/client.ts';
@@ -27,11 +29,22 @@
 	import { schedulingQueryAPI } from '#lib/query/scheduling.ts';
 	import { loadWorkspaceAccounts, loadWorkspaceSocialSets } from '#lib/api/performance-cache.ts';
 	import type { components } from '#lib/api/types.js';
-	import { publicationPlannedOccurrence } from '#lib/publication-calendar.ts';
+	import {
+		publicationPlannedOccurrence,
+		publicationTentativeOccurrence
+	} from '#lib/publication-calendar.ts';
 	import { readLocalStorage, writeLocalStorage } from '#lib/safe-storage.ts';
 	import ClientMemoryBanner from '#lib/components/client-memory-banner.svelte';
 	import { clientMemory } from '#lib/stores/client-memory-store.svelte.ts';
 	import { calendarCardClass, calendarRowClass } from '#lib/calendar/status-style.ts';
+	import { draftDrag } from '#lib/calendar/draft-drag.svelte.ts';
+	import {
+		canDropDraft,
+		defaultDraftTime,
+		draftScheduleAt,
+		DRAFT_DRAG_TYPE
+	} from '#lib/calendar/draft-plan.ts';
+	import { planDraft } from '#lib/calendar/plan-draft.ts';
 	import { calendarReviewMarker, type CalendarReviewMarker } from '#lib/calendar/review-marker.ts';
 	import CalendarDragOverlay from '#lib/calendar/calendar-drag-overlay.svelte';
 	import { createCalendarTimeIndex } from '#lib/calendar/calendar-time-index.ts';
@@ -45,6 +58,7 @@
 		isFutureSchedule,
 		workspaceClock,
 		workspaceDateKeyFromISO,
+		workspaceScheduleFromISO,
 		workspaceScheduleMoveToDate,
 		workspaceScheduleToISO
 	} from '#lib/components/compose/schedule-timezone.ts';
@@ -53,8 +67,8 @@
 	import OverviewFilters from '#lib/components/overview-filters.svelte';
 	import OverviewStatusBadge from '#lib/components/overview-status-badge.svelte';
 	import OverviewThumbnail from '#lib/components/overview-thumbnail.svelte';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Label } from '@openpost/ui/components/label';
 	import {
 		channelCode,
 		overviewStatus,
@@ -67,12 +81,12 @@
 	import PageLoading from '#lib/components/page-loading.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import { Badge } from '#lib/components/ui/badge/index.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.ts';
-	import * as Popover from '#lib/components/ui/popover/index.ts';
-	import * as Sheet from '#lib/components/ui/sheet/index.ts';
-	import * as Tooltip from '#lib/components/ui/tooltip/index.ts';
+	import { Badge } from '@openpost/ui/components/badge';
+	import { Button } from '@openpost/ui/components/button';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
+	import * as Popover from '@openpost/ui/components/popover';
+	import * as Sheet from '@openpost/ui/components/sheet';
+	import * as Tooltip from '@openpost/ui/components/tooltip';
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { formatSocialAccountName } from '#lib/utils.ts';
 	import { workspaceColor } from '#lib/workspace-color.ts';
@@ -113,6 +127,8 @@
 		status: string;
 		occursAt: string;
 		movable: boolean;
+		/** A draft with an authored date. It is never queued or published from the Calendar. */
+		tentative: boolean;
 		workspaceId: string;
 		workspaceName: string;
 		accounts: AccountBadge[];
@@ -159,6 +175,9 @@
 	let socialSetsLoaded = $state(false);
 	let clientsRestored = $state(false);
 	let previewsOn = $state(readLocalStorage(previewsStorageKey) !== 'off');
+	// Preview cards need a wide screen; a tablet gets the compact chips and the hour grid.
+	const widePreviews = new MediaQuery('min-width: 80rem');
+	const previewsShown = $derived(previewsOn && widePreviews.current);
 	let undatedOpen = $state(readLocalStorage(undatedStorageKey) !== 'closed');
 	let undatedSheetOpen = $state(false);
 	let pickedUndatedKey = $state('');
@@ -175,6 +194,8 @@
 	let reschedulingKey = $state('');
 	let rescheduleSequence = 0;
 	let weekDragView = $state<WeekDragView | null>(null);
+	/** Slot under a sidebar draft dragged over the week grid. */
+	let draftWeekTarget = $state<WeekDragTarget | null>(null);
 	let weekDragOverlayElement: HTMLDivElement | undefined = $state();
 	let weekScrollElement: HTMLElement | undefined = $state();
 	let weekBodyElement: HTMLElement | undefined = $state();
@@ -187,8 +208,9 @@
 	const monthRowHeight = $derived(monthGridHeight / 6);
 	// One-line chips are 22px tall with a 4px gap; a cell spends about 37px on its date row and padding.
 	// A preview card is taller (about 115px with its image strip and status badge) than a compact row.
+	// Without previews the rows grow with their chips: three chips, then a "more" button.
 	const monthChipLimit = $derived(
-		Math.max(1, Math.floor((monthRowHeight - 37) / (previewsOn ? 112 : 26)))
+		previewsShown ? Math.max(1, Math.floor((monthRowHeight - 59) / 112)) : 3
 	);
 	let calendarContent: HTMLElement | undefined = $state();
 	let filtersTriggerElement = $state<HTMLElement | null>(null);
@@ -443,8 +465,39 @@
 		}
 		return map;
 	});
+	// Tentative dates belong to the current workspace's editors. They have
+	// no delivery time or account and stay out of post counts and filters.
+	const canPlan = $derived(
+		Boolean(
+			workspaceCtx.currentWorkspace?.can_edit && activeWorkspaceIds.includes(viewerWorkspaceId)
+		)
+	);
+	const collection = createCollection(() => (canPlan ? viewerWorkspaceId : ''));
+	const sidebarDraftDroppable = $derived(
+		canDropDraft(
+			draftDrag.current,
+			viewerWorkspaceId,
+			activeWorkspaceIds,
+			Boolean(workspaceCtx.currentWorkspace?.can_edit)
+		)
+	);
+	$effect(() => {
+		// Escape or a drop outside the Calendar ends the sidebar drag without a drop event here.
+		if (draftDrag.current) return;
+		draftWeekTarget = null;
+		untrack(() => {
+			if (!draggingKey) dropTargetKey = '';
+		});
+	});
+	const plans = $derived(
+		canPlan && selectedStatus === 'all' && selectedAccountIds === null && selectedPlatform === 'all'
+			? collection.byDay
+			: undefined
+	);
 	const calendarTimeIndex = $derived(createCalendarTimeIndex(itemsByDay, viewerTimeZone));
-	const selectedMonthDay = $derived(days.find((day) => day.key === selectedMonthDayKey) ?? null);
+	const selectedMonthDay = $derived(
+		displayDays.find((day) => day.key === selectedMonthDayKey) ?? null
+	);
 	const selectedMonthDayItems = $derived(
 		selectedMonthDay ? (itemsByDay.get(selectedMonthDay.key) ?? []) : []
 	);
@@ -526,7 +579,6 @@
 		});
 	});
 	const weekHours = Array.from({ length: 24 }, (_, hour) => hour);
-	const weekHourHeight = 80;
 	const weekWorkdayStartHour = 8;
 
 	function timeZoneCity(timeZone: string) {
@@ -539,7 +591,8 @@
 		const hour = weekDays.some((day) => day.today)
 			? Math.max(0, currentHour - 1)
 			: weekWorkdayStartHour;
-		node.scrollTop = hour * weekHourHeight;
+		const gutter = node.querySelector<HTMLElement>('[data-week-time-gutter]');
+		if (gutter) node.scrollTop = hour * gutter.offsetHeight;
 	}
 	const selectedWorkspaceLabel = $derived.by(() => {
 		if (selectedWorkspaceIds.length === 0 || selectedWorkspaceIds.length === workspaces.length) {
@@ -750,10 +803,12 @@
 	}
 
 	function calendarItemFor(publication: Publication, occursAt: string): CalendarItem {
+		const tentative = publicationTentativeOccurrence(publication) !== null;
 		const renditions = publication.renditions ?? [];
 		const accounts = accountsForRenditions(publication.workspace_id, renditions);
 		const title =
 			publication.title || firstLine(publication.source_text) || m.common_untitled_post();
+		const overview = overviewStatus(publication);
 		return {
 			id: publication.id,
 			key: `publication:${publication.id}`,
@@ -761,13 +816,17 @@
 			title,
 			status: publication.status,
 			occursAt,
-			movable: publication.status === 'scheduled',
+			// A dated draft can be moved (it stays a draft); a post waiting on or answered by the client keeps its date.
+			movable:
+				publication.status === 'scheduled' ||
+				(tentative && overview === 'draft' && workspaceCanEdit(publication.workspace_id)),
+			tentative,
 			workspaceId: publication.workspace_id,
 			workspaceName: workspaceName(publication.workspace_id),
 			accounts,
 			platforms: unique(accounts.map((account) => account.platform)),
 			review: calendarReviewMarker(publication, workspaceRequiresReview(publication.workspace_id)),
-			overview: overviewStatus(publication),
+			overview,
 			clients: clientNamesFor(accounts),
 			publication
 		};
@@ -788,6 +847,10 @@
 		return socialSets
 			.filter((group) => (group.accounts ?? []).some((member) => ids.has(member.social_account_id)))
 			.map((group) => group.name);
+	}
+
+	function workspaceCanEdit(workspaceId: string) {
+		return Boolean(workspaces.find((workspace) => workspace.id === workspaceId)?.can_edit);
 	}
 
 	function itemCardLabel(item: CalendarItem) {
@@ -974,7 +1037,13 @@
 	}
 
 	function onDragOver(event: DragEvent, day: CalendarDay) {
-		if (!draggingKey || reschedulingKey || isPastDay(day)) return;
+		if (
+			(!draggingKey &&
+				(!sidebarDraftDroppable || !event.dataTransfer?.types.includes(DRAFT_DRAG_TYPE))) ||
+			reschedulingKey ||
+			isPastDay(day)
+		)
+			return;
 		event.preventDefault();
 		dropTargetKey = day.key;
 		if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
@@ -986,6 +1055,16 @@
 
 	async function onDrop(event: DragEvent, day: CalendarDay, hour?: number) {
 		event.preventDefault();
+		if (!draggingKey) {
+			if (
+				!draftDrag.current ||
+				event.dataTransfer?.getData(DRAFT_DRAG_TYPE) !== draftDrag.current.id
+			)
+				return;
+			dropTargetKey = '';
+			await planSidebarDraft(day, '');
+			return;
+		}
 		const key = event.dataTransfer?.getData('text/plain') || draggingKey;
 		const item =
 			allItems.find((candidate) => candidate.key === key) ??
@@ -1003,6 +1082,110 @@
 		if (!item?.movable || workspaceDateKeyFromISO(item.occursAt, viewerTimeZone) === day.key)
 			return;
 		await rescheduleItem(item, day.date);
+	}
+
+	function onWeekDraftDragOver(event: DragEvent) {
+		if (
+			draggingKey ||
+			reschedulingKey ||
+			!sidebarDraftDroppable ||
+			!event.dataTransfer?.types.includes(DRAFT_DRAG_TYPE)
+		)
+			return;
+		const target = resolveWeekDragTarget({ x: event.clientX, y: event.clientY });
+		if (!target) {
+			draftWeekTarget = null;
+			return;
+		}
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+		if (draftWeekTarget?.day.key !== target.day.key || draftWeekTarget.minutes !== target.minutes)
+			draftWeekTarget = target;
+	}
+
+	function onWeekDraftDragLeave(event: DragEvent) {
+		const area = event.currentTarget;
+		if (
+			area instanceof Node &&
+			event.relatedTarget instanceof Node &&
+			area.contains(event.relatedTarget)
+		)
+			return;
+		draftWeekTarget = null;
+	}
+
+	function onWeekDraftDrop(event: DragEvent) {
+		if (
+			draggingKey ||
+			!draftDrag.current ||
+			event.dataTransfer?.getData(DRAFT_DRAG_TYPE) !== draftDrag.current.id
+		)
+			return;
+		event.preventDefault();
+		const target = resolveWeekDragTarget({ x: event.clientX, y: event.clientY }) ?? draftWeekTarget;
+		draftWeekTarget = null;
+		if (target) void planSidebarDraft(target.day, target.time);
+		else draftDrag.current = null;
+	}
+
+	/** Gives a sidebar draft a tentative date. Its status never changes here. */
+	async function planSidebarDraft(day: CalendarDay, targetTime: string) {
+		const draft = draftDrag.current;
+		draftDrag.current = null;
+		if (
+			!draft ||
+			!canDropDraft(
+				draft,
+				viewerWorkspaceId,
+				activeWorkspaceIds,
+				Boolean(workspaceCtx.currentWorkspace?.can_edit)
+			)
+		)
+			return;
+		if (isPastDay(day)) {
+			errorMessage = m.calendar_past_date();
+			return;
+		}
+		const clock = workspaceClock(viewerTimeZone);
+		const currentTime = draft.scheduledAt
+			? (workspaceScheduleFromISO(draft.scheduledAt, viewerTimeZone)?.time ?? '')
+			: '';
+		const time =
+			targetTime || defaultDraftTime(day.key, clock.date.toString(), clock.minutes, currentTime);
+		const resolved = draftScheduleAt(calendarDate(day.date), time, viewerTimeZone);
+		if ('error' in resolved) {
+			errorMessage =
+				resolved.error === 'nonexistent'
+					? m.compose_invalid_timezone_time()
+					: m.calendar_past_date();
+			return;
+		}
+		const { scheduledAt } = resolved;
+		const sequence = ++rescheduleSequence;
+		const startLoadKey = loadKey;
+		reschedulingKey = `publication:${draft.id}`;
+		errorMessage = '';
+		successMessage = '';
+		try {
+			const planned = await planDraft(draft, scheduledAt, viewerTimeZone);
+			if (!planned || sequence !== rescheduleSequence) return;
+			if (startLoadKey === loadKey && activeWorkspaceIds.includes(planned.workspace_id)) {
+				publications = [
+					...publications.filter((publication) => publication.id !== planned.id),
+					planned
+				];
+				dataRevision += 1;
+			}
+			successMessage = m.calendar_draft_planned({
+				title: draft.title,
+				date: formatLongDateTime(scheduledAt)
+			});
+		} catch (error) {
+			if (sequence === rescheduleSequence)
+				errorMessage = error instanceof Error ? error.message : m.calendar_plan_draft_failed();
+		} finally {
+			if (sequence === rescheduleSequence) reschedulingKey = '';
+		}
 	}
 
 	function snappedTime(event: MouseEvent, hour: number) {
@@ -1191,7 +1374,7 @@
 					invalidate: [
 						{
 							queryKey: openPostQueryKeys.publications.list(view.workspaceID),
-							refetchType: 'none'
+							refetchType: item.tentative ? 'active' : 'none'
 						}
 					]
 				});
@@ -1205,7 +1388,7 @@
 				publication.id === item.id ? { ...publication, scheduled_at: nextScheduledAt } : publication
 			);
 			dataRevision += 1;
-			successMessage = m.calendar_rescheduled({
+			successMessage = (item.tentative ? m.calendar_draft_planned : m.calendar_rescheduled)({
 				title: item.title,
 				date: formatLongDateTime(nextScheduledAt)
 			});
@@ -1213,9 +1396,9 @@
 			const nextDateKey = workspaceDateKeyFromISO(nextScheduledAt, viewerTimeZone);
 			ui.triggerRefresh({
 				workspaceId: item.workspaceId,
-				scopes: ['activity', 'calendar'],
+				scopes: item.tentative ? ['drafts', 'calendar'] : ['activity', 'calendar'],
 				dateKeys: [previousDateKey, nextDateKey].filter((value): value is string => Boolean(value)),
-				activities: [activityBucketForStatus(item.status, item.occursAt)]
+				activities: item.tentative ? [] : [activityBucketForStatus(item.status, item.occursAt)]
 			});
 		} catch (error) {
 			if (calendarMutationViewIsCurrent(view)) {
@@ -1628,6 +1811,28 @@
 	</span>
 {/snippet}
 
+{#snippet tentative(key: string, compact = false)}
+	{@const notes = plans?.get(key) ?? []}
+	{#each compact ? notes.slice(0, 1) : notes as note (note.id)}
+		{@const label = collection.title(note)}
+		<a
+			href={resolveAppPath('/ideate#scratch-' + encodeURIComponent(note.id))}
+			class={cn(
+				'flex min-w-0 items-center gap-1.5 rounded-md border border-dashed border-muted-foreground/50 text-start text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring',
+				compact ? 'h-6 px-1.5 text-xs' : 'my-2 min-h-11 px-3 py-2 text-sm'
+			)}
+			aria-label={m.scratchpad_planned_label({ title: label })}
+			title={m.scratchpad_planned_label({ title: label })}
+		>
+			<ThemeIcon role="edit" class="size-3 shrink-0" />
+			{#if !compact}<span class="text-xs">{m.scratchpad_tentative()}</span>{/if}
+			<span class="truncate" dir="auto">{label}</span>
+			{#if compact && notes.length > 1}<span class="ms-auto shrink-0">+{notes.length - 1}</span
+				>{/if}
+		</a>
+	{/each}
+{/snippet}
+
 <svelte:head>
 	<title>{m.common_posts()} · {m.common_calendar()} · {appBranding.profile.display_name}</title>
 </svelte:head>
@@ -1748,14 +1953,13 @@
 				>
 			{/each}
 			{#if item.status === 'published'}
-				<Tip label={m.calendar_published_locked()}>
-					{#snippet trigger(tipProps)}
-						<span {...tipProps} class="inline-flex items-center">
-							<ThemeIcon role="lock" class="size-3" />
-						</span>
-					{/snippet}
-				</Tip>
+				<span class="inline-flex items-center">
+					<ThemeIcon role="lock" class="size-3" />
+				</span>
 				<span class="sr-only">{m.calendar_status_published()}</span>
+			{:else if item.tentative}
+				<ThemeIcon role="edit" class="size-3" />
+				<span class="sr-only">{m.calendar_status_draft()}</span>
 			{:else}
 				<span class="sr-only">{m.calendar_status_scheduled()}</span>
 			{/if}
@@ -1786,6 +1990,15 @@
 				<div class="flex w-full flex-wrap items-center gap-2">
 					<PublicationViewSwitch view="calendar" />
 					<div class="ms-auto flex flex-wrap items-center justify-end gap-1">
+						{#if canPlan && workspaceCtx.settingsReady}
+							{#key viewerWorkspaceId}<Undated
+									{collection}
+									workspaceId={viewerWorkspaceId}
+									today={workspaceTodayKey}
+									timeZone={viewerTimeZone}
+									selectedDate={selectedCompactDateKey}
+								/>{/key}
+						{/if}
 						<Button
 							variant="outline"
 							size="sm"
@@ -1977,24 +2190,19 @@
 								<ThemeIcon role="calendar" class="size-4" />{m.settings_posting_schedule()}
 							</Button>
 						{/if}
-						<Tip label={m.common_refresh()}>
-							{#snippet trigger(tipProps)}
-								<Button
-									{...tipProps}
-									variant="ghost"
-									size="icon-sm"
-									class="hidden sm:inline-flex"
-									aria-label={m.common_refresh()}
-									disabled={loading || Boolean(reschedulingKey)}
-									onclick={() => loadCalendarData(loadKey, true)}
-								>
-									<ThemeIcon
-										role="refresh"
-										class={cn('size-4', loading && 'animate-spin motion-reduce:animate-none')}
-									/>
-								</Button>
-							{/snippet}
-						</Tip>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							class="hidden sm:inline-flex"
+							aria-label={m.common_refresh()}
+							disabled={loading || Boolean(reschedulingKey)}
+							onclick={() => loadCalendarData(loadKey, true)}
+						>
+							<ThemeIcon
+								role="refresh"
+								class={cn('size-4', loading && 'animate-spin motion-reduce:animate-none')}
+							/>
+						</Button>
 					</div>
 				</div>
 				<div class="flex flex-wrap items-end gap-2">
@@ -2105,9 +2313,24 @@
 						>
 							<ThemeIcon role="chevron-right" class="size-4" />
 						</Button>
-						<Button variant="outline" size="sm" onclick={goToToday}>{m.common_today()}</Button>
+						<Button variant="outline" size="sm" class="ms-1" onclick={goToToday}
+							>{m.common_today()}</Button
+						>
 					</div>
 					<div class="flex items-center gap-2 sm:ms-auto">
+						{#if workspaceCtx.currentWorkspace?.role === 'admin'}
+							<a
+								class="hidden text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring lg:block"
+								href={resolveAppPath('/settings?tab=general')}
+								title={m.common_timezone() + ' · ' + viewerTimeZone}
+								aria-label={m.common_timezone() + ' · ' + viewerTimeZone}
+								>{timeZoneCity(viewerTimeZone)}</a
+							>
+						{:else}
+							<span class="hidden text-xs text-muted-foreground lg:block" title={viewerTimeZone}
+								>{timeZoneCity(viewerTimeZone)}</span
+							>
+						{/if}
 						<div
 							class="inline-flex gap-0.5 rounded-md border border-border/60 bg-muted p-0.5"
 							role="group"
@@ -2120,7 +2343,7 @@
 									'h-7 px-2.5',
 									viewMode === 'month'
 										? 'bg-background font-medium text-foreground shadow-xs hover:bg-background'
-										: 'text-muted-foreground'
+										: 'text-muted-foreground hover:text-foreground'
 								)}
 								aria-pressed={viewMode === 'month'}
 								onclick={() => changeView('month')}>{m.calendar_month_view()}</Button
@@ -2132,7 +2355,7 @@
 									'h-7 px-2.5',
 									viewMode === 'week'
 										? 'bg-background font-medium text-foreground shadow-xs hover:bg-background'
-										: 'text-muted-foreground'
+										: 'text-muted-foreground hover:text-foreground'
 								)}
 								aria-pressed={viewMode === 'week'}
 								onclick={() => changeView('week')}>{m.calendar_week_view()}</Button
@@ -2189,7 +2412,7 @@
 				<EmptyState
 					themeIconRole="calendar"
 					title={m.calendar_failed_load()}
-					description={loadError}
+					description={loadError === m.calendar_failed_load() ? undefined : loadError}
 					actionLabel={m.common_retry()}
 					onAction={() => void loadCalendarData(loadKey, true)}
 					variant="muted"
@@ -2209,12 +2432,12 @@
 					</InlineNotice>
 				{/if}
 				<section
-					class="compact-calendar grid min-w-0 gap-5 xl:hidden @2xl:grid-cols-[minmax(20rem,22rem)_minmax(0,1fr)]"
+					class="compact-calendar grid min-w-0 gap-4"
 					aria-label={viewMode === 'week' ? m.calendar_week_grid() : m.calendar_month_grid()}
 				>
 					<div
 						data-testid="calendar-date-picker"
-						class="compact-calendar -mx-4 self-start border-y bg-card px-1 py-2 sm:mx-0 sm:rounded-lg sm:border sm:px-2"
+						class="-mx-4 self-start border-y bg-card px-1 py-2 sm:mx-0 sm:rounded-lg sm:border sm:px-2"
 					>
 						<div class="grid grid-cols-7">
 							{#each weekdayLabels as label (label)}
@@ -2250,6 +2473,9 @@
 									<span>{day.date.getDate()}</span>
 
 									<span class="flex h-1.5 items-center gap-0.5" aria-hidden="true">
+										{#if plans?.has(day.key)}<span
+												class="size-1.5 rounded-full border border-current"
+											></span>{/if}
 										{#each dayItems.slice(0, 3) as item (item.key)}
 											<span class={cn('size-1.5 rounded-full', statusDotClass(item.overview))}
 											></span>
@@ -2257,7 +2483,10 @@
 									</span>
 
 									<span class="sr-only" id={`calendar-date-count-${day.key}`}
-										>{formatDayPostCount(dayItems.length)}</span
+										>{formatDayPostCount(dayItems.length)}{#if plans?.has(day.key)}
+											· {m.scratchpad_calendar_items({
+												count: plans.get(day.key)?.length ?? 0
+											})}{/if}</span
 									>
 								</button>
 							{/each}
@@ -2271,9 +2500,11 @@
 						<div class="mb-2 flex items-center justify-between gap-3">
 							<div class="min-w-0">
 								<h2 class="text-sm font-semibold">{formatAgendaDate(selectedCompactDay.date)}</h2>
-								<p class="mt-1 text-xs text-muted-foreground">
-									{formatDayPostCount(compactDayItems.length)}
-								</p>
+								{#if compactDayItems.length}
+									<p class="mt-1 text-xs text-muted-foreground">
+										{formatDayPostCount(compactDayItems.length)}
+									</p>
+								{/if}
 							</div>
 							{#if !isPastDay(selectedCompactDay)}
 								<Button
@@ -2286,7 +2517,8 @@
 								</Button>
 							{/if}
 						</div>
-						{#if compactDayItems.length === 0}
+						{@render tentative(selectedCompactDay.key)}
+						{#if compactDayItems.length === 0 && !plans?.has(selectedCompactDay.key)}
 							<EmptyState
 								themeIconRole="calendar"
 								title={m.calendar_no_posts_on_day()}
@@ -2315,7 +2547,7 @@
 												? publicationPreviewMedia(item.publication)
 												: undefined}
 											platforms={item.platforms}
-											class={previewsOn ? 'size-24' : 'size-14'}
+											class={previewsShown ? 'size-24' : 'size-14'}
 										/>
 										<span class="min-w-0 flex-1" data-status={item.overview}>
 											{#if item.clients.length}<span
@@ -2354,8 +2586,8 @@
 						{#if viewMode === 'month'}
 							<section
 								class={cn(
-									'month-shell hidden min-w-0 overflow-hidden rounded-lg border bg-card xl:grid',
-									previewsOn && 'previews'
+									'month-shell hidden min-w-0 overflow-hidden rounded-lg border bg-card',
+									previewsShown && 'previews'
 								)}
 								aria-label={m.calendar_month_grid()}
 							>
@@ -2410,27 +2642,29 @@
 														>{dayItems.length}</span
 													>
 												{/if}
-												{#if dayItems.length > visibleLimit}
+												{#if !isPastDay(day) && workspaceCtx.currentWorkspace?.can_edit}
 													<button
 														type="button"
-														class="ms-auto rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-														aria-label={m.calendar_view_day_posts({
-															count: dayItems.length,
-															date: formatAgendaDate(day.date)
-														})}
-														onclick={() => openMonthDay(day)}
-														>+{dayItems.length - visibleLimit}</button
+														class={cn(
+															'grid size-6 place-items-center rounded text-muted-foreground opacity-0 group-focus-within/day:opacity-100 group-hover/day:opacity-100 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:opacity-100',
+															'ms-auto',
+															dropTargetKey === day.key && 'invisible'
+														)}
+														aria-label={`${m.common_create_post()} ${formatAgendaDate(day.date)}`}
+														onclick={() => createPostOnDate(day.date)}
+														><ThemeIcon role="add" class="size-4" /></button
 													>
 												{/if}
 											</div>
 
 											<div class="min-h-0 flex-1 space-y-1 overflow-hidden">
 												{#each dayItems.slice(0, visibleLimit) as item (item.key)}
-													{#if previewsOn}
+													{#if previewsShown}
 														<button
 															type="button"
 															draggable={item.movable}
 															data-calendar-item
+																data-calendar-tentative={item.tentative ? '' : undefined}
 															data-status={item.overview}
 															data-testid="calendar-card"
 															data-highlighted={highlightId === item.id ? item.id : undefined}
@@ -2454,6 +2688,7 @@
 															type="button"
 															draggable={item.movable}
 															data-calendar-item
+																data-calendar-tentative={item.tentative ? '' : undefined}
 															data-status={item.overview}
 															data-testid="calendar-row"
 															data-highlighted={highlightId === item.id ? item.id : undefined}
@@ -2490,14 +2725,27 @@
 														</button>
 													{/if}
 												{/each}
+												{@render tentative(day.key, true)}
 											</div>
+											{#if dayItems.length > visibleLimit}
+												<button
+													type="button"
+													class="ms-auto mt-auto rounded px-1 pt-1.5 pb-0.5 text-xs font-medium text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+													aria-label={m.calendar_view_day_posts({
+														count: dayItems.length,
+														date: formatAgendaDate(day.date)
+													})}
+													onclick={() => openMonthDay(day)}
+													>{m.scratchpad_more_day({ count: dayItems.length - visibleLimit })}</button
+												>
+											{/if}
 										</div>
 									{/each}
 								</div>
 							</section>
-						{:else if previewsOn}
+						{:else if previewsShown}
 							<section
-								class="week-cards hidden min-w-0 overflow-hidden rounded-lg border bg-card xl:block"
+								class="week-cards hidden min-w-0 overflow-hidden rounded-lg border bg-card"
 								aria-label={m.calendar_week_grid()}
 								data-testid="calendar-week-cards"
 							>
@@ -2536,11 +2784,13 @@
 													>
 												{/if}
 											</div>
+											{@render tentative(day.key, true)}
 											{#each dayItems as item (item.key)}
 												<button
 													type="button"
 													draggable={item.movable}
 													data-calendar-item
+																data-calendar-tentative={item.tentative ? '' : undefined}
 													data-status={item.overview}
 													data-testid="calendar-card"
 													data-highlighted={highlightId === item.id ? item.id : undefined}
@@ -2568,7 +2818,7 @@
 							<section
 								bind:this={weekScrollElement}
 								use:scrollWeekToWorkingHours
-								class="week-shell hidden h-full min-h-[720px] overflow-auto rounded-lg border bg-card xl:block"
+								class="week-shell hidden h-full min-h-[720px] overflow-auto rounded-lg border bg-card"
 								aria-label={m.calendar_week_grid()}
 							>
 								<div>
@@ -2614,10 +2864,17 @@
 														</Badge>
 													{/if}
 												</div>
+												{@render tentative(day.key, true)}
 											</div>
 										{/each}
 									</div>
-									<div bind:this={weekBodyElement}>
+									<div
+										bind:this={weekBodyElement}
+										role="presentation"
+										ondragover={onWeekDraftDragOver}
+										ondragleave={onWeekDraftDragLeave}
+										ondrop={onWeekDraftDrop}
+									>
 										{#each weekHours as hour (hour)}
 											<div class="grid grid-cols-[4.5rem_repeat(7,minmax(0,1fr))]">
 												<div
@@ -2627,6 +2884,7 @@
 													{formatClockHour(hour)}
 												</div>
 												{#each weekDays as day (day.key)}
+													{@const hourItems = itemsForHour(day, hour)}
 													<div
 														role="group"
 														aria-label={`${formatAgendaDate(day.date)} ${formatClockHour(hour)}`}
@@ -2635,9 +2893,13 @@
 															day.today && 'bg-primary/[0.025]',
 															dropTargetKey === day.key && 'bg-primary/10'
 														)}
-														ondragover={(event) => onDragOver(event, day)}
+														ondragover={(event) => {
+															if (draggingKey) onDragOver(event, day);
+														}}
 														ondragleave={() => onDragLeave(day)}
-														ondrop={(event) => onDrop(event, day, hour)}
+														ondrop={(event) => {
+															if (draggingKey) void onDrop(event, day, hour);
+														}}
 													>
 														<button
 															type="button"
@@ -2647,14 +2909,15 @@
 															onclick={(event) =>
 																createPostOnDate(day.date, snappedTime(event, hour))}
 														></button>
-														{#each itemsForHour(day, hour) as item (item.key)}
+														{#each hourItems.slice(0, hourItems.length > 2 ? 1 : 2) as item, index (item.key)}
 															<button
 																type="button"
 																data-calendar-week-item
 																data-highlighted={highlightId === item.id ? item.id : undefined}
 																data-status={item.overview}
+																data-calendar-tentative={item.tentative ? '' : undefined}
 																class={cn(
-																	'@container/chip absolute start-1 end-1 z-10 min-h-9 touch-none rounded-md border px-2 py-1 text-start text-xs shadow-xs transition-[opacity,box-shadow,border-color] hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+																	'@container/chip absolute start-1 end-1 z-10 touch-none rounded-md border px-2 py-1 text-start text-xs shadow-xs transition-[opacity,box-shadow,border-color] hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
 																	item.movable && 'cursor-grab active:cursor-grabbing',
 																	itemTone(item),
 																	highlightId === item.id &&
@@ -2663,7 +2926,10 @@
 																		'border-dashed opacity-30 shadow-none',
 																	reschedulingKey === item.key && 'pointer-events-none opacity-60'
 																)}
-																style={`top: calc(${(timeParts(item.occursAt).minute / 60) * 100}% + 0.125rem);`}
+																style:top={`calc(${hourItems.length > 1 ? index * 50 : Math.min(50, (timeParts(item.occursAt).minute / 60) * 100)}% + 0.125rem)`}
+																style:height={hourItems.length > 1 ? 'calc(50% - 0.25rem)' : undefined}
+																style:min-height={hourItems.length > 1 ? '0' : '2.25rem'}
+																title={`${formatTime(item.occursAt)} · ${itemCardLabel(item)}`}
 																aria-label={itemCardLabel(item)}
 																onpointerdown={(event) => onWeekPointerDown(event, item)}
 																onpointermove={onWeekPointerMove}
@@ -2676,6 +2942,9 @@
 																<span class="flex items-center gap-1 font-medium">
 																	{#if item.status === 'published'}<ThemeIcon
 																			role="lock"
+																			class="size-3 shrink-0"
+																		/>{:else if item.tentative}<ThemeIcon
+																			role="edit"
 																			class="size-3 shrink-0"
 																		/>{/if}
 																	<time class="shrink-0 tabular-nums"
@@ -2706,6 +2975,18 @@
 																</span>
 															</button>
 														{/each}
+														{#if hourItems.length > 2}
+															<button
+																type="button"
+																class="absolute start-1 end-1 bottom-0.5 z-10 h-[calc(50%-0.25rem)] rounded-md border bg-muted px-1 text-xs font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+																aria-label={m.calendar_view_day_posts({
+																	count: itemsByDay.get(day.key)?.length ?? 0,
+																	date: formatAgendaDate(day.date)
+																})}
+																onclick={() => openMonthDay(day)}
+																>{m.scratchpad_more_day({ count: hourItems.length - 1 })}</button
+															>
+														{/if}
 													</div>
 												{/each}
 											</div>
@@ -2795,6 +3076,20 @@
 	</PageContainer>
 </div>
 
+{#if draftWeekTarget && draftDrag.current}
+	<div
+		class="pointer-events-none fixed z-50 flex items-center truncate rounded-md border-2 border-dashed border-primary bg-primary/10 px-2 text-xs font-medium text-foreground"
+		style:left={`${draftWeekTarget.left}px`}
+		style:top={`${draftWeekTarget.top}px`}
+		style:width={`${draftWeekTarget.width}px`}
+		style:height={`${draftWeekTarget.height}px`}
+		data-calendar-draft-drop-target
+		aria-hidden="true"
+	>
+		{formatWeekDragTarget(draftWeekTarget.day, draftWeekTarget.time)}
+	</div>
+{/if}
+
 {#if weekDragView}
 	<CalendarDragOverlay
 		title={weekDragView.item.title}
@@ -2829,6 +3124,7 @@
 		</Sheet.Header>
 
 		<div class="min-h-0 flex-1 overflow-y-auto px-4 sm:px-5">
+			{#if selectedMonthDay}{@render tentative(selectedMonthDay.key)}{/if}
 			<div class="divide-y">
 				{#each selectedMonthDayItems as item (item.key)}
 					<button
@@ -2953,13 +3249,18 @@
 </Sheet.Root>
 
 <style>
-	@media (pointer: coarse) {
+	/* Size the grid to the space left by the sidebar. A touch laptop still has room
+	   for a full week. Only narrow calendars need a separate day agenda. */
+	@container (min-width: 42rem) {
 		.compact-calendar {
+			display: none;
+		}
+		.month-shell {
 			display: grid;
 		}
-		.month-shell,
-		.week-shell {
-			display: none;
+		.week-shell,
+		.week-cards {
+			display: block;
 		}
 	}
 
@@ -2995,6 +3296,17 @@
 
 	.month-grid {
 		grid-template-rows: repeat(6, minmax(0, 1fr));
+	}
+	/* Compact chips: rows grow to hold their three chips and the "more" button. */
+	.month-shell:not(.previews) {
+		height: auto;
+		min-height: 100%;
+		max-height: none;
+		grid-template-rows: auto 1fr;
+	}
+	.month-shell:not(.previews) .month-grid {
+		grid-template-rows: none;
+		grid-auto-rows: minmax(max-content, auto);
 	}
 
 	@media (min-width: 90rem) {

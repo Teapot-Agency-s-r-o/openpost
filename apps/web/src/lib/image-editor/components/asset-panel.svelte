@@ -2,7 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { inspectImageEditorMediaAnimation } from '../media-ingestion';
 	import { imageEditorErrorMessage } from '#lib/image-editor/animation-error-message.ts';
-	import * as ContextMenu from '#lib/components/ui/context-menu/index.ts';
+	import * as ContextMenu from '@openpost/ui/components/context-menu';
 	import { useImageEditor } from '../editor.svelte';
 	import { queryImageEditorBrandKit } from '#lib/query/image-editor.ts';
 	import { mediaQueryKeys } from '@openpost/query-catalog';
@@ -16,8 +16,8 @@
 	import { listGuestImageEditorMedia, storeGuestImageEditorMedia } from '../local-persistence';
 	import type { ImageEditorMediaItem } from '../types';
 	import { getAuthenticatedMediaURL } from '#lib/media-url.ts';
-	import { Button } from '#lib/components/ui/button/index.ts';
-	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Button } from '@openpost/ui/components/button';
+	import { Input } from '@openpost/ui/components/input';
 	import AppSelect from '#lib/components/app-select.svelte';
 	import MediaTagFilter from '#lib/components/media-tag-filter.svelte';
 	import MediaPicker from '#lib/components/media-picker.svelte';
@@ -31,8 +31,7 @@
 	import { listMediaTags, type MediaTag } from '#lib/media-tags.ts';
 	import type { StockAsset } from '#lib/stock-media.ts';
 	import type { StockMediaProvenance } from '#lib/stock-media.ts';
-	import { ProtectedIcon, ThemeIcon } from '#lib/themes/icons/index.ts';
-	import IconTooltip from './icon-tooltip.svelte';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	import { writeImageEditorMediaDrag, type ImageEditorMediaDragPayload } from '../media-drag';
 	import BrandAssetsSection from './brand-assets-section.svelte';
@@ -434,71 +433,46 @@
 	<div class="min-h-0 flex-1 overflow-y-auto p-2">
 		<section class="mb-3">
 			<div class="flex gap-1" role="toolbar" aria-label={m.common_add()}>
-				<IconTooltip label={m.video_editor_tool_text()}>
-					{#snippet trigger(props)}
-						<Button
-							{...props}
-							variant="outline"
-							size="icon-sm"
-							aria-label={m.video_editor_tool_text()}
-							onclick={() => editor.addText(undefined, { edit: true })}
-						>
-							<ProtectedIcon icon="editor-text" />
-						</Button>
-					{/snippet}
-				</IconTooltip>
-				<IconTooltip label={m.common_rectangle()}>
-					{#snippet trigger(props)}
-						<Button
-							{...props}
-							variant="outline"
-							size="icon-sm"
-							aria-label={m.common_rectangle()}
-							onclick={() => editor.addShape('rectangle')}
-						>
-							<ProtectedIcon icon="editor-shape-rectangle" />
-						</Button>
-					{/snippet}
-				</IconTooltip>
-				<IconTooltip label={m.image_editor_rounded_rectangle()}>
-					{#snippet trigger(props)}
-						<Button
-							{...props}
-							variant="outline"
-							size="icon-sm"
-							aria-label={m.image_editor_rounded_rectangle()}
-							onclick={() => editor.addShape('rounded_rectangle')}
-						>
-							<ProtectedIcon icon="editor-shape-rounded-rectangle" />
-						</Button>
-					{/snippet}
-				</IconTooltip>
-				<IconTooltip label={m.common_ellipse()}>
-					{#snippet trigger(props)}
-						<Button
-							{...props}
-							variant="outline"
-							size="icon-sm"
-							aria-label={m.common_ellipse()}
-							onclick={() => editor.addShape('ellipse')}
-						>
-							<ProtectedIcon icon="editor-shape-ellipse" />
-						</Button>
-					{/snippet}
-				</IconTooltip>
-				<IconTooltip label={m.image_editor_line()}>
-					{#snippet trigger(props)}
-						<Button
-							{...props}
-							variant="outline"
-							size="icon-sm"
-							aria-label={m.image_editor_line()}
-							onclick={() => editor.addShape('line')}
-						>
-							<ThemeIcon role="remove" />
-						</Button>
-					{/snippet}
-				</IconTooltip>
+				<Button
+					variant="outline"
+					size="icon-sm"
+					aria-label={m.video_editor_tool_text()}
+					onclick={() => editor.addText(undefined, { edit: true })}
+				>
+					<ProtectedIcon icon="editor-text" />
+				</Button>
+				<Button
+					variant="outline"
+					size="icon-sm"
+					aria-label={m.common_rectangle()}
+					onclick={() => editor.addShape('rectangle')}
+				>
+					<ProtectedIcon icon="editor-shape-rectangle" />
+				</Button>
+				<Button
+					variant="outline"
+					size="icon-sm"
+					aria-label={m.image_editor_rounded_rectangle()}
+					onclick={() => editor.addShape('rounded_rectangle')}
+				>
+					<ProtectedIcon icon="editor-shape-rounded-rectangle" />
+				</Button>
+				<Button
+					variant="outline"
+					size="icon-sm"
+					aria-label={m.common_ellipse()}
+					onclick={() => editor.addShape('ellipse')}
+				>
+					<ProtectedIcon icon="editor-shape-ellipse" />
+				</Button>
+				<Button
+					variant="outline"
+					size="icon-sm"
+					aria-label={m.image_editor_line()}
+					onclick={() => editor.addShape('line')}
+				>
+					<ThemeIcon role="remove" />
+				</Button>
 			</div>
 		</section>
 		{#if !guestMode}

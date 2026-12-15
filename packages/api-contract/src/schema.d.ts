@@ -277,6 +277,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/accounts/slack/channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect one Slack channel using a bot token
+         * @description Requires an instance administrator signed in through a browser with admin access to the selected workspace.
+         */
+        post: operations["connect-slack-channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/accounts/telegram/connection-code": {
         parameters: {
             query?: never;
@@ -326,6 +346,94 @@ export interface paths {
         post?: never;
         /** Stop a known X messaging subscription */
         delete: operations["stop-x-messaging-subscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/zernio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Zernio settings
+         * @description Requires an instance administrator signed in through a browser with admin access to the selected workspace.
+         */
+        get: operations["get-zernio-settings"];
+        /**
+         * Set the Zernio profile and enabled networks
+         * @description Requires an instance administrator signed in through a browser with admin access to the selected workspace.
+         */
+        put: operations["configure-zernio"];
+        post?: never;
+        /**
+         * Remove the Zernio key and disconnect its accounts
+         * @description Requires an instance administrator signed in through a browser with admin access to the selected workspace.
+         */
+        delete: operations["disconnect-zernio"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/zernio/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify the result of a Zernio sign-in
+         * @description Requires a browser session with permission to connect accounts in the configured workspace.
+         */
+        post: operations["complete-zernio"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/zernio/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a social sign-in through Zernio
+         * @description Requires a browser session with permission to connect accounts in the configured workspace.
+         */
+        post: operations["connect-zernio"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/zernio/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * List accessible Zernio profiles
+         * @description Requires an instance administrator signed in through a browser with admin access to the selected workspace.
+         */
+        post: operations["list-zernio-profiles"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5645,6 +5753,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scratchpad": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search working notes and inspiration shared with Workspace editors */
+        get: operations["list-scratchpad"];
+        put?: never;
+        /** Save working material without creating a post */
+        post: operations["create-scratchpad-item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scratchpad/drafts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Link an existing draft to Scratchpad without changing the post */
+        post: operations["link-scratchpad-draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scratchpad/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set tentative dates together without scheduling posts */
+        put: operations["plan-scratchpad"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scratchpad/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest a draft for a Scratchpad item
+         * @description Writes one original draft from the item's notes and the current draft text in the effective voice. Saved sources guide structure only. It does not save anything.
+         */
+        post: operations["suggest-scratchpad-draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scratchpad/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a Scratchpad item */
+        get: operations["get-scratchpad-item"];
+        /** Replace a Scratchpad item at its expected revision */
+        put: operations["update-scratchpad-item"];
+        post?: never;
+        /** Delete a Scratchpad item and keep its linked post */
+        delete: operations["delete-scratchpad-item"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scratchpad/{id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create one post draft from draft text only, or return the existing link */
+        post: operations["create-scratchpad-draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/screenshot-templates/designs": {
         parameters: {
             query?: never;
@@ -7140,6 +7356,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/{workspace_id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List tracked links, domains and the monthly allowance */
+        get: operations["list-tracked-links"];
+        put?: never;
+        /**
+         * Create tracked links
+         * @description Creates every link or none. Repeating a request_id with the same links returns the first result.
+         */
+        post: operations["create-tracked-links"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/links/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add, verify, choose or disable a link domain
+         * @description Requires Workspace admin access. Verification checks the TXT record, the CNAME record and HTTPS. Disabling a domain stops its links immediately.
+         */
+        post: operations["manage-link-domain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/links/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read tracked clicks for a Workspace, link or post */
+        get: operations["get-link-report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/links/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update a tracked link
+         * @description Replaces every editable field. A locked link keeps its destinations, but its details, expiry and status can change.
+         */
+        patch: operations["update-tracked-link"];
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/links/{id}/qr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a QR code for a tracked link */
+        get: operations["get-tracked-link-qr"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces/{workspace_id}/mentions": {
         parameters: {
             query?: never;
@@ -7584,6 +7895,8 @@ export interface components {
             platform: string;
             /** @description Operator connector installation used by this account */
             provider_installation_id?: string;
+            /** @description Publishing backend when the account uses an external service. */
+            publishing_backend?: string;
             /** @description Whether revoking this authorization disconnects other destinations */
             shared_grant: boolean;
             /** @description User-editable account slug for CLI selectors */
@@ -7649,6 +7962,8 @@ export interface components {
             platform: string;
             /** @description Operator connector installation used by this account */
             provider_installation_id?: string;
+            /** @description Publishing backend when the account uses an external service. */
+            publishing_backend?: string;
             /** @description Whether revoking this authorization disconnects other destinations */
             shared_grant: boolean;
             /** @description User-editable account slug for CLI selectors */
@@ -9644,6 +9959,17 @@ export interface components {
             /** @description Existing integrity-protected choice to validate against the supplied plan and period */
             purchase_choice_token?: string;
         };
+        CreateScratchpadDraftInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/CreateScratchpadDraftInputBody.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            expected_revision: number;
+            workspace_id: string;
+        };
         CreateScreenshotTemplateDesignInputBody: {
             /**
              * Format: uri
@@ -10607,6 +10933,8 @@ export interface components {
             deleted_at?: string;
             /** Format: date-time */
             edited_at?: string;
+            /** Format: date-time */
+            follow_up_at?: string;
             hidden: boolean;
             id: string;
             is_ours: boolean;
@@ -12435,6 +12763,66 @@ export interface components {
             role: string;
             version?: string;
         };
+        LinkBreakdown: {
+            /** Format: int64 */
+            clicks: number;
+            dimension: string;
+            label: string;
+        };
+        LinkDay: {
+            /** Format: int64 */
+            clicks: number;
+            day: string;
+        };
+        LinkDomain: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/LinkDomain.json
+             */
+            readonly $schema?: string;
+            /** @description TXT value for _openpost.<hostname>. Admins only */
+            challenge?: string;
+            hostname: string;
+            id: string;
+            /** @description Run by this OpenPost installation for every Workspace */
+            shared: boolean;
+            /** @enum {string} */
+            status: "active" | "pending" | "disabled";
+        };
+        LinkDomainManageInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/LinkDomainManageInputBody.json
+             */
+            readonly $schema?: string;
+            /** @enum {string} */
+            action: "add" | "verify" | "default" | "disable";
+            hostname: string;
+        };
+        LinkNetworkResult: {
+            account_id: string;
+            /** Format: int64 */
+            clicks?: number;
+            /** Format: int64 */
+            impressions?: number;
+            /** Format: int64 */
+            likes?: number;
+            platform: string;
+        };
+        LinkPlacement: {
+            account_id: string;
+            /** Format: int64 */
+            clicks: number;
+            link_id: string;
+            platform: string;
+            publication_id: string;
+            /** Format: date-time */
+            published_at: string;
+            shared: boolean;
+            title: string;
+        };
         LinkPreviewBody: {
             /**
              * Format: uri
@@ -12452,6 +12840,40 @@ export interface components {
             title?: string;
             /** @description Requested page URL */
             url: string;
+        };
+        LinkScratchpadDraftInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/LinkScratchpadDraftInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Required with item_id.
+             */
+            expected_revision?: number;
+            /** @description Link the draft to this existing item without changing its planned date. */
+            item_id?: string;
+            /** @description Tentative date YYYY-MM-DD for a new item. Existing plans are preserved. */
+            planned_date?: string;
+            /** @description Return a conflict if another item already links this draft. Use when planning an unlinked draft. */
+            require_unlinked?: boolean;
+            workspace_id: string;
+        };
+        LinkVersion: {
+            /** Format: date-time */
+            changed_at: string;
+            destination: string;
+            /** Format: date-time */
+            expires_at?: string;
+            next_destination?: string;
+            /** Format: int64 */
+            revision: number;
+            status: string;
+            /** Format: date-time */
+            switch_at?: string;
+            targets?: components["schemas"]["TrackedLinkTarget"][] | null;
         };
         ListImageEditorDesignsOutputBody: {
             /**
@@ -12635,6 +13057,8 @@ export interface components {
             readonly $schema?: string;
             account_id?: string;
             archived?: boolean;
+            /** @description Limit to items flagged for follow-up, as in list-engagement */
+            follow_up_only?: boolean;
             /** @enum {string} */
             kind?: "comment" | "mention" | "review";
             platform?: string;
@@ -13153,6 +13577,8 @@ export interface components {
             history_available?: boolean;
             items: components["schemas"]["DirectMessage"][] | null;
             next_cursor?: string;
+            /** @description Replies require an unexpired messaging window from a recent incoming message. */
+            reply_window_required?: boolean;
         };
         MessageSyncState: {
             error_code: string;
@@ -13814,6 +14240,16 @@ export interface components {
             /** @description Pending transfer when one exists */
             transfer?: components["schemas"]["OwnershipTransferResponse"];
         };
+        PlanScratchpadInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/PlanScratchpadInputBody.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["ScratchpadPlanChange"][] | null;
+            workspace_id: string;
+        };
         PlatformTreatment: {
             format: string;
             media: string;
@@ -14359,6 +14795,7 @@ export interface components {
             external_id?: string;
             external_url?: string;
             last_reconciled_at?: string;
+            media_failure?: components["schemas"]["ProviderMediaFailure"];
             next_reconciliation_at?: string;
             /** @enum {string} */
             recovery_action: "none" | "retry" | "reconcile" | "manual_resolution";
@@ -14396,6 +14833,25 @@ export interface components {
             readiness: components["schemas"]["Decision"];
             /** @description Provider launch status: available, needs_configuration, or planned */
             status?: string;
+            /** @description The signed-in workspace member may connect this network through Zernio. */
+            zernio_available?: boolean;
+            /** @description This workspace has configured a Zernio API key. */
+            zernio_configured?: boolean;
+            /** @description May manage this workspace's Zernio key and network permissions. */
+            zernio_manage?: boolean;
+            /** @description This workspace can use a server-managed Zernio key. */
+            zernio_server_key?: boolean;
+        };
+        ProviderMediaFailure: {
+            /**
+             * Format: int64
+             * @description One-based carousel position, when known
+             */
+            item?: number;
+            /** @description Failed media operation */
+            operation: string;
+            /** @description Provider support reference */
+            trace_id?: string;
         };
         ProviderReadinessAccount: {
             analytics?: components["schemas"]["Decision"];
@@ -14582,6 +15038,7 @@ export interface components {
             /** Format: int64 */
             http_status?: number;
             kind?: string;
+            media_failure?: components["schemas"]["ProviderMediaFailure"];
             message?: string;
             retryable: boolean;
         };
@@ -15449,10 +15906,12 @@ export interface components {
         RenditionAccountIdentity: {
             /** @description Stored account avatar URL, empty when the account has no photo */
             avatar_url?: string;
-            /** @description Account slug, @username, or platform fallback */
+            /** @description Account alias, @username, slug, or platform fallback */
             display_name: string;
             /** @description Destination platform */
             platform: string;
+            /** @description Provider username without the leading @, empty when the account has none */
+            username?: string;
         };
         RenditionActionOutcome: {
             delivery?: components["schemas"]["ProviderDeliveryResponse"];
@@ -16444,6 +16903,78 @@ export interface components {
             name: string;
             profiles: components["schemas"]["MentionProfile"][] | null;
         };
+        ScratchpadInput: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ScratchpadInput.json
+             */
+            readonly $schema?: string;
+            /** @description Only this field becomes post content when explicitly handed off */
+            draft_text?: string;
+            /**
+             * Format: int64
+             * @description Required when replacing an existing item
+             */
+            expected_revision?: number;
+            /** @description Reference media, never attached to a post */
+            media_ids?: string[] | null;
+            /** @description Tentative date YYYY-MM-DD or empty. Does not schedule a post. */
+            planned_date?: string;
+            reference_ids?: string[] | null;
+            source_author?: string;
+            source_excerpt?: string;
+            /** @description Reference URL, never attached to a post */
+            source_url?: string;
+            /** @description Working note visible only to Workspace editors and admins */
+            text?: string;
+            voice_profile_id?: string;
+            workspace_id: string;
+        };
+        ScratchpadItem: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ScratchpadItem.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            created_at: string;
+            draft_text: string;
+            id: string;
+            media_ids: string[] | null;
+            planned_date: string;
+            publication_id?: string;
+            reference_ids: string[] | null;
+            /** Format: int64 */
+            revision: number;
+            source_author: string;
+            source_excerpt: string;
+            source_url: string;
+            text: string;
+            /** Format: date-time */
+            updated_at: string;
+            voice_profile_id: string;
+            workspace_id: string;
+        };
+        ScratchpadPage: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ScratchpadPage.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["ScratchpadItem"][] | null;
+            /** Format: int64 */
+            total: number;
+        };
+        ScratchpadPlanChange: {
+            /** Format: int64 */
+            expected_revision: number;
+            id: string;
+            /** @description YYYY-MM-DD or empty to clear */
+            planned_date: string;
+        };
         Screenshot: {
             data: string;
             mime_type: string;
@@ -16705,6 +17236,8 @@ export interface components {
              */
             readonly $schema?: string;
             archived?: boolean;
+            /** @description Flag or clear follow-up for the Workspace, independently of read and archive state */
+            follow_up?: boolean;
             ids: string[] | null;
             read?: boolean;
             workspace_id: string;
@@ -16934,6 +17467,17 @@ export interface components {
             account_id: string;
             platform: string;
             reason: string;
+        };
+        SlackChannelInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/SlackChannelInputBody.json
+             */
+            readonly $schema?: string;
+            bot_token: string;
+            channel_id: string;
+            workspace_id: string;
         };
         SocialSetAccountInput: {
             /** @description Optional provider-qualified default format */
@@ -17274,6 +17818,50 @@ export interface components {
             message: string;
             /** @description Created schedule slots */
             schedules: components["schemas"]["PostingScheduleResponse"][] | null;
+        };
+        SuggestScratchpadDraftInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/SuggestScratchpadDraftInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Revision the author is looking at
+             */
+            expected_revision: number;
+            /** @description Saved Scratchpad item to write for */
+            item_id: string;
+            /**
+             * @description write drafts from notes, shorten tightens the draft, adapt follows the structure of the first saved excerpt attached to the note
+             * @enum {string}
+             */
+            mode: "write" | "shorten" | "adapt";
+            /** @description The author's current draft text, which may be unsaved */
+            text: string;
+            /** @description One-off voice. Defaults to the item's voice, then the Workspace default. */
+            voice_profile_id?: string;
+            /** @description Workspace ID */
+            workspace_id: string;
+        };
+        SuggestScratchpadDraftOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/SuggestScratchpadDraftOutputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Voice examples the suggestion learned from
+             */
+            example_count: number;
+            /** @description Suggested original draft. Nothing is saved. */
+            text: string;
+            voice_name?: string;
+            /** @description Voice the suggestion used */
+            voice_profile_id?: string;
         };
         Suggestion: {
             context: string;
@@ -17847,6 +18435,203 @@ export interface components {
             mute_applies: boolean;
             presentation_key: string;
             transactional: boolean;
+        };
+        TrackedLink: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/TrackedLink.json
+             */
+            readonly $schema?: string;
+            campaign: string;
+            /**
+             * Format: int64
+             * @description Stored clicks in the last 30 days
+             */
+            clicks: number;
+            /** Format: date-time */
+            created_at: string;
+            destination: string;
+            domain: string;
+            /** Format: date-time */
+            expires_at?: string;
+            id: string;
+            /** @description A reviewed or published post uses this link, so its destinations are frozen */
+            locked: boolean;
+            next_destination?: string;
+            /**
+             * @description Created in the link library, API or an import (standalone) or in the post composer (post)
+             * @enum {string}
+             */
+            origin: "standalone" | "post";
+            /** Format: int64 */
+            revision: number;
+            short_url: string;
+            slug: string;
+            /** @enum {string} */
+            status: "active" | "paused" | "archived";
+            /** Format: date-time */
+            switch_at?: string;
+            tags: string[];
+            targets?: components["schemas"]["TrackedLinkTarget"][];
+            title: string;
+        };
+        TrackedLinkCreateInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/TrackedLinkCreateInputBody.json
+             */
+            readonly $schema?: string;
+            links: components["schemas"]["TrackedLinkInput"][];
+            /** @description Stable ID for safe retries */
+            request_id: string;
+        };
+        TrackedLinkCreateOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/TrackedLinkCreateOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Created links in request order */
+            links: components["schemas"]["TrackedLink"][];
+        };
+        TrackedLinkInput: {
+            campaign?: string;
+            /** @description Public HTTP or HTTPS URL, kept exactly as given */
+            destination: string;
+            /** @description Active hostname. Defaults to the Workspace default when creating */
+            domain?: string;
+            /** @description RFC 3339 time after which the link stops redirecting */
+            expires_at?: string;
+            /** @description Destination used from switch_at */
+            next_destination?: string;
+            /**
+             * @description Where the link is created. Defaults to standalone. Fixed after creation; omit it when updating
+             * @enum {string}
+             */
+            origin?: "standalone" | "post";
+            /** @description Custom path on the Workspace's own domain. Generated when omitted */
+            slug?: string;
+            /** @description RFC 3339 time when next_destination takes over */
+            switch_at?: string;
+            tags?: string[];
+            /** @description Two or more weighted destinations. Omit for a single destination */
+            targets?: components["schemas"]["TrackedLinkTarget"][];
+            title?: string;
+        };
+        TrackedLinkLibrary: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/TrackedLinkLibrary.json
+             */
+            readonly $schema?: string;
+            can_administer: boolean;
+            /** @description CNAME target for a branded domain. Empty when the installation has none */
+            cname: string;
+            /** @description Hostname for new links. Empty when none is ready */
+            default_domain: string;
+            /**
+             * Format: int64
+             * @description Active and pending branded domains per Workspace. 0 means unlimited
+             */
+            domain_limit: number;
+            domains: components["schemas"]["LinkDomain"][];
+            /**
+             * Format: int64
+             * @description Links this Workspace can create per UTC month. 0 means unlimited
+             */
+            limit: number;
+            links: components["schemas"]["TrackedLink"][];
+            /**
+             * Format: int64
+             * @description Links matching the search
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description Links created this UTC month
+             */
+            used: number;
+        };
+        TrackedLinkQROutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/TrackedLinkQROutputBody.json
+             */
+            readonly $schema?: string;
+            data_url: string;
+        };
+        TrackedLinkReport: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/TrackedLinkReport.json
+             */
+            readonly $schema?: string;
+            breakdowns: components["schemas"]["LinkBreakdown"][];
+            /** Format: int64 */
+            clicks: number;
+            daily: components["schemas"]["LinkDay"][];
+            /** Format: int64 */
+            days: number;
+            has_attributable_links?: boolean;
+            links: components["schemas"]["TrackedLink"][];
+            network: components["schemas"]["LinkNetworkResult"][];
+            partial: boolean;
+            placements: components["schemas"]["LinkPlacement"][];
+            /** Format: date-time */
+            updated_at: string;
+            versions?: components["schemas"]["LinkVersion"][];
+        };
+        TrackedLinkTarget: {
+            /** @description Public HTTP or HTTPS destination */
+            url: string;
+            /**
+             * Format: int64
+             * @description Relative share of clicks, 1 to 100
+             */
+            weight: number;
+        };
+        TrackedLinkUpdate: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/TrackedLinkUpdate.json
+             */
+            readonly $schema?: string;
+            campaign?: string;
+            /** @description Public HTTP or HTTPS URL, kept exactly as given */
+            destination: string;
+            /** @description Active hostname. Defaults to the Workspace default when creating */
+            domain?: string;
+            /** @description RFC 3339 time after which the link stops redirecting */
+            expires_at?: string;
+            /** @description Destination used from switch_at */
+            next_destination?: string;
+            /**
+             * @description Where the link is created. Defaults to standalone. Fixed after creation; omit it when updating
+             * @enum {string}
+             */
+            origin?: "standalone" | "post";
+            /**
+             * Format: int64
+             * @description Revision the edit was based on
+             */
+            revision: number;
+            /** @description Custom path on the Workspace's own domain. Generated when omitted */
+            slug?: string;
+            /** @enum {string} */
+            status: "active" | "paused" | "archived";
+            /** @description RFC 3339 time when next_destination takes over */
+            switch_at?: string;
+            tags?: string[];
+            /** @description Two or more weighted destinations. Omit for a single destination */
+            targets?: components["schemas"]["TrackedLinkTarget"][];
+            title?: string;
         };
         TranscriptSource: {
             /** Format: int64 */
@@ -18635,6 +19420,7 @@ export interface components {
         VoiceExample: {
             body: string;
             platform?: string;
+            why_it_fits?: string;
         };
         VoiceProfile: {
             /**
@@ -18924,7 +19710,7 @@ export interface components {
                 [key: string]: components["schemas"]["WorkflowValue"];
             };
             /** @enum {string} */
-            kind: "create_draft" | "build_draft" | "approval" | "schedule" | "reply" | "comment_reply" | "private_comment_reply" | "comment_handoff" | "wait" | "condition" | "metrics" | "http_request" | "code" | "ai_text" | "ai_decision" | "set_fields" | "text" | "parse_json" | "list_filter" | "list_sort" | "list_limit" | "merge" | "date" | "tracking_link" | "read_feed";
+            kind: "create_draft" | "build_draft" | "approval" | "schedule" | "reply" | "comment_reply" | "private_comment_reply" | "comment_handoff" | "wait" | "condition" | "metrics" | "http_request" | "code" | "ai_text" | "ai_decision" | "set_fields" | "text" | "parse_json" | "list_filter" | "list_sort" | "list_limit" | "merge" | "date" | "tracking_link" | "create_tracked_link" | "link_report" | "read_feed";
             name: string;
             then?: components["schemas"]["WorkflowStep"][] | null;
         };
@@ -19243,6 +20029,91 @@ export interface components {
             /** @enum {string} */
             event_type: "dm.received" | "dm.sent";
             workspace_id: string;
+        };
+        ZernioCompleteInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ZernioCompleteInputBody.json
+             */
+            readonly $schema?: string;
+            /** Format: uuid */
+            state: string;
+        };
+        ZernioConfigureInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ZernioConfigureInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Omit to use the server key or existing workspace key. */
+            api_key?: string;
+            /** @description Networks available for new sign-ins. An empty list turns off new connections. */
+            platforms: string[];
+            /** @description Select an accessible profile, or omit to create a dedicated profile on first setup. */
+            profile_id?: string;
+            workspace_id: string;
+        };
+        ZernioConnectInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ZernioConnectInputBody.json
+             */
+            readonly $schema?: string;
+            /** @enum {string} */
+            login_method?: "instagram_login" | "facebook_login";
+            platform: string;
+            workspace_id: string;
+        };
+        ZernioConnectOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ZernioConnectOutputBody.json
+             */
+            readonly $schema?: string;
+            auth_url: string;
+        };
+        ZernioProfile: {
+            id: string;
+            name: string;
+        };
+        ZernioProfilesInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ZernioProfilesInputBody.json
+             */
+            readonly $schema?: string;
+            api_key?: string;
+            workspace_id: string;
+        };
+        ZernioProfilesOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ZernioProfilesOutputBody.json
+             */
+            readonly $schema?: string;
+            profiles: components["schemas"]["ZernioProfile"][];
+        };
+        ZernioSettings: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ZernioSettings.json
+             */
+            readonly $schema?: string;
+            configured: boolean;
+            enabled_platforms: string[];
+            /** @description Choose one of the workspace's previously connected profiles before enabling sign-in. */
+            existing_profile_required?: boolean;
+            platforms: string[];
+            profile_id?: string;
+            profile_name?: string;
+            server_key: boolean;
         };
     };
     responses: never;
@@ -20224,6 +21095,84 @@ export interface operations {
             };
         };
     };
+    "connect-slack-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlackChannelInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountConnectionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "issue-telegram-connection-code": {
         parameters: {
             query?: never;
@@ -20359,6 +21308,467 @@ export interface operations {
             };
         };
     };
+    "get-zernio-settings": {
+        parameters: {
+            query: {
+                workspace_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZernioSettings"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "configure-zernio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZernioConfigureInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "disconnect-zernio": {
+        parameters: {
+            query: {
+                workspace_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "complete-zernio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZernioCompleteInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountConnectionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "connect-zernio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZernioConnectInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZernioConnectOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-zernio-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZernioProfilesInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZernioProfilesOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "disconnect-account": {
         parameters: {
             query?: never;
@@ -20376,6 +21786,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
             };
             /** @description Not Found */
             404: {
@@ -29019,6 +30438,8 @@ export interface operations {
                 /** @description Match comment, mention or review text and author name or handle, ignoring case */
                 search?: string;
                 unread_only?: boolean;
+                /** @description Only items flagged for follow-up */
+                follow_up_only?: boolean;
                 archived?: boolean;
                 limit?: number;
                 offset?: number;
@@ -41625,6 +43046,818 @@ export interface operations {
             };
         };
     };
+    "list-scratchpad": {
+        parameters: {
+            query: {
+                workspace_id: string;
+                search?: string;
+                /** @description Inclusive start date YYYY-MM-DD */
+                planned_from?: string;
+                /** @description Inclusive end date YYYY-MM-DD */
+                planned_to?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-scratchpad-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScratchpadInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadItem"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "link-scratchpad-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Existing draft post ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkScratchpadDraftInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadItem"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "plan-scratchpad": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanScratchpadInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "suggest-scratchpad-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestScratchpadDraftInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestScratchpadDraftOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-scratchpad-item": {
+        parameters: {
+            query: {
+                workspace_id: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadItem"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-scratchpad-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScratchpadInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadItem"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-scratchpad-item": {
+        parameters: {
+            query: {
+                workspace_id: string;
+                expected_revision: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-scratchpad-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateScratchpadDraftInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScratchpadItem"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-screenshot-template-designs": {
         parameters: {
             query: {
@@ -49585,6 +51818,454 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceTeamOutputBody"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-tracked-links": {
+        parameters: {
+            query?: {
+                /** @description Match title, campaign, tag, destination or short URL */
+                q?: string;
+                /** @description Only links created in the library, API or imports (standalone) or in the post composer (post) */
+                origin?: "standalone" | "post";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackedLinkLibrary"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-tracked-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackedLinkCreateInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackedLinkCreateOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "manage-link-domain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkDomainManageInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkDomain"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-link-report": {
+        parameters: {
+            query?: {
+                link_id?: string;
+                publication_id?: string;
+                /** @description 7, 30, 90 or 365 calendar days. Daily totals only beyond 30 days. */
+                days?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackedLinkReport"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-tracked-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackedLinkUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackedLink"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-tracked-link-qr": {
+        parameters: {
+            query?: {
+                format?: "png" | "svg";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackedLinkQROutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
                 };
             };
             /** @description Forbidden */
