@@ -143,12 +143,18 @@ test.describe("approver review", () => {
 
     await authenticatePage(page, fixture.ownerToken);
     await page.goto(`/publications/${post.id}?workspace_id=${fixture.workspaceID}`);
-    await page.getByRole("button", { name: "Post settings", exact: true }).first().click();
-    await page.getByRole("button", { name: "Send to client", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Client review" });
-    await expect(dialog).toContainText(fixture.approver.email);
-    await dialog.getByRole("button", { name: "Send to client", exact: true }).click();
-    await expect(dialog.getByText("Awaiting client approval", { exact: true })).toBeVisible();
+    // Teapot: the composer sends for approval from its action bar, and the dialog names the
+    // client without showing e-mail addresses. The only client is preselected, so the send
+    // button is ready without choosing one.
+    await page.getByRole("button", { name: "Send for approval", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Send for approval", exact: true });
+    await expect(dialog.getByRole("button", { name: "Choose a client" })).toHaveCount(0);
+    await expect(dialog).not.toContainText(fixture.approver.email);
+    await dialog.getByRole("button", { name: "Send for approval", exact: true }).click();
+    await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();
+    await expect
+      .poll(() => execute(`SELECT review_state FROM publications WHERE id='${post.id}';`))
+      .toBe("pending");
 
     const approver = await approverPage(browser, testInfo, fixture.approver.token);
     await approver.goto(`/review?workspace_id=${fixture.workspaceID}`);
