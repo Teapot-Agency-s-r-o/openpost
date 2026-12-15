@@ -1055,17 +1055,17 @@
 
 	async function onDrop(event: DragEvent, day: CalendarDay, hour?: number) {
 		event.preventDefault();
-		if (!draggingKey) {
-			if (
-				!draftDrag.current ||
-				event.dataTransfer?.getData(DRAFT_DRAG_TYPE) !== draftDrag.current.id
-			)
-				return;
+		if (
+			!draggingKey &&
+			draftDrag.current &&
+			event.dataTransfer?.getData(DRAFT_DRAG_TYPE) === draftDrag.current.id
+		) {
 			dropTargetKey = '';
 			await planSidebarDraft(day, '');
 			return;
 		}
 		const key = event.dataTransfer?.getData('text/plain') || draggingKey;
+		if (!key) return;
 		const item =
 			allItems.find((candidate) => candidate.key === key) ??
 			undatedItems.find((candidate) => candidate.key === key);
@@ -2621,7 +2621,7 @@
 											ondragleave={() => onDragLeave(day)}
 											ondrop={(event) => onDrop(event, day)}
 										>
-											<div class="mb-1 flex h-6 items-center">
+											<div class="mb-1 flex min-h-6 shrink-0 items-center">
 												<button
 													type="button"
 													class={cn(
@@ -2657,7 +2657,7 @@
 												{/if}
 											</div>
 
-											<div class="min-h-0 flex-1 space-y-1 overflow-hidden">
+											<div class={cn('space-y-1', previewsShown ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0')}>
 												{#each dayItems.slice(0, visibleLimit) as item (item.key)}
 													{#if previewsShown}
 														<button
@@ -2889,7 +2889,7 @@
 														role="group"
 														aria-label={`${formatAgendaDate(day.date)} ${formatClockHour(hour)}`}
 														class={cn(
-															'week-hour relative h-20 border-e border-b last:border-e-0',
+															'week-hour relative h-20 border-e border-b last:border-e-0 pointer-coarse:h-[6.25rem]',
 															day.today && 'bg-primary/[0.025]',
 															dropTargetKey === day.key && 'bg-primary/10'
 														)}
@@ -3284,7 +3284,7 @@
 		max-height: none;
 	}
 	.month-shell.previews .month-grid {
-		grid-template-rows: repeat(6, minmax(17rem, 1fr));
+		grid-template-rows: repeat(6, minmax(19rem, 1fr));
 	}
 
 	.month-shell {
