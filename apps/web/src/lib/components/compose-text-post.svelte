@@ -115,6 +115,7 @@
 	import ComposerMediaActions from './composer-media-actions.svelte';
 	import PasteUploadList from './paste-upload-list.svelte';
 	import SaveIndicator from './save-indicator.svelte';
+	import { DraftCheck, draftIssues } from './compose/preflight.svelte';
 	import ComposerValidationMenu from './composer-validation-menu.svelte';
 	import InlineNotice from './inline-notice.svelte';
 	import DestinationNoticeList from './destination-notice-list.svelte';
@@ -715,6 +716,10 @@
 	let mediaPickerInitialMode = $state<'upload' | 'meme'>('upload');
 	let validationIssues = $state<ValidationIssue[]>([]);
 	let settingsDialogOpen = $state(false);
+	let initialSetting = $state('');
+	$effect(() => {
+		if (!settingsDialogOpen) initialSetting = '';
+	});
 	let settingsAccountId = $state('');
 
 	const capabilityResolver = new ComposerCapabilityResolver(composer);
@@ -1042,7 +1047,25 @@
 	const firstGlobalError = $derived(
 		globalIssues.find((issue) => issue.severity === 'error') ?? null
 	);
-	const visibleGlobalIssues = $derived(hasContent ? globalIssues : []);
+	const draftCheck = new DraftCheck(() =>
+		JSON.stringify([workspaceCtx.currentWorkspace?.id, getSaveSnapshot()])
+	);
+	const visibleGlobalIssues = $derived(
+		hasContent ? [...globalIssues, ...draftIssues(draftCheck.result, validationDestinations)] : []
+	);
+	function checkDraft() {
+		return draftCheck.run(async (signal) => {
+			const draft = publicationPayload(publicationId || `publication-draft:${posts[0].key}`);
+			const body = publicationId
+				? { draft, publication_id: publicationId, expected_revision: revision }
+				: { draft };
+			const { data } = await client.POST('/publications/preflight', {
+				signal,
+				body
+			});
+			return data;
+		});
+	}
 	const accountIssues = $derived.by(() =>
 		Object.fromEntries(
 			selectedAccounts
@@ -2302,7 +2325,29 @@
 		return -1;
 	}
 
+	let pendingTextFocus = $state<{ accountId: string; key: string }>();
+
+	function focusIssueTarget(target: HTMLElement | null) {
+		target?.scrollIntoView({
+			block: 'center',
+			behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+		});
+		target?.focus({ preventScroll: true });
+	}
+
+	// A destination preview loads asynchronously. Its editor can mount after the tab switch.
+	function focusMountedText(node: HTMLElement, key: string) {
+		const request = pendingTextFocus;
+		if (!request || request.key !== key || request.accountId !== activeVariantAccountId) return;
+		void tick().then(() => {
+			if (!node.isConnected || pendingTextFocus !== request) return;
+			pendingTextFocus = undefined;
+			focusIssueTarget(node.querySelector<HTMLElement>('[role="textbox"]'));
+		});
+	}
+
 	async function focusComposerIssue(issue: ComposerIssue) {
+		pendingTextFocus = undefined;
 		if (issue.mediaId) composerMedia.previewMediaOpen = true;
 
 		const postIndex = composerIssuePostIndex(issue);
@@ -2319,10 +2364,16 @@
 			issue.field ?? ''
 		);
 		if (account && destinationSetting) {
+			initialSetting = destinationSetting.key;
 			activeVariantAccountId = account.id;
 			capabilityResolver.openDestinationSettings(account);
 		} else if (account && targetsTextField && postIndex >= 0) {
-			activeVariantAccountId = variants.has(account.id) ? account.id : null;
+			activeVariantAccountId =
+				issue.field === 'text' || variants.has(account.id) ? account.id : null;
+			if (activeVariantAccountId) {
+				pendingTextFocus = { accountId: account.id, key: posts[postIndex].key };
+				return;
+			}
 		} else if (account) {
 			activeVariantAccountId = account.id;
 		}
@@ -2330,7 +2381,10 @@
 		await tick();
 		let target: HTMLElement | null = null;
 		if (destinationSetting) {
-			target = document.getElementById(`destination-setting-${destinationSetting.key}`);
+			// The lazy settings dialog owns focus once its fields mount.
+			return;
+		} else if (account && issue.field === 'media' && !issue.mediaId) {
+			target = document.getElementById('composer-variant-add-media');
 		} else if (issue.mediaId) {
 			target = document.querySelector<HTMLElement>(
 				`${composerMedia.previewMediaOpen && activeVariantAccountId ? '[data-testid="composer-media-editor"] ' : ''}[data-composer-media-id="${CSS.escape(issue.mediaId)}"]`
@@ -2340,11 +2394,7 @@
 		} else if (account) {
 			target = document.getElementById(`composer-destination-${account.id}`);
 		}
-		target?.scrollIntoView({
-			block: 'center',
-			behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
-		});
-		target?.focus({ preventScroll: true });
+		focusIssueTarget(target);
 	}
 
 	function firstValidationIssue(): ComposerIssue | null {
@@ -5324,6 +5374,7 @@
 		{@const index = posts.findIndex((item) => item.key === post.key)}
 		<div
 			class="min-w-0"
+			{@attach (node) => focusMountedText(node, post.key)}
 			role="region"
 			aria-label={m.compose_drop_zone({ number: index + 1 })}
 			onfocusin={() => setActivePost(index)}
@@ -5497,6 +5548,8 @@
 	{#if accounts.length > 0}
 		<ComposerValidationMenu
 			issues={visibleGlobalIssues}
+			check={draftCheck}
+			onCheck={hasContent && selectedAccounts.length ? checkDraft : undefined}
 			onSelect={focusComposerIssue}
 			onShorten={textShortening.shortenFromIssue}
 			shorteningIssueId={textShortening.shorteningKey}
@@ -6169,6 +6222,7 @@
 													<Button
 														variant="ghost"
 														size="sm"
+														id="composer-variant-add-media"
 														class="min-h-11 gap-1.5 md:min-h-8 [@media(pointer:coarse)]:min-h-11"
 														disabled={!!mediaBlockedReason}
 														onclick={() => openMediaPicker(activePostIndex)}
@@ -6908,6 +6962,7 @@
 	{#await import('./destination-settings-dialog.svelte') then { default: DestinationSettingsDialog }}
 		<DestinationSettingsDialog
 			bind:open={settingsDialogOpen}
+			{initialSetting}
 			textCardSavedPreview={settingsAccount ? savedCardPreviews[settingsAccount.id] : undefined}
 			textCardText={settingsAccount
 				? authoredPreviewForAccount(settingsAccount)
@@ -6997,7 +7052,14 @@
 				}
 			}}
 			onRetry={() => {
-				if (settingsAccount) void capabilityResolver.loadDestinationOptions(settingsAccount, true);
+				if (
+					settingsAccount?.publishing_backend === 'zernio' &&
+					settingsAccount.platform === 'tiktok'
+				) {
+					void capabilityResolver.resolveCapabilities();
+				} else if (settingsAccount) {
+					void capabilityResolver.loadDestinationOptions(settingsAccount, true);
+				}
 			}}
 			onFileChange={uploadDestinationSettingFile}
 			onEditCover={editorHandoff.editDestinationCover}
