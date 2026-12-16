@@ -853,6 +853,16 @@
 		return Boolean(workspaces.find((workspace) => workspace.id === workspaceId)?.can_edit);
 	}
 
+	/** A dated draft is a plan: its tooltip says it is not scheduled. */
+	function tentativeTitle(item: CalendarItem) {
+		return [
+			formatTime(item.occursAt),
+			itemCardLabel(item),
+			m.calendar_status_draft(),
+			item.workspaceName
+		].join(' · ');
+	}
+
 	function itemCardLabel(item: CalendarItem) {
 		return [
 			m.calendar_publication_card({ title: item.title }),
@@ -2535,6 +2545,9 @@
 											'flex w-full items-start gap-3 py-4 text-start transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
 											highlightId === item.id && 'ring-2 ring-primary ring-inset'
 										)}
+										aria-label={item.tentative && item.overview === 'draft'
+											? `${formatTime(item.occursAt)} ${item.title} ${m.calendar_status_draft()}`
+											: undefined}
 										onclick={() => openItem(item)}
 									>
 										<time
@@ -2665,6 +2678,7 @@
 															draggable={item.movable}
 															data-calendar-item
 																data-calendar-tentative={item.tentative ? '' : undefined}
+																title={item.tentative ? tentativeTitle(item) : undefined}
 															data-status={item.overview}
 															data-testid="calendar-card"
 															data-highlighted={highlightId === item.id ? item.id : undefined}
@@ -2681,7 +2695,8 @@
 															ondragend={onDragEnd}
 															onclick={() => openItem(item)}
 														>
-															{@render previewCard(item)}
+															<!-- A drag starts from a child: a press on the bare button padding or gap never does. -->
+<span class="relative flex w-full min-w-0 flex-col gap-1 select-none">{@render previewCard(item)}<span class="absolute inset-0" aria-hidden="true"></span></span>
 														</button>
 													{:else}
 														<button
@@ -2689,6 +2704,7 @@
 															draggable={item.movable}
 															data-calendar-item
 																data-calendar-tentative={item.tentative ? '' : undefined}
+																title={item.tentative ? tentativeTitle(item) : undefined}
 															data-status={item.overview}
 															data-testid="calendar-row"
 															data-highlighted={highlightId === item.id ? item.id : undefined}
@@ -2791,6 +2807,7 @@
 													draggable={item.movable}
 													data-calendar-item
 																data-calendar-tentative={item.tentative ? '' : undefined}
+																title={item.tentative ? tentativeTitle(item) : undefined}
 													data-status={item.overview}
 													data-testid="calendar-card"
 													data-highlighted={highlightId === item.id ? item.id : undefined}
@@ -2807,7 +2824,8 @@
 													ondragend={onDragEnd}
 													onclick={() => openItem(item)}
 												>
-													{@render previewCard(item, true)}
+													<!-- A drag starts from a child: a press on the bare button padding or gap never does. -->
+<span class="relative flex w-full min-w-0 flex-col gap-1.5 select-none">{@render previewCard(item, true)}<span class="absolute inset-0" aria-hidden="true"></span></span>
 												</button>
 											{/each}
 										</div>
