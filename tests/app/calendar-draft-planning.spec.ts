@@ -62,14 +62,28 @@ test.describe("calendar draft planning", () => {
         animations: "disabled",
       });
     // Move the planned chip, then use the sidebar again with its new revision.
-    await page
+    // Teapot's month cards carry a preview; locator.dragTo does not start an HTML drag from
+    // them in Chrome, while a real pointer press-and-move does.
+    const plannedCard = await page
       .locator('[data-calendar-day="2054-10-07"] [data-calendar-tentative]')
-      .dragTo(page.locator('[data-calendar-day="2054-10-08"]'));
+      .boundingBox();
+    const nextDay = await page.locator('[data-calendar-day="2054-10-08"]').boundingBox();
+    if (!plannedCard || !nextDay) throw new Error("calendar card or day is not visible");
+    await page.mouse.move(plannedCard.x + plannedCard.width / 2, plannedCard.y + plannedCard.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(nextDay.x + nextDay.width / 2, nextDay.y + nextDay.height / 2, {
+      steps: 5,
+    });
+    await page.mouse.up();
     await expect
       .poll(async () => (await readPublication(request, auth.token, undated.id)).scheduled_at)
       .toMatch(/^2054-10-08T09:00/);
 
-    // Drop on a week slot to change the day and the hour.
+    // Drop on a week slot to change the day and the hour. Teapot's week view stacks preview
+    // cards per day; the hourly slots are the compact view without previews.
+    await page.getByTestId("calendar-menu").click();
+    await page.getByRole("menuitemcheckbox", { name: "Post previews" }).click();
+    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Week", exact: true }).click();
     const slot = page.getByRole("button", { name: /^Create post 2054-10-01 / }).nth(14);
     await slot.scrollIntoViewIfNeeded();
