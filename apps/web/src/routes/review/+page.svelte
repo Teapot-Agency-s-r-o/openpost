@@ -222,7 +222,7 @@
 								disabled={busy}
 							/></label
 						>
-						<div class="flex flex-wrap gap-2 lg:grid" style="--dither-button-opacity: 0">
+						<div class="flex flex-wrap gap-2 lg:grid">
 							<Button
 								class="min-h-11 sm:min-h-9"
 								onclick={() => void decide(review, 'approved')}

@@ -124,6 +124,19 @@ test.describe("approver review", () => {
 
     await authenticatePage(page, fixture.ownerToken);
     await page.goto(`/publications?tab=rejected&workspace_id=${fixture.workspaceID}`);
+    const newPost = page.getByTestId("sidebar-new-post");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect
+        .poll(() => newPost.evaluate((el) => el.closest("[data-theme-scheme]")?.getAttribute("data-theme-scheme")))
+        .toBe(colorScheme);
+      await newPost.hover();
+      expect(await newPost.evaluate((el) => getComputedStyle(el, "::before").opacity)).toBe("0");
+    }
+    await testInfo.attach("sidebar-new-post-no-raster", {
+      body: await newPost.screenshot({ animations: "disabled" }),
+      contentType: "image/png",
+    });
     await expect(
       page.getByTestId("publication-list").getByText("Post rejected", { exact: true }),
     ).toBeVisible();

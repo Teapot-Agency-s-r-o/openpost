@@ -15,7 +15,7 @@
 			</Button>
 		{/snippet}
 	</Dialog.Trigger>
-	<Dialog.Content class="sm:max-w-md" style="--dither-button-opacity: 0">
+	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
 			<Dialog.Title>{m.review_reject()}</Dialog.Title>
 			<Dialog.Description>{m.review_reject_description()}</Dialog.Description>

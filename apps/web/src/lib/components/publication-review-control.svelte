@@ -243,7 +243,6 @@
 		type="button"
 		variant="outline"
 		size="sm"
-		style="--dither-button-opacity: 0"
 		class={toolbar
 			? 'min-h-11 max-md:px-2 max-md:text-xs max-md:leading-tight max-md:whitespace-normal md:min-h-8 [@media(pointer:coarse)]:min-h-11'
 			: undefined}
@@ -261,10 +260,7 @@
 	{/if}
 {/if}
 <Dialog.Root bind:open>
-	<Dialog.Content
-		class="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-2xl"
-		style="--dither-button-opacity: 0"
-	>
+	<Dialog.Content class="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-2xl">
 		<Dialog.Header
 			><Dialog.Title
 				>{sendIntent ? m.compose_send_for_approval() : m.common_client_review()}</Dialog.Title
@@ -305,7 +301,7 @@
 							disabled={busy}
 						/></label
 					>
-					<div class="flex flex-wrap gap-2" style="--dither-button-opacity: 0">
+					<div class="flex flex-wrap gap-2">
 						<Button
 							onclick={() => void decide('approved')}
 							disabled={busy ||
