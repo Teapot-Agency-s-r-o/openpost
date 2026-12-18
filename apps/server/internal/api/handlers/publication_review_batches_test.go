@@ -121,6 +121,42 @@ func outcomesByReview(body PublicationReviewApprovalsBody) map[string]string {
 	return outcomes
 }
 
+func TestClientRejectionStopsPublicationAndKeepsReviewHistory(t *testing.T) {
+	f := newReviewInboxFixture(t)
+	ctx := t.Context()
+	post := f.createPost(t, "Post the client does not want published")
+	review := f.sendReview(t, post.ID, "client-1")
+	path := "/api/v1/publications/" + post.ID + "/reviews/" + review.ID
+	body := map[string]any{"expected_epoch": review.Epoch, "decision": "rejected", "feedback": "Do not publish this."}
+	_, err := f.srv.db.NewInsert().Model(&models.Job{
+		ID: "pending-rejected-publication", Type: jobTypePublishPublication, ScopeID: post.ID,
+		Status: jobStatusPending, RunAt: time.Now().UTC().Add(time.Hour),
+	}).Exec(ctx)
+	require.NoError(t, err)
+
+	forbidden := publicationApplicationRequest(ctx, t, f.otherClient, http.MethodPut, path, body)
+	require.Equal(t, http.StatusForbidden, forbidden.Code, forbidden.Body.String())
+	for range 2 {
+		response := publicationApplicationRequest(ctx, t, f.client, http.MethodPut, path, body)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	}
+
+	var stored models.PublicationReview
+	require.NoError(t, f.srv.db.NewSelect().Model(&stored).Where("id = ?", review.ID).Scan(ctx))
+	require.Equal(t, "rejected", stored.Decision)
+	require.Equal(t, "Do not publish this.", stored.Feedback)
+	require.Equal(t, 0, f.count(t, (*models.Job)(nil), "id = ?", "pending-rejected-publication"))
+
+	updated, err := f.h.publicationApplication().Get(ctx, "user-1", post.ID)
+	require.NoError(t, err)
+	require.Equal(t, "rejected", updated.ReviewState)
+	require.Empty(t, updated.ScheduledAt)
+	require.ErrorIs(t, publicationauth.RequireReview(ctx, f.srv.db, post.ID), publicationauth.ErrReviewRequired)
+
+	resend := publicationApplicationRequest(ctx, t, f.editor, http.MethodPost, "/api/v1/publications/"+post.ID+"/reviews", map[string]any{"expected_revision": updated.Revision, "reviewer_id": "client-1", "note": ""})
+	require.Equal(t, http.StatusConflict, resend.Code, resend.Body.String())
+}
+
 func TestReviewApproveAllLeavesAPostEditedAfterSendingBlocked(t *testing.T) {
 	f := newReviewInboxFixture(t)
 	kept := f.createPost(t, "Kept as sent")

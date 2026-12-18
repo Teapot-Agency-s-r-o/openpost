@@ -14,6 +14,7 @@ export function calendarRowClass(status: OverviewStatus): string {
 		case 'approved':
 			return 'border-success-foreground/20 bg-success text-success-foreground hover:brightness-95';
 		case 'changes':
+		case 'rejected':
 			return 'border-action-destructive-foreground/20 bg-action-destructive text-action-destructive-foreground hover:brightness-95';
 		case 'scheduled':
 			return 'border-info-foreground/20 bg-info text-info-foreground hover:brightness-95';
@@ -33,6 +34,7 @@ export function calendarCardClass(status: OverviewStatus): string {
 		pending: 'border-s-warning-foreground/60',
 		approved: 'border-s-success-foreground/60',
 		changes: 'border-s-action-destructive',
+		rejected: 'border-s-action-destructive',
 		scheduled: 'border-s-info-foreground/60',
 		published: 'border-s-foreground',
 		failed: 'border-s-action-destructive'

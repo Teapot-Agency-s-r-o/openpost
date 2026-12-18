@@ -103,9 +103,9 @@ func validatePublicationListInput(input *ListPublicationsInput) (int, *timestamp
 	}
 	for _, state := range splitPublicationListValues(input.ReviewState) {
 		switch state {
-		case "none", "pending", "approved", "changes_requested", "needs_review":
+		case "none", "pending", "approved", "changes_requested", "rejected", "needs_review":
 		default:
-			return 0, nil, publicationListRange{}, huma.Error400BadRequest("review_state must list none, pending, approved, changes_requested or needs_review")
+			return 0, nil, publicationListRange{}, huma.Error400BadRequest("review_state must list none, pending, approved, changes_requested, rejected or needs_review")
 		}
 	}
 	cursorValue := strings.TrimSpace(input.Cursor)

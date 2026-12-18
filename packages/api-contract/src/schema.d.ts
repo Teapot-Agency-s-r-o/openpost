@@ -5631,7 +5631,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Approve a submitted version or request changes */
+        /** Approve, reject, or request changes to a submitted version */
         put: operations["decide-publication-review"];
         post?: never;
         delete?: never;
@@ -15355,7 +15355,7 @@ export interface components {
             review_epoch?: number;
             review_id?: string;
             /** @enum {string} */
-            review_state?: "pending" | "approved" | "changes_requested" | "needs_review";
+            review_state?: "pending" | "approved" | "changes_requested" | "rejected" | "needs_review";
             /** Format: int64 */
             revision: number;
             scheduled_at?: string;
@@ -15440,7 +15440,7 @@ export interface components {
              */
             readonly $schema?: string;
             /** @enum {string} */
-            decision: "approved" | "changes_requested";
+            decision: "approved" | "changes_requested" | "rejected";
             /** Format: int64 */
             expected_epoch: number;
             feedback: string;
@@ -41339,7 +41339,7 @@ export interface operations {
                 platform?: string;
                 /** @description Optional comma-separated social account IDs; keeps posts with a destination on any of them */
                 social_account_ids?: string;
-                /** @description Optional comma-separated review states: none, pending, approved, changes_requested, needs_review */
+                /** @description Optional comma-separated review states: none, pending, approved, changes_requested, rejected, needs_review */
                 review_state?: string;
                 /** @description Case-insensitive title or source-text search */
                 search?: string;

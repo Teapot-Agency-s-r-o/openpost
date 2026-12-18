@@ -20,7 +20,7 @@ type PostReviewFacts struct {
 
 func NewPostReviewOutcome(facts PostReviewFacts) (Outcome, error) {
 	switch facts.State {
-	case "pending", "approved", "changes_requested":
+	case "pending", "approved", "changes_requested", "rejected":
 	default:
 		return nil, ErrInvalidOutcome
 	}
@@ -68,6 +68,11 @@ func materializePostReview(value semanticOutcome) (createInput, error) {
 	if state == "changes_requested" {
 		input.Title = "Client requested changes"
 		input.Body = "Read the feedback and send a revised version for review."
+		input.Href = "/publications/" + url.PathEscape(id) + "?workspace_id=" + url.QueryEscape(value.workspaceID)
+	}
+	if state == "rejected" {
+		input.Title = "Client rejected the post"
+		input.Body = "The post will not be published."
 		input.Href = "/publications/" + url.PathEscape(id) + "?workspace_id=" + url.QueryEscape(value.workspaceID)
 	}
 	input.Actions = []models.NotificationAction{{Label: "Review post", Href: input.Href, Kind: "primary"}}

@@ -45,13 +45,7 @@
 				? m.comm_placeholder_client()
 				: m.comm_placeholder_internal()
 	);
-	const hint = $derived(
-		clientOnly
-			? m.comm_hint_approver()
-			: active === 'client'
-				? m.comm_hint_client()
-				: m.comm_hint_internal()
-	);
+	const hint = $derived(active === 'client' ? m.comm_hint_client() : m.comm_hint_internal());
 
 	function stamp(value: string) {
 		return new Intl.DateTimeFormat(getLocaleTag(), {
@@ -112,10 +106,10 @@
 				>
 			</TabsList>
 		</Tabs>
+		<p class="rounded-lg bg-muted/60 p-2.5 text-xs text-muted-foreground" data-testid="comm-hint">
+			{hint}
+		</p>
 	{/if}
-	<p class="rounded-lg bg-muted/60 p-2.5 text-xs text-muted-foreground" data-testid="comm-hint">
-		{hint}
-	</p>
 	{#if !publicationId}
 		<p class="text-sm text-muted-foreground" data-testid="comm-unsaved">{m.comm_unsaved()}</p>
 	{:else}

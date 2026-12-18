@@ -8,7 +8,11 @@ export const BATCH_REVIEW_LIMIT = 20;
  * already waiting on a client is not sent again.
  */
 export function canSendForReview(publication: { status: string; review_state?: string }) {
-	return publication.status === 'draft' && publication.review_state !== 'pending';
+	return (
+		publication.status === 'draft' &&
+		publication.review_state !== 'pending' &&
+		publication.review_state !== 'rejected'
+	);
 }
 
 export function batchReviewSendable(count: number) {
@@ -16,7 +20,10 @@ export function batchReviewSendable(count: number) {
 }
 
 /** The parts of a rejected batch review response that name the post behind the rejection. */
-export type BatchReviewProblem = { detail?: string; conflict?: { aggregate_id?: string } };
+export type BatchReviewProblem = {
+	detail?: string;
+	conflict?: { aggregate_id?: string };
+};
 
 /**
  * Returns the selected post that blocked an all-or-nothing batch, read from a

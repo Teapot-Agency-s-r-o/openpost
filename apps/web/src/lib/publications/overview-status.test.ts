@@ -26,12 +26,16 @@ describe('overviewStatus', () => {
 		expect(overviewStatus({ status: 'draft', review_state: 'needs_review' })).toBe('pending');
 		expect(overviewStatus({ status: 'draft', review_state: 'approved' })).toBe('approved');
 		expect(overviewStatus({ status: 'draft', review_state: 'changes_requested' })).toBe('changes');
+		expect(overviewStatus({ status: 'draft', review_state: 'rejected' })).toBe('rejected');
 	});
 });
 
 describe('overviewStatusScope', () => {
 	it('asks the server for exactly the posts of each status', () => {
-		expect(overviewStatusScope('draft')).toEqual({ bucket: 'draft', reviewStates: ['none'] });
+		expect(overviewStatusScope('draft')).toEqual({
+			bucket: 'draft',
+			reviewStates: ['none']
+		});
 		expect(overviewStatusScope('pending')).toEqual({
 			bucket: 'draft',
 			reviewStates: ['pending', 'needs_review']
@@ -41,7 +45,7 @@ describe('overviewStatusScope', () => {
 	});
 
 	it('covers every status once', () => {
-		expect(new Set(overviewStatuses).size).toBe(7);
+		expect(new Set(overviewStatuses).size).toBe(8);
 		expect(overviewStatuses.filter(isDraftStatus)).toEqual([
 			'draft',
 			'pending',

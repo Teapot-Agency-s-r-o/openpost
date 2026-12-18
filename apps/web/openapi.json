@@ -18501,7 +18501,7 @@
 						"type": "string"
 					},
 					"review_state": {
-						"enum": ["pending", "approved", "changes_requested", "needs_review"],
+						"enum": ["pending", "approved", "changes_requested", "rejected", "needs_review"],
 						"type": "string"
 					},
 					"revision": {
@@ -18738,7 +18738,7 @@
 						"type": "string"
 					},
 					"decision": {
-						"enum": ["approved", "changes_requested"],
+						"enum": ["approved", "changes_requested", "rejected"],
 						"type": "string"
 					},
 					"expected_epoch": {
@@ -58475,12 +58475,12 @@
 						}
 					},
 					{
-						"description": "Optional comma-separated review states: none, pending, approved, changes_requested, needs_review",
+						"description": "Optional comma-separated review states: none, pending, approved, changes_requested, rejected, needs_review",
 						"explode": false,
 						"in": "query",
 						"name": "review_state",
 						"schema": {
-							"description": "Optional comma-separated review states: none, pending, approved, changes_requested, needs_review",
+							"description": "Optional comma-separated review states: none, pending, approved, changes_requested, rejected, needs_review",
 							"type": "string"
 						}
 					},
@@ -60660,7 +60660,7 @@
 						"description": "Internal Server Error"
 					}
 				},
-				"summary": "Approve a submitted version or request changes",
+				"summary": "Approve, reject, or request changes to a submitted version",
 				"tags": ["Publications"]
 			}
 		},

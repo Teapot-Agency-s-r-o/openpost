@@ -12,6 +12,7 @@ export type OverviewStatus =
 	| 'pending'
 	| 'approved'
 	| 'changes'
+	| 'rejected'
 	| 'scheduled'
 	| 'published'
 	| 'failed';
@@ -21,6 +22,7 @@ export const overviewStatuses: readonly OverviewStatus[] = [
 	'pending',
 	'approved',
 	'changes',
+	'rejected',
 	'scheduled',
 	'published',
 	'failed'
@@ -55,6 +57,8 @@ export function overviewStatus(publication: StatusSource): OverviewStatus {
 			return 'pending';
 		case 'approved':
 			return 'approved';
+		case 'rejected':
+			return 'rejected';
 		case 'changes_requested':
 			return 'changes';
 		default:
@@ -78,6 +82,8 @@ export function overviewStatusScope(status: OverviewStatus): OverviewStatusScope
 			return { bucket: 'draft', reviewStates: ['approved'] };
 		case 'changes':
 			return { bucket: 'draft', reviewStates: ['changes_requested'] };
+		case 'rejected':
+			return { bucket: 'draft', reviewStates: ['rejected'] };
 		default:
 			return { bucket: status };
 	}
@@ -100,6 +106,8 @@ export function overviewStatusLabel(status: OverviewStatus): string {
 			return m.review_approved();
 		case 'changes':
 			return m.review_changes_requested();
+		case 'rejected':
+			return m.review_rejected();
 		case 'scheduled':
 			return m.activity_status_scheduled();
 		case 'published':
@@ -116,6 +124,7 @@ export function overviewStatusTone(status: OverviewStatus): BadgeTone {
 		case 'approved':
 			return 'success';
 		case 'changes':
+		case 'rejected':
 		case 'failed':
 			return 'destructive';
 		case 'scheduled':
@@ -157,6 +166,7 @@ export const overviewStatusScopes = {
 	pending: overviewStatusScope('pending'),
 	approved: overviewStatusScope('approved'),
 	changes: overviewStatusScope('changes'),
+	rejected: overviewStatusScope('rejected'),
 	scheduled: overviewStatusScope('scheduled'),
 	published: overviewStatusScope('published'),
 	failed: overviewStatusScope('failed')

@@ -1358,9 +1358,11 @@
 				? m.review_pending()
 				: reviewState === 'approved'
 					? m.review_approved()
-					: reviewState === 'changes_requested'
-						? m.review_changes_requested()
-						: m.compose_bar_draft();
+					: reviewState === 'rejected'
+						? m.review_rejected()
+						: reviewState === 'changes_requested'
+							? m.review_changes_requested()
+							: m.compose_bar_draft();
 		const when =
 			selectedDate && selectedTime
 				? m.compose_bar_schedule({ schedule: formatScheduledDisplay() })
@@ -4678,12 +4680,14 @@
 			selectedWorkspaceId,
 			publicationId
 		),
-		enabled: reviewState === 'changes_requested' && Boolean(selectedWorkspaceId && publicationId)
+		enabled:
+			(reviewState === 'changes_requested' || reviewState === 'rejected') &&
+			Boolean(selectedWorkspaceId && publicationId)
 	}));
 	const requestedChanges = $derived.by(() => {
-		if (reviewState !== 'changes_requested') return undefined;
+		if (reviewState !== 'changes_requested' && reviewState !== 'rejected') return undefined;
 		const latest = clientReviewsQuery.data?.[0];
-		return latest?.decision === 'changes_requested' && latest.feedback?.trim() ? latest : undefined;
+		return latest?.decision === reviewState ? latest : undefined;
 	});
 	function openClientReview() {
 		clientReviewRequested = true;
@@ -5885,7 +5889,9 @@
 				{/if}
 				{#if requestedChanges}
 					<InlineNotice tone="warning" class="mb-3">
-						<p class="font-medium">{m.review_changes_requested()}</p>
+						<p class="font-medium">
+							{reviewState === 'rejected' ? m.review_rejected() : m.review_changes_requested()}
+						</p>
 						<p class="break-words whitespace-pre-wrap">{requestedChanges.feedback}</p>
 						{#if requestedChanges.decided_at}<time
 								class="text-xs opacity-80"
@@ -5893,8 +5899,11 @@
 								>{new Date(requestedChanges.decided_at).toLocaleString()}</time
 							>{/if}
 						{#snippet actions()}
-							<Button variant="ghost" size="sm" onclick={openClientReview}>{m.review_send()}</Button
-							>
+							{#if reviewState !== 'rejected'}
+								<Button variant="ghost" size="sm" onclick={openClientReview}
+									>{m.review_send()}</Button
+								>
+							{/if}
 						{/snippet}
 					</InlineNotice>
 				{/if}

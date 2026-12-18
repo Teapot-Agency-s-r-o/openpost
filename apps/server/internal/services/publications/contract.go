@@ -108,7 +108,7 @@ type ListPublicationsInput struct {
 	ContentProfile   string `query:"content_profile" doc:"Optional content profile filter"`
 	Platform         string `query:"platform" doc:"Optional destination platform filter"`
 	SocialAccountIDs string `query:"social_account_ids" doc:"Optional comma-separated social account IDs; keeps posts with a destination on any of them"`
-	ReviewState      string `query:"review_state" doc:"Optional comma-separated review states: none, pending, approved, changes_requested, needs_review"`
+	ReviewState      string `query:"review_state" doc:"Optional comma-separated review states: none, pending, approved, changes_requested, rejected, needs_review"`
 	Search           string `query:"search" doc:"Case-insensitive title or source-text search"`
 	Cursor           string `query:"cursor" doc:"Opaque cursor for stable newest-first pagination"`
 	CreatedFrom      string `query:"created_from" doc:"Include publications created at or after this RFC3339 timestamp"`
@@ -138,7 +138,7 @@ type PublicationResponse struct {
 	Revision       int    `json:"revision"`
 	ReviewID       string `json:"review_id,omitempty"`
 	ReviewEpoch    int    `json:"review_epoch,omitempty"`
-	ReviewState    string `json:"review_state,omitempty" enum:"pending,approved,changes_requested,needs_review"`
+	ReviewState    string `json:"review_state,omitempty" enum:"pending,approved,changes_requested,rejected,needs_review"`
 
 	ScheduledAt          string                       `json:"scheduled_at,omitempty"`
 	ActualRunAt          string                       `json:"actual_run_at,omitempty"`

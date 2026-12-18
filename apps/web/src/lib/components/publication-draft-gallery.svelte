@@ -97,6 +97,9 @@
 					{:else if publication.review_state === 'needs_review'}<span
 							class="text-xs text-muted-foreground">{m.review_needs_review()}</span
 						>
+					{:else if publication.review_state === 'rejected'}<span
+							class="text-xs font-medium text-destructive">{m.review_rejected()}</span
+						>
 					{:else if publication.review_state === 'changes_requested'}<span
 							class="text-xs font-medium text-destructive">{m.review_changes_requested()}</span
 						>

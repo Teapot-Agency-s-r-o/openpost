@@ -29,6 +29,7 @@
 	import PublicationReviewPreview from '#lib/components/publication-review-preview.svelte';
 	import PublicationCommunication from '#lib/components/publication-communication.svelte';
 	import * as Dialog from '@openpost/ui/components/dialog';
+	import RejectPublicationReview from '#lib/components/reject-publication-review.svelte';
 	import { Button } from '@openpost/ui/components/button';
 	import { Textarea } from '@openpost/ui/components/textarea';
 	import { getLocaleTag } from '#lib/i18n.ts';
@@ -127,7 +128,10 @@
 		await queryClient.invalidateQueries({ queryKey: publicationReviewKeys.all(workspace) });
 	}
 
-	async function decide(review: PublicationReview, decision: 'approved' | 'changes_requested') {
+	async function decide(
+		review: PublicationReview,
+		decision: 'approved' | 'changes_requested' | 'rejected'
+	) {
 		if (busy) return;
 		const text = feedback[review.id] ?? '';
 		if (decision === 'changes_requested' && !text.trim()) return;
@@ -218,7 +222,7 @@
 								disabled={busy}
 							/></label
 						>
-						<div class="flex flex-wrap gap-2 lg:grid">
+						<div class="flex flex-wrap gap-2 lg:grid" style="--dither-button-opacity: 0">
 							<Button
 								class="min-h-11 sm:min-h-9"
 								onclick={() => void decide(review, 'approved')}
@@ -229,6 +233,10 @@
 								onclick={() => void decide(review, 'changes_requested')}
 								disabled={busy || !feedback[review.id]?.trim()}>{m.review_request_changes()}</Button
 							>
+							<RejectPublicationReview
+								disabled={busy}
+								onReject={() => void decide(review, 'rejected')}
+							/>
 						</div>
 					</div>
 				{/if}

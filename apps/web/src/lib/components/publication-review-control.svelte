@@ -23,6 +23,7 @@
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import * as Dialog from '@openpost/ui/components/dialog';
+	import RejectPublicationReview from '#lib/components/reject-publication-review.svelte';
 	import { Button } from '@openpost/ui/components/button';
 	import { Textarea } from '@openpost/ui/components/textarea';
 	import { dismissToast, showCustomToast } from '#lib/toast.ts';
@@ -195,7 +196,7 @@
 			{ duration: 10_000 }
 		);
 	}
-	async function decide(decision: 'approved' | 'changes_requested') {
+	async function decide(decision: 'approved' | 'changes_requested' | 'rejected') {
 		if (!post || !latest || !canDecide || busy) return;
 		const target = post,
 			request = latest,
@@ -225,9 +226,11 @@
 			? m.review_approved()
 			: state === 'pending'
 				? m.review_pending()
-				: state === 'changes_requested'
-					? m.review_changes_requested()
-					: m.review_needs_review();
+				: state === 'rejected'
+					? m.review_rejected()
+					: state === 'changes_requested'
+						? m.review_changes_requested()
+						: m.review_needs_review();
 	}
 </script>
 
@@ -291,7 +294,7 @@
 							disabled={busy}
 						/></label
 					>
-					<div class="flex flex-wrap gap-2">
+					<div class="flex flex-wrap gap-2" style="--dither-button-opacity: 0">
 						<Button
 							onclick={() => void decide('approved')}
 							disabled={busy || accounts.isPending || Boolean(accounts.error)}
@@ -301,8 +304,9 @@
 							onclick={() => void decide('changes_requested')}
 							disabled={busy || !feedback.trim()}>{m.review_request_changes()}</Button
 						>
+						<RejectPublicationReview disabled={busy} onReject={() => void decide('rejected')} />
 					</div>
-				{:else if canEdit && workspaceCtx.currentWorkspace?.client_reviews_enabled && post.status === 'draft'}
+				{:else if canEdit && workspaceCtx.currentWorkspace?.client_reviews_enabled && post.status === 'draft' && post.review_state !== 'rejected'}
 					<p class="text-sm font-medium">{m.review_send_to()}</p>
 					<AppSelect
 						value={chosenReviewer}

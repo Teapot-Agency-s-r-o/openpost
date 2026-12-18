@@ -35,7 +35,7 @@ type PublicationReviewDecisionInput struct {
 	ReviewID string `path:"review_id"`
 	Body     struct {
 		ExpectedEpoch int    `json:"expected_epoch" minimum:"1"`
-		Decision      string `json:"decision" enum:"approved,changes_requested"`
+		Decision      string `json:"decision" enum:"approved,changes_requested,rejected"`
 		Feedback      string `json:"feedback" maxLength:"4000"`
 	}
 }
@@ -56,7 +56,7 @@ func reviewResponse(review models.PublicationReview, post *models.Publication) (
 
 func (h *PublicationHandler) registerPublicationReviews(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "request-publication-review", Method: http.MethodPost, Path: "/publications/{id}/reviews", Summary: "Send this version to a client for required approval", Tags: []string{tagPublications}, MaxBodyBytes: 16384, Middlewares: huma.Middlewares{middleware.AuthMiddleware(api, h.auth)}, Errors: []int{403, 404, 409}}, h.requestPublicationReview)
-	huma.Register(api, huma.Operation{OperationID: "decide-publication-review", Method: http.MethodPut, Path: "/publications/{id}/reviews/{review_id}", Summary: "Approve a submitted version or request changes", Tags: []string{tagPublications}, MaxBodyBytes: 16384, Middlewares: huma.Middlewares{middleware.AuthMiddleware(api, h.auth)}, Errors: []int{403, 404, 409}}, h.decidePublicationReview)
+	huma.Register(api, huma.Operation{OperationID: "decide-publication-review", Method: http.MethodPut, Path: "/publications/{id}/reviews/{review_id}", Summary: "Approve, reject, or request changes to a submitted version", Tags: []string{tagPublications}, MaxBodyBytes: 16384, Middlewares: huma.Middlewares{middleware.AuthMiddleware(api, h.auth)}, Errors: []int{403, 404, 409}}, h.decidePublicationReview)
 	huma.Register(api, huma.Operation{OperationID: "list-publication-reviews", Method: http.MethodGet, Path: "/publications/{id}/reviews", Summary: "Read the last 50 review requests and submitted versions", Tags: []string{tagPublications}, Middlewares: huma.Middlewares{middleware.AuthMiddleware(api, h.auth)}}, h.listPublicationReviews)
 	h.registerPublicationReviewBatches(api)
 	h.registerPublicationMessages(api)
@@ -214,6 +214,29 @@ func (h *PublicationHandler) decidePublicationReviewTx(ctx context.Context, tx b
 			return PublicationReviewResponse{}, false, errReviewSuperseded
 		}
 	}
+	if input.Decision == "rejected" {
+		if post.Status != models.PublicationStatusDraft && post.Status != models.PublicationStatusScheduled {
+			return PublicationReviewResponse{}, false, errReviewNotPending
+		}
+		if err := h.lockActivePrimaryPublicationJobsTx(ctx, tx, post.ID); err != nil {
+			return PublicationReviewResponse{}, false, err
+		}
+		if err := h.rejectProcessingPrimaryPublicationJobTx(ctx, tx, post.ID); err != nil {
+			return PublicationReviewResponse{}, false, err
+		}
+		if err := h.deletePendingPrimaryPublicationJobsTx(ctx, tx, post.ID); err != nil {
+			return PublicationReviewResponse{}, false, err
+		}
+		if _, err := tx.NewUpdate().Model((*models.Rendition)(nil)).
+			Set("status = ?", models.RenditionStatusDraft).Set("schedule_override = NULL").
+			Where("publication_id = ? AND status IN (?, ?)", post.ID, models.RenditionStatusDraft, models.RenditionStatusScheduled).
+			Exec(ctx); err != nil {
+			return PublicationReviewResponse{}, false, err
+		}
+		post.Status = models.PublicationStatusDraft
+		post.ScheduledAt = time.Time{}
+		post.ActualRunAt = time.Time{}
+	}
 	review.Decision = input.Decision
 	review.Feedback = feedback
 	review.DecidedAt = time.Now().UTC()
@@ -291,7 +314,7 @@ func (h *PublicationHandler) listPublicationReviews(ctx context.Context, input *
 // Invalidate after authored changes, in the same transaction that owns the
 // Publication lock. Schedule changes matter only when timing was submitted.
 func (h *PublicationHandler) invalidatePublicationReviewTx(ctx context.Context, tx bun.Tx, post *models.Publication, domains []string) (bool, error) {
-	if post.ReviewID == "" || len(domains) == 0 {
+	if post.ReviewID == "" || post.ReviewState == "rejected" || len(domains) == 0 {
 		return false, nil
 	}
 	var review models.PublicationReview
@@ -355,6 +378,9 @@ func replayPublicationReviewTx(ctx context.Context, tx bun.Tx, post *models.Publ
 func (h *PublicationHandler) preparePublicationReviewTx(ctx context.Context, tx bun.Tx, post *models.Publication, userID string, input *PublicationReviewInput) (models.PublicationReview, error) {
 	if post.Revision != input.Body.ExpectedRevision {
 		return models.PublicationReview{}, h.publicationRevisionConflict(ctx, tx, post, input.Body.ExpectedRevision)
+	}
+	if post.ReviewState == "rejected" {
+		return models.PublicationReview{}, huma.Error409Conflict("this post was rejected; create a new post to request another review")
 	}
 	if post.Status != models.PublicationStatusDraft {
 		return models.PublicationReview{}, huma.Error409Conflict("cancel the schedule before sending this post for review")

@@ -86,6 +86,49 @@ function inboxItem(page: Page, text: string) {
 }
 
 test.describe("approver review", () => {
+  test("a client can reject a post and the team sees it in history", async ({
+    page,
+    request,
+    browser,
+  }, testInfo) => {
+    const fixture = await reviewWorkspace(request, "Rejection E2E");
+    const post = await draft(request, fixture, "A post to reject");
+    await setReviewOnly(request, fixture);
+    await sendForReview(request, fixture, [post]);
+
+    const approver = await approverPage(browser, testInfo, fixture.approver.token);
+    await approver.goto(`/review?workspace_id=${fixture.workspaceID}`);
+    const item = inboxItem(approver, "A post to reject");
+    await expect(item.getByTestId("comm-hint")).toHaveCount(0);
+    const approveButton = item.getByRole("button", { name: "Approve this version" });
+    await expect(approveButton).toBeVisible();
+    expect(await approveButton.evaluate((el) => getComputedStyle(el, "::before").opacity)).toBe(
+      "0",
+    );
+    for (const width of [1440, 390, 320]) {
+      await approver.setViewportSize({ width, height: 900 });
+      await expect(item.getByRole("button", { name: "Reject post", exact: true })).toBeVisible();
+      await testInfo.attach(`review-actions-${width}`, {
+        body: await item.screenshot({ animations: "disabled" }),
+        contentType: "image/png",
+      });
+    }
+    await item.getByRole("button", { name: "Reject post", exact: true }).click();
+    const dialog = approver.getByRole("dialog", { name: "Reject post" });
+    await expect(
+      dialog.getByText("This post will not be published.", { exact: false }),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "Reject post", exact: true }).click();
+    await expect(item).toHaveCount(0);
+    await approver.context().close();
+
+    await authenticatePage(page, fixture.ownerToken);
+    await page.goto(`/publications?tab=rejected&workspace_id=${fixture.workspaceID}`);
+    await expect(
+      page.getByTestId("publication-list").getByText("Post rejected", { exact: true }),
+    ).toBeVisible();
+  });
+
   test("an editor sends two drafts in one step and the approver approves them all", async ({
     page,
     request,
