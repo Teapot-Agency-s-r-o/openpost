@@ -288,24 +288,22 @@
 
 <Sidebar.Root collapsible="icon" class="pt-[env(safe-area-inset-top)]">
 	<Sidebar.Header class="gap-2 p-2" data-testid="app-sidebar">
+		<!-- Teapot Social: brand mark and name on their own row, workspace below (approved 18. 12. 2026). -->
+		<a
+			href={resolve('publications')}
+			class="flex h-10 min-w-0 items-center gap-2 rounded-md px-1.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+			aria-label={m.app_branding_home({ name: appBranding.profile.display_name })}
+			data-testid="sidebar-home-brand"
+		>
+			<Logo
+				width={40}
+				height={40}
+				showText={sidebar.state !== 'collapsed' || sidebar.isMobile}
+				decorative
+				class="text-[1.0625rem]"
+			/>
+		</a>
 		<div class="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
-			<a
-				href={resolve('publications')}
-				class="flex size-9 shrink-0 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
-				aria-label={m.app_branding_home({ name: appBranding.profile.display_name })}
-				data-testid="sidebar-home-brand"
-			>
-				{#if currentWorkspaceAvatarURL}
-					<Avatar.Root class="size-7 rounded-md">
-						<Avatar.Image src={currentWorkspaceAvatarURL} alt="" class="object-cover" />
-						<Avatar.Fallback class="rounded-md bg-transparent">
-							<Logo width={24} height={24} showText={false} decorative />
-						</Avatar.Fallback>
-					</Avatar.Root>
-				{:else}
-					<Logo width={24} height={24} showText={false} decorative />
-				{/if}
-			</a>
 			<DropdownMenu.Root>
 				<Tip
 					label={sidebar.state === 'collapsed' ? currentWorkspaceName : ''}
@@ -318,13 +316,19 @@
 								<button
 									{...props}
 									type="button"
-									class="flex min-h-9 min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 text-start group-data-[collapsible=icon]:flex-none group-data-[collapsible=icon]:justify-center hover:bg-navigation-hover focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none data-[state=open]:bg-navigation-hover"
+									class="flex min-h-10 min-w-0 flex-1 items-center gap-1 rounded-md border border-sidebar-border bg-field px-2.5 text-start group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:flex-none group-data-[collapsible=icon]:justify-center hover:bg-navigation-hover focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none data-[state=open]:bg-navigation-hover"
 									aria-label={`${m.sidebar_switch_workspace()}: ${currentWorkspaceName}`}
 									data-testid="workspace-menu-trigger"
 								>
 									{#if sidebar.state === 'collapsed' && currentWorkspaceAvatarURL}
-										<!-- The home mark already shows the workspace image. -->
-										<ThemeIcon role="chevron-down" class="size-4 text-sidebar-foreground/60" />
+										<Avatar.Root class="size-7 rounded-md">
+											<Avatar.Image src={currentWorkspaceAvatarURL} alt="" class="object-cover" />
+											<Avatar.Fallback
+												class="rounded-md bg-sidebar-accent text-xs font-semibold text-sidebar-foreground"
+											>
+												{currentWorkspaceInitials}
+											</Avatar.Fallback>
+										</Avatar.Root>
 									{:else if sidebar.state === 'collapsed'}
 										<Avatar.Root class="size-7 rounded-md">
 											<Avatar.Fallback

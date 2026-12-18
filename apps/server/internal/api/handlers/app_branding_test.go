@@ -36,7 +36,7 @@ func TestAppBrandingHTTPOrganizationBrandingReplacesOpenPostOnlyWhenEnabled(t *t
 	e := newBrandingTestServer(t)
 	root := brandingPath
 	initial := brandingResponse(t, e, "viewer-token", http.MethodGet, nil)
-	require.Equal(t, "OpenPost", initial.Effective.DisplayName)
+	require.Equal(t, "Teapot Social", initial.Effective.DisplayName)
 	require.Equal(t, "Themes", initial.Organization.DisplayName, "the organization name is the starting brand name")
 	require.False(t, initial.Enabled)
 	require.False(t, initial.CanManage)
@@ -56,7 +56,7 @@ func TestAppBrandingHTTPOrganizationBrandingReplacesOpenPostOnlyWhenEnabled(t *t
 	require.Equal(t, http.StatusConflict, stale.Code)
 
 	off := brandingResponse(t, e, "web-token", http.MethodPut, map[string]any{"expected_revision": 1, "enabled": false, "profile": map[string]any{"display_name": "Studio Social"}})
-	require.Equal(t, "OpenPost", off.Effective.DisplayName)
+	require.Equal(t, "Teapot Social", off.Effective.DisplayName)
 	require.Equal(t, "Studio Social", off.Organization.DisplayName, "turning branding off keeps it for later")
 
 	denied := themeRequest(t, e, http.MethodGet, "/api/v1/app-branding/other-workspace", nil)

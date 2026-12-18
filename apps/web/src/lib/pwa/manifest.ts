@@ -3,11 +3,11 @@ import type { ManifestOptions } from 'vite-plugin-pwa';
 export const appManifest = {
 	id: '/',
 	scope: '/',
-	name: 'OpenPost',
-	short_name: 'OpenPost',
+	name: 'Teapot Social',
+	short_name: 'Teapot Social',
 	description: 'Schedule and publish content across multiple social platforms.',
-	theme_color: '#b74c05',
-	background_color: '#faf9f7',
+	theme_color: '#3bc1ca',
+	background_color: '#ffffff',
 	display: 'standalone',
 	start_url: '/',
 	icons: [

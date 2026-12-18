@@ -2,6 +2,7 @@
 	import AppBrandingRuntime from '#lib/components/app-branding-runtime.svelte';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import './layout.css';
+	import '#lib/teapot-brand.css';
 	import * as Tooltip from '@openpost/ui/components/tooltip';
 	import PwaManager from '#lib/components/pwa-manager.svelte';
 	import NavigationProgress from '#lib/components/navigation-progress.svelte';

@@ -45,14 +45,14 @@ card past the viewport on narrow phones. Keep the single track shrinkable. -->
 		{#if logoHref}
 			<a
 				href={resolve(logoHref as '/')}
-				class="inline-flex size-16 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
+				class="inline-flex h-16 items-center justify-center rounded-md px-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
 				aria-label={appBranding.profile.display_name}
 			>
-				<Logo width={64} height={50} decorative />
+				<Logo width={56} height={56} showText decorative class="gap-3 text-2xl" />
 			</a>
 		{:else}
-			<div class="flex size-16 items-center justify-center" aria-hidden="true">
-				<Logo width={64} height={50} decorative />
+			<div class="flex h-16 items-center justify-center" aria-hidden="true">
+				<Logo width={56} height={56} showText decorative class="gap-3 text-2xl" />
 			</div>
 		{/if}
 

@@ -30,6 +30,11 @@ export const assetSurfaceManifest = {
     "brand/pwa-512.png",
     "brand/pwa-maskable-512.png",
     "brand/apple-touch-icon.png",
+    // Teapot fork: brand book fonts (Montserrat, Hanken Grotesk), latin + latin-ext.
+    "teapot/fonts/hanken-grotesk-2.woff2",
+    "teapot/fonts/hanken-grotesk-3.woff2",
+    "teapot/fonts/montserrat-7.woff2",
+    "teapot/fonts/montserrat-8.woff2",
   ],
   docs: [
     "screenshots/connect-instagram-light.webp",

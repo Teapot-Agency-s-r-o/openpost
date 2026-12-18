@@ -25,4 +25,4 @@ export function appBrandingQueryOptions(api: AppBrandingQueryAPI, workspaceId: s
   };
 }
 
-export const defaultAppBranding: AppBrandingProfile = { display_name: "OpenPost" };
+export const defaultAppBranding: AppBrandingProfile = { display_name: "Teapot Social" };

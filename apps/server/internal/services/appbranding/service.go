@@ -91,7 +91,8 @@ type Service struct {
 func New(db *bun.DB, storage mediastore.BlobStorage) *Service {
 	return &Service{db: db, storage: storage}
 }
-func Default() Profile { return Profile{DisplayName: "OpenPost"} }
+// Teapot fork: the app is called Teapot Social (approved 18. 12. 2026).
+func Default() Profile { return Profile{DisplayName: "Teapot Social"} }
 
 // load reads the organization's branding. Without a saved name it uses the
 // organization name, so turning branding on never shows a blank.

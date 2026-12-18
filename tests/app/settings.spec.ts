@@ -255,7 +255,7 @@ test.describe("app branding", () => {
       .getByLabel("Use organization branding instead of OpenPost", { exact: true })
       .uncheck();
     await page.getByRole("button", { name: "Save changes", exact: true }).click();
-    await expect(brand).toHaveAccessibleName("OpenPost home");
+    await expect(brand).toHaveAccessibleName("Teapot Social home");
     await expect(name).toHaveValue("Studio Social");
 
     await page.context().clearCookies();

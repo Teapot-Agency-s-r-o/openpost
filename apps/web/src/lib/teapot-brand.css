@@ -1,0 +1,251 @@
+/*
+ * Teapot Social brand layer (Teapot fork only, never offered upstream).
+ *
+ * Approved by Patrik on 18. 12. 2026: the whole app uses Teapot brand book
+ * colours and fonts in day and night mode. The theme runtime writes its tokens
+ * as inline variables on <html>, so these rules use !important to win over the
+ * selected theme. Theme previews keep their own colours because they set
+ * variables on their own preview scope.
+ *
+ * Only brand book colours: turquoise #3BC1CA / #2BA4AC / #E6F7F8, coral
+ * #FF6B4A / #FFE8E0, indigo #2E2A6B, amber #F4B942, magenta #E4357F, ink
+ * #1A1A1A / #5E5E5F / #9A9A9B, paper #FFFFFF / #F6F4EF / #ECEAE3, and the
+ * status pill colours from brand book page 17. Night mode layers white over
+ * ink, as the brand book's dark pages do. Text on turquoise is always white.
+ * Day-mode links are ink: turquoise text on white fails the 4.5:1 contrast check.
+ */
+
+@font-face { font-family: 'Hanken Grotesk'; font-style: normal; font-weight: 300 700; font-display: swap; src: url('/assets/teapot/fonts/hanken-grotesk-2.woff2') format('woff2'); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: 'Hanken Grotesk'; font-style: normal; font-weight: 300 700; font-display: swap; src: url('/assets/teapot/fonts/hanken-grotesk-3.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Montserrat'; font-style: normal; font-weight: 400 900; font-display: swap; src: url('/assets/teapot/fonts/montserrat-7.woff2') format('woff2'); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: 'Montserrat'; font-style: normal; font-weight: 400 900; font-display: swap; src: url('/assets/teapot/fonts/montserrat-8.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
+html:root {
+	--teapot-turquoise: #3bc1ca;
+	--teapot-turquoise-deep: #2ba4ac;
+	--teapot-turquoise-soft: #e6f7f8;
+	--teapot-ink: #1a1a1a;
+	--teapot-ink-2: #5e5e5f;
+	--teapot-ink-3: #9a9a9b;
+	--teapot-paper: #ffffff;
+	--teapot-paper-2: #f6f4ef;
+	--teapot-paper-3: #eceae3;
+	--teapot-display: 'Montserrat', system-ui, sans-serif;
+	--teapot-body: 'Hanken Grotesk', system-ui, sans-serif;
+
+	--theme-font-sans: var(--teapot-body) !important;
+	--theme-font-brand: var(--teapot-display) !important;
+	--theme-font-display: var(--teapot-display) !important;
+	--theme-type-display-family: var(--teapot-display) !important;
+	--theme-type-display-weight: 800 !important;
+	--theme-type-title-family: var(--teapot-display) !important;
+	--theme-type-title-weight: 800 !important;
+	--theme-type-label-family: var(--teapot-display) !important;
+	--theme-type-label-weight: 600 !important;
+	--theme-type-body-family: var(--teapot-body) !important;
+	--theme-type-metadata-family: var(--teapot-body) !important;
+	--theme-font-heading-weight: 800 !important;
+	--theme-dither-max-opacity: 0 !important;
+	--dither-button-opacity: 0 !important;
+}
+
+html:root:not(.dark) {
+	--background: #ffffff !important;
+	--foreground: #1a1a1a !important;
+	--card: #ffffff !important;
+	--card-foreground: #1a1a1a !important;
+	--card-hover: #f6f4ef !important;
+	--popover: #ffffff !important;
+	--popover-foreground: #1a1a1a !important;
+	--primary: #3bc1ca !important;
+	--primary-foreground: #ffffff !important;
+	--secondary: #ffffff !important;
+	--secondary-foreground: #1a1a1a !important;
+	--muted: #f6f4ef !important;
+	--muted-foreground: #5e5e5f !important;
+	--accent: #e6f7f8 !important;
+	--accent-foreground: #1a1a1a !important;
+	--destructive: #e14545 !important;
+	--destructive-foreground: #ffffff !important;
+	--success: #e8f6ee !important;
+	--success-foreground: #1a6d40 !important;
+	--warning: #fff7e0 !important;
+	--warning-foreground: #7a5810 !important;
+	--info: #e6f7f8 !important;
+	--info-foreground: #1a1a1a !important;
+	--border: #eceae3 !important;
+	--input: #eceae3 !important;
+	--ring: #3bc1ca !important;
+	--selection: #e6f7f8 !important;
+	--selection-foreground: #1a1a1a !important;
+	--caret: #3bc1ca !important;
+	--link: #1a1a1a !important;
+	--brand: #3bc1ca !important;
+	--brand-foreground: #ffffff !important;
+	--workspace: #e6f7f8 !important;
+	--workspace-foreground: #1a1a1a !important;
+	--browser-surface: #ffffff !important;
+	--browser-chrome: #ffffff !important;
+	--action-focal: #3bc1ca !important;
+	--action-focal-foreground: #ffffff !important;
+	--action-focal-hover: #2ba4ac !important;
+	--action-focal-active: #2ba4ac !important;
+	--action-primary: #1a1a1a !important;
+	--action-primary-foreground: #ffffff !important;
+	--action-primary-hover: #5e5e5f !important;
+	--action-primary-active: #1a1a1a !important;
+	--action-ordinary: #ffffff !important;
+	--action-ordinary-foreground: #1a1a1a !important;
+	--action-ordinary-border: #eceae3 !important;
+	--action-ordinary-hover: #f6f4ef !important;
+	--action-ordinary-active: #eceae3 !important;
+	--action-quiet-foreground: #1a1a1a !important;
+	--action-quiet-hover: #f6f4ef !important;
+	--action-quiet-active: #eceae3 !important;
+	--action-destructive: #ffe8e0 !important;
+	--action-destructive-foreground: #1a1a1a !important;
+	--action-destructive-hover: #ffe8e0 !important;
+	--action-destructive-active: #ffe8e0 !important;
+	--action-link: #1a1a1a !important;
+	--action-link-hover: #5e5e5f !important;
+	--disabled: #f6f4ef !important;
+	--disabled-foreground: #5e5e5f !important;
+	--field: #ffffff !important;
+	--field-foreground: #1a1a1a !important;
+	--field-border: #eceae3 !important;
+	--field-hover: #f6f4ef !important;
+	--field-focus: #ffffff !important;
+	--field-disabled: #f6f4ef !important;
+	--field-disabled-foreground: #5e5e5f !important;
+	--navigation-hover: #eceae3 !important;
+	--navigation-active: #e6f7f8 !important;
+	--navigation-active-foreground: #1a1a1a !important;
+	--sidebar: #f6f4ef !important;
+	--sidebar-foreground: #1a1a1a !important;
+	--sidebar-primary: #e6f7f8 !important;
+	--sidebar-primary-foreground: #1a1a1a !important;
+	--sidebar-accent: #eceae3 !important;
+	--sidebar-accent-foreground: #1a1a1a !important;
+	--sidebar-border: #eceae3 !important;
+	--sidebar-ring: #3bc1ca !important;
+	--chart-1: #3bc1ca !important;
+	--chart-2: #ff6b4a !important;
+	--chart-3: #2e2a6b !important;
+	--chart-4: #f4b942 !important;
+	--chart-5: #e4357f !important;
+	--editor-focus: #3bc1ca !important;
+	--timeline-playhead: #3bc1ca !important;
+	--timeline-selection: #e6f7f8 !important;
+	--canvas-selection: #3bc1ca !important;
+}
+
+html:root.dark {
+	--teapot-night-4: color-mix(in srgb, #ffffff 4%, #1a1a1a);
+	--teapot-night-6: color-mix(in srgb, #ffffff 6%, #1a1a1a);
+	--teapot-night-8: color-mix(in srgb, #ffffff 8%, #1a1a1a);
+	--teapot-night-12: color-mix(in srgb, #ffffff 12%, #1a1a1a);
+	--teapot-night-18: color-mix(in srgb, #ffffff 18%, #1a1a1a);
+	--teapot-night-turquoise: color-mix(in srgb, #3bc1ca 18%, #1a1a1a);
+
+	--background: #1a1a1a !important;
+	--foreground: #ffffff !important;
+	--card: var(--teapot-night-4) !important;
+	--card-foreground: #ffffff !important;
+	--card-hover: var(--teapot-night-8) !important;
+	--popover: var(--teapot-night-8) !important;
+	--popover-foreground: #ffffff !important;
+	--primary: #3bc1ca !important;
+	--primary-foreground: #ffffff !important;
+	--secondary: var(--teapot-night-4) !important;
+	--secondary-foreground: #ffffff !important;
+	--muted: var(--teapot-night-6) !important;
+	--muted-foreground: #9a9a9b !important;
+	--accent: var(--teapot-night-turquoise) !important;
+	--accent-foreground: #ffffff !important;
+	--destructive: #e14545 !important;
+	--destructive-foreground: #ffffff !important;
+	--success: color-mix(in srgb, #2ead66 18%, #1a1a1a) !important;
+	--success-foreground: #ffffff !important;
+	--warning: color-mix(in srgb, #f4b942 18%, #1a1a1a) !important;
+	--warning-foreground: #ffffff !important;
+	--info: var(--teapot-night-turquoise) !important;
+	--info-foreground: #ffffff !important;
+	--border: var(--teapot-night-12) !important;
+	--input: var(--teapot-night-18) !important;
+	--ring: #3bc1ca !important;
+	--selection: var(--teapot-night-turquoise) !important;
+	--selection-foreground: #ffffff !important;
+	--caret: #3bc1ca !important;
+	--link: #3bc1ca !important;
+	--brand: #3bc1ca !important;
+	--brand-foreground: #ffffff !important;
+	--workspace: var(--teapot-night-turquoise) !important;
+	--workspace-foreground: #ffffff !important;
+	--browser-surface: #1a1a1a !important;
+	--browser-chrome: #1a1a1a !important;
+	--action-focal: #3bc1ca !important;
+	--action-focal-foreground: #ffffff !important;
+	--action-focal-hover: #2ba4ac !important;
+	--action-focal-active: #2ba4ac !important;
+	--action-primary: #ffffff !important;
+	--action-primary-foreground: #1a1a1a !important;
+	--action-primary-hover: #eceae3 !important;
+	--action-primary-active: #ffffff !important;
+	--action-ordinary: var(--teapot-night-4) !important;
+	--action-ordinary-foreground: #ffffff !important;
+	--action-ordinary-border: var(--teapot-night-18) !important;
+	--action-ordinary-hover: var(--teapot-night-8) !important;
+	--action-ordinary-active: var(--teapot-night-12) !important;
+	--action-quiet-foreground: #ffffff !important;
+	--action-quiet-hover: var(--teapot-night-8) !important;
+	--action-quiet-active: var(--teapot-night-12) !important;
+	--action-destructive: color-mix(in srgb, #ff6b4a 18%, #1a1a1a) !important;
+	--action-destructive-foreground: #ffffff !important;
+	--action-destructive-hover: color-mix(in srgb, #ff6b4a 26%, #1a1a1a) !important;
+	--action-destructive-active: color-mix(in srgb, #ff6b4a 26%, #1a1a1a) !important;
+	--action-link: #3bc1ca !important;
+	--action-link-hover: #ffffff !important;
+	--disabled: var(--teapot-night-6) !important;
+	--disabled-foreground: #9a9a9b !important;
+	--field: var(--teapot-night-4) !important;
+	--field-foreground: #ffffff !important;
+	--field-border: var(--teapot-night-18) !important;
+	--field-hover: var(--teapot-night-8) !important;
+	--field-focus: var(--teapot-night-4) !important;
+	--field-disabled: var(--teapot-night-6) !important;
+	--field-disabled-foreground: #9a9a9b !important;
+	--navigation-hover: var(--teapot-night-8) !important;
+	--navigation-active: var(--teapot-night-turquoise) !important;
+	--navigation-active-foreground: #ffffff !important;
+	--sidebar: #1a1a1a !important;
+	--sidebar-foreground: #ffffff !important;
+	--sidebar-primary: var(--teapot-night-turquoise) !important;
+	--sidebar-primary-foreground: #ffffff !important;
+	--sidebar-accent: var(--teapot-night-8) !important;
+	--sidebar-accent-foreground: #ffffff !important;
+	--sidebar-border: var(--teapot-night-12) !important;
+	--sidebar-ring: #3bc1ca !important;
+	--chart-1: #3bc1ca !important;
+	--chart-2: #ff6b4a !important;
+	--chart-3: #ffffff !important;
+	--chart-4: #f4b942 !important;
+	--chart-5: #e4357f !important;
+	--editor-focus: #3bc1ca !important;
+	--timeline-playhead: #3bc1ca !important;
+	--timeline-selection: var(--teapot-night-turquoise) !important;
+	--canvas-selection: #3bc1ca !important;
+}
+
+/* Brand book: buttons and headings set in Montserrat bold. */
+html:root h1,
+html:root h2 {
+	font-family: var(--teapot-display);
+	letter-spacing: -0.02em;
+}
+
+/* Brand book page 17: buttons and tabs in Montserrat bold. */
+html:root [data-slot='button'],
+html:root [data-slot='tabs-trigger'] {
+	font-family: var(--teapot-display);
+	font-weight: 700;
+}
