@@ -58,6 +58,7 @@ type Config struct {
 	ProxyAuthWorkspaceName                   string
 	DisableRegistrations                     bool
 	HostedWaitlistEnabled                    bool
+	HostedSignupLinkHash                     string
 	OAuthDCR                                 bool
 	MCPMode                                  string
 	PublicProfilesEnabled                    bool
@@ -288,6 +289,7 @@ func Load() *Config {
 		// Self-hosted registration closes after the first account unless the
 		// operator sets false; Hosted admission is governed by the waitlist.
 		DisableRegistrations:    getEnvBoolWithAliases(edition != EditionCloud, "OPENPOST_DISABLE_REGISTRATIONS"),
+		HostedSignupLinkHash:    getEnvDefault("OPENPOST_HOSTED_SIGNUP_LINK_SHA256", ""),
 		HostedWaitlistEnabled:   edition == EditionCloud && getEnvBoolWithAliases(true, "OPENPOST_HOSTED_WAITLIST_ENABLED"),
 		OAuthDCR:                getEnvBoolWithAliases(false, "OPENPOST_OAUTH_DYNAMIC_REGISTRATION_ENABLED"),
 		MCPMode:                 getEnvEnum("OPENPOST_MCP_MODE", MCPModeDirect, MCPModeDirect, MCPModeSearch, MCPModeBoth),
@@ -340,7 +342,7 @@ func Load() *Config {
 		PexelsAPIKey:                 strings.TrimSpace(getEnvDefault("OPENPOST_PEXELS_API_KEY", "")),
 		UnsplashAccessKey:            strings.TrimSpace(getEnvDefault("OPENPOST_UNSPLASH_ACCESS_KEY", "")),
 		PixabayAPIKey:                strings.TrimSpace(getEnvDefault("OPENPOST_PIXABAY_API_KEY", "")),
-		FeedbackEnabled:              getEnvBoolWithAliases(false, "OPENPOST_FEEDBACK_ENABLED"),
+		FeedbackEnabled:              getEnvBoolWithAliases(edition == EditionSelfHost, "OPENPOST_FEEDBACK_ENABLED"),
 		FeedbackDestinationURL:       getEnvDefault("OPENPOST_FEEDBACK_DESTINATION_URL", ""),
 		FeedbackRecipient:            getEnvDefault("OPENPOST_FEEDBACK_RECIPIENT", ""),
 		FeedbackSupportURL:           getEnvDefault("OPENPOST_FEEDBACK_SUPPORT_URL", "https://github.com/getopenpost/openpost/issues/new"),
@@ -810,6 +812,11 @@ func (c *Config) ValidateManagedRuntimeSettings() error {
 	if err := c.ValidateManagedSettings(); err != nil {
 		return err
 	}
+	if c.FeedbackEnabled {
+		if err := ValidateFeedbackDestination(c.Edition == EditionCloud, c.FeedbackRecipient, c.FeedbackDestinationURL); err != nil {
+			return err
+		}
+	}
 	if c.Edition == EditionCloud {
 		if missing := c.missingCloudManagedConfig(); len(missing) > 0 {
 			return fmt.Errorf("OPENPOST_EDITION=cloud requires: %s", strings.Join(missing, ", "))
@@ -1062,6 +1069,23 @@ func (c *Config) ValidateManagedSettings() error {
 	}
 	if c.DisableTikTokDirectPost && c.DisableTikTokInboxUpload {
 		return fmt.Errorf("OPENPOST_DISABLE_TIKTOK_DIRECT_POST and OPENPOST_DISABLE_TIKTOK_INBOX_UPLOAD cannot both be true; TikTok needs at least one posting mode")
+	}
+	return nil
+}
+
+// ValidateFeedbackDestination rejects partial overrides before an admin
+// can save settings that prevent startup or mislabel the recipient.
+func ValidateFeedbackDestination(hosted bool, recipient, webhook string) error {
+	recipient, webhook = strings.TrimSpace(recipient), strings.TrimSpace(webhook)
+	if !hosted && recipient == "" && webhook == "" {
+		return nil
+	}
+	if recipient == "" || webhook == "" {
+		return errors.New("set both OPENPOST_FEEDBACK_RECIPIENT and OPENPOST_FEEDBACK_DESTINATION_URL for a custom destination")
+	}
+	parsed, err := url.Parse(webhook)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
+		return errors.New("OPENPOST_FEEDBACK_DESTINATION_URL must be an HTTPS webhook URL")
 	}
 	return nil
 }

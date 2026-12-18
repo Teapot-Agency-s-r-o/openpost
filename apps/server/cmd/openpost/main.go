@@ -862,22 +862,22 @@ func main() {
 		publicationBuilderApplication.SetVisualRenderer(templateRenderer)
 	}
 
-	var feedbackDestination feedback.Destination
-	if cfg.FeedbackEnabled {
-		if strings.TrimSpace(cfg.FeedbackRecipient) == "" {
-			fatalWithDiagnostics(diagnosticsReporter, "OPENPOST_FEEDBACK_RECIPIENT is required when feedback is enabled")
-		}
-		feedbackDestination, err = feedback.NewDiscordDestination(cfg.FeedbackDestinationURL)
-		if err != nil {
-			fatalfWithDiagnostics(diagnosticsReporter, "feedback destination configuration is invalid: %v", err)
-		}
-	}
-	feedbackService := feedback.NewService(db, feedback.Config{
+	feedbackService, err := feedback.NewConfiguredService(db, feedback.Config{
 		Enabled:    cfg.FeedbackEnabled,
+		Hosted:     cfg.Edition == config.EditionCloud,
 		Recipient:  cfg.FeedbackRecipient,
 		SupportURL: cfg.FeedbackSupportURL,
 		AppVersion: version,
-	}, feedbackDestination)
+	}, cfg.FeedbackDestinationURL)
+	if err != nil {
+		if cfg.Edition == config.EditionCloud {
+			fatalfWithDiagnostics(diagnosticsReporter, "feedback destination configuration is invalid: %v", err)
+		}
+		// Incomplete settings could be saved when feedback defaulted to off.
+		// Keep the instance usable without sending reports to another recipient.
+		log.Printf("In-app feedback disabled: %v", err)
+		feedbackService = feedback.NewService(db, feedback.Config{SupportURL: cfg.FeedbackSupportURL, AppVersion: version}, nil)
+	}
 
 	organizationOwnershipService := organizationownership.NewService(db, notificationService, identityService)
 	workflowService := workflows.NewService(db, nil, tokenEncryptor)
@@ -1086,6 +1086,7 @@ func main() {
 		githubStarsService := githubstars.NewService(githubstars.Options{})
 		var registrationWaitlist *waitlist.Service
 		if cfg.HostedWaitlistEnabled {
+			waitlistService.SetSignupLinkHash(cfg.HostedSignupLinkHash)
 			registrationWaitlist = waitlistService
 		}
 		apiroutes.RegisterHumaRoutes(api, apiroutes.RouteDeps{
