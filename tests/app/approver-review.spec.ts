@@ -284,6 +284,22 @@ test.describe("approver review", () => {
       approver.getByRole("button", { name: "View Post sent to the client", exact: true }),
     ).toBeVisible();
     expect(forbidden.filter((path) => path.includes("/user/preferences"))).toEqual([]);
+
+    await approver
+      .getByRole("button", { name: "View Post sent to the client", exact: true })
+      .click();
+    await expect(
+      approver.getByRole("heading", { name: "Post sent to the client", exact: true }),
+    ).toBeVisible();
+    await expect(approver.getByRole("heading", { name: "Version history" })).toHaveCount(0);
+
+    await approver.getByRole("button", { name: "Awaiting client approval", exact: true }).click();
+    const reviewDialog = approver.getByRole("dialog", { name: "Client review" });
+    const approveButton = reviewDialog.getByRole("button", { name: "Approve this version" });
+    await expect(approveButton).toBeEnabled();
+    await approveButton.click();
+    await expect(reviewDialog.getByText("Client approved", { exact: true })).toBeVisible();
+    expect(forbidden.filter((path) => /\/(events|team|accounts)$/.test(path))).toEqual([]);
     await approver.context().close();
   });
 
@@ -293,15 +309,64 @@ test.describe("approver review", () => {
     browser,
   }, testInfo) => {
     const fixture = await reviewWorkspace(request, "Request changes E2E");
-    const post = await draft(request, fixture, "Holiday hours announcement");
+    const post = await createPublication(
+      request,
+      fixture.ownerToken,
+      fixture.workspaceID,
+      "Holiday hours announcement",
+    );
     await sendForReview(request, fixture, [post]);
+    await setReviewOnly(request, fixture);
 
     const approver = await approverPage(browser, testInfo, fixture.approver.token);
+    await approver.goto(`/publications/${post.id}?workspace_id=${fixture.workspaceID}`);
+    await approver.getByRole("button", { name: "Awaiting client approval", exact: true }).click();
+    const pendingDialog = approver.getByRole("dialog", { name: "Client review" });
+    await pendingDialog.getByLabel("Feedback").fill("Please add the Sunday opening time.");
+    await pendingDialog.getByRole("button", { name: "Request changes", exact: true }).click();
+    await expect(pendingDialog.getByText("Changes requested", { exact: true })).toBeVisible();
     await approver.goto(`/review?workspace_id=${fixture.workspaceID}`);
-    const item = inboxItem(approver, "Holiday hours announcement");
-    await item.getByLabel("Feedback").fill("Please add the Sunday opening time.");
-    await item.getByRole("button", { name: "Request changes", exact: true }).click();
     await expect(approver.getByText("Nothing is waiting for your review.")).toBeVisible();
+    // A client can revisit their decision from the same details link the list provides.
+    const forbiddenDetailReads: string[] = [];
+    approver.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path === `/api/v1/publications/${post.id}/events`) forbiddenDetailReads.push(path);
+    });
+    await approver.goto(`/publications?workspace_id=${fixture.workspaceID}`);
+    await approver
+      .getByRole("button", { name: "View Holiday hours announcement", exact: true })
+      .click();
+    await expect(
+      approver.getByRole("heading", { name: "Holiday hours announcement", exact: true }),
+    ).toBeVisible();
+    const state = approver.getByRole("button", { name: "Changes requested", exact: true });
+    await expect(state).toBeVisible();
+    expect(await state.evaluate((el) => getComputedStyle(el, "::before").opacity)).toBe("0");
+    await expect(approver.getByText("Draft", { exact: true })).toHaveCount(0);
+    await expect(approver.getByRole("heading", { name: "Destinations" })).toHaveCount(0);
+    await expect(approver.getByRole("heading", { name: "Version history" })).toHaveCount(0);
+    for (const width of [1440, 390, 320]) {
+      await approver.setViewportSize({ width, height: 900 });
+      if (width === 320) {
+        await approver.emulateMedia({ colorScheme: "dark" });
+        await expect
+          .poll(() => state.evaluate((el) => Boolean(el.closest('[data-theme-scheme="dark"]'))))
+          .toBe(true);
+      }
+      await expect(state).toBeVisible();
+      await testInfo.attach(`review-detail-${width}`, {
+        body: await approver.screenshot({ animations: "disabled" }),
+        contentType: "image/png",
+      });
+    }
+    await state.click();
+    const dialog = approver.getByRole("dialog", { name: "Client review" });
+    await expect(
+      dialog.getByText("Please add the Sunday opening time.", { exact: true })
+        .filter({ visible: true }),
+    ).toBeVisible();
+    expect(forbiddenDetailReads).toEqual([]);
     await approver.context().close();
 
     await authenticatePage(page, fixture.ownerToken);

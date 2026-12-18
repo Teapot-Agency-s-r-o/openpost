@@ -81,8 +81,14 @@
 		initialWorkspaceId || workspaceCtx.currentWorkspace?.id || ''
 	);
 	const initialMediaIds = $derived(page.url.searchParams.getAll('media_id'));
+	const publicationWorkspace = $derived(
+		workspaceCtx.workspaces.find((workspace) => workspace.id === publicationWorkspaceId)
+	);
+	const confinedApprover = $derived(isConfinedApprover(publicationWorkspace));
+	const canReadWorkspace = $derived(Boolean(publicationWorkspace) && !confinedApprover);
+	const canEdit = $derived(Boolean(publicationWorkspace?.can_edit));
 	const readOnlyPublication = $derived(
-		!workspaceCtx.currentWorkspace?.can_edit ||
+		!canEdit ||
 			publication?.status === 'published' ||
 			publication?.status === 'publishing' ||
 			publication?.status === 'failed' ||
@@ -92,12 +98,12 @@
 	const accountsQuery = createQuery(() => ({
 		...workspaceAccountsQueryOptions(queryAPI, publicationWorkspaceId),
 		// A confined client cannot read the workspace's connected accounts.
-		enabled: Boolean(publicationWorkspaceId) && !isConfinedApprover(workspaceCtx.currentWorkspace)
+		enabled: canReadWorkspace
 	}));
-	const canEdit = $derived(Boolean(workspaceCtx.currentWorkspace?.can_edit));
+	const visibleAccounts = $derived(canReadWorkspace ? (accountsQuery.data ?? []) : []);
 	type Rendition = NonNullable<Publication['renditions']>[number];
 	function renditionAccount(rendition: Rendition) {
-		return accountsQuery.data?.find((account) => account.id === rendition.social_account_id);
+		return visibleAccounts.find((account) => account.id === rendition.social_account_id);
 	}
 	function renditionLabel(rendition: Rendition) {
 		const account = renditionAccount(rendition);
@@ -126,7 +132,7 @@
 
 	// Reports exist only once something was delivered, and confined clients cannot read them.
 	const resultsAvailable = $derived(
-		!isConfinedApprover(workspaceCtx.currentWorkspace) &&
+		canReadWorkspace &&
 			Boolean(
 				publication?.status === 'published' ||
 				publication?.renditions?.some((rendition) => rendition.status === 'published')
@@ -391,7 +397,7 @@
 		const current = publication;
 		if (!current) return [];
 		const extra: ObjectMenuEntry[] = [];
-		if (current.status === 'failed') {
+		if (canReadWorkspace && current.status === 'failed') {
 			extra.push(
 				{
 					kind: 'item',
@@ -510,8 +516,8 @@
 					}}
 				/>
 
-				{#if !resultsAvailable && (!canEdit || (accountsQuery.data?.length ?? 0) > 0)}
-					<PublicationReviewPreview {publication} accounts={accountsQuery.data ?? []} />
+				{#if !resultsAvailable && (!canEdit || visibleAccounts.length > 0)}
+					<PublicationReviewPreview {publication} accounts={visibleAccounts} />
 				{/if}
 				{#if recoveryMessage}
 					<InlineNotice tone={recoveryFailed ? 'error' : 'info'} message={recoveryMessage} />
@@ -522,9 +528,11 @@
 
 				<section class="rounded-xl border bg-card p-4 sm:p-6">
 					<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-						<Badge tone={publicationStatusTone(publication.status)}
-							>{publicationStatusLabel(publication.status)}</Badge
-						>
+						{#if !confinedApprover || !publication.review_state || publication.status !== 'draft'}
+							<Badge tone={publicationStatusTone(publication.status)}
+								>{publicationStatusLabel(publication.status)}</Badge
+							>
+						{/if}
 						<span>{formatDateTime(publicationActivityOccurrence(publication))}</span>
 					</div>
 					<div class="mt-4 space-y-4">
@@ -559,37 +567,39 @@
 					{/key}
 				{/if}
 
-				{#if resultsAvailable && (!canEdit || (accountsQuery.data?.length ?? 0) > 0)}
-					<PublicationReviewPreview {publication} accounts={accountsQuery.data ?? []} />
+				{#if resultsAvailable && (!canEdit || visibleAccounts.length > 0)}
+					<PublicationReviewPreview {publication} accounts={visibleAccounts} />
 				{/if}
 
-				<section aria-labelledby="publication-destinations-heading">
-					<h2 id="publication-destinations-heading" class="mb-3 text-base font-semibold">
-						{m.common_destinations()}
-					</h2>
-					<div class="divide-y rounded-xl border bg-card px-4">
-						{#each publication.renditions ?? [] as rendition (rendition.id)}
-							<PublicationDeliveryCard
-								{rendition}
-								variant="compact"
-								destinationLabel={renditionLabel(rendition)}
-								accountAvatarUrl={renditionAccount(rendition)?.account_avatar_url}
-								retrying={retryingRenditionID === rendition.id}
-								onRetry={canEdit ? retryRendition : undefined}
-								onEdit={canEdit ? copyAsDraft : undefined}
-								onManualResolution={canEdit ? reviewDestination : undefined}
-							/>
-						{/each}
-					</div>
-				</section>
+				{#if publication.renditions?.length}
+					<section aria-labelledby="publication-destinations-heading">
+						<h2 id="publication-destinations-heading" class="mb-3 text-base font-semibold">
+							{m.common_destinations()}
+						</h2>
+						<div class="divide-y rounded-xl border bg-card px-4">
+							{#each publication.renditions ?? [] as rendition (rendition.id)}
+								<PublicationDeliveryCard
+									{rendition}
+									variant="compact"
+									destinationLabel={renditionLabel(rendition)}
+									accountAvatarUrl={renditionAccount(rendition)?.account_avatar_url}
+									retrying={retryingRenditionID === rendition.id}
+									onRetry={canEdit ? retryRendition : undefined}
+									onEdit={canEdit ? copyAsDraft : undefined}
+									onManualResolution={canEdit ? reviewDestination : undefined}
+								/>
+							{/each}
+						</div>
+					</section>
+				{/if}
 
-				<PublicationHistory
-					publicationId={publication.id}
-					workspaceId={publication.workspace_id}
-					onManualResolution={workspaceCtx.currentWorkspace?.can_edit
-						? reviewDestination
-						: undefined}
-				/>
+				{#if canReadWorkspace}
+					<PublicationHistory
+						publicationId={publication.id}
+						workspaceId={publication.workspace_id}
+						onManualResolution={canEdit ? reviewDestination : undefined}
+					/>
+				{/if}
 			</div>
 		{/if}
 	</PageContainer>

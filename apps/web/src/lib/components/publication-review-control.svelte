@@ -20,6 +20,7 @@
 	} from '#lib/query/authorization-boundary.ts';
 	import { client } from '#lib/api/client.ts';
 	import { auth } from '#lib/stores/auth.ts';
+	import { isConfinedApprover } from '#lib/app-navigation.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import * as Dialog from '@openpost/ui/components/dialog';
@@ -62,10 +63,18 @@
 		reviewerId = $state(''),
 		feedback = $state('');
 	let post = $state.raw<Publication>();
-	const team = createQuery(() => workspaceTeamQueryOptions(workspaceSettingsQueryAPI, workspaceId));
+	const workspace = $derived(workspaceCtx.workspaces.find((item) => item.id === workspaceId));
+	const canReadWorkspace = $derived(Boolean(workspace) && !isConfinedApprover(workspace));
+	const canEdit = $derived(
+		Boolean(workspaceCtx.currentWorkspace?.id === workspaceId && workspace?.can_edit)
+	);
+	const team = createQuery(() => ({
+		...workspaceTeamQueryOptions(workspaceSettingsQueryAPI, workspaceId),
+		enabled: canEdit
+	}));
 	const accounts = createQuery(() => ({
 		...workspaceAccountsQueryOptions(queryAPI, workspaceId),
-		enabled: open
+		enabled: open && canReadWorkspace
 	}));
 	const reviews = createQuery(() => ({
 		...publicationReviewsQueryOptions(
@@ -82,14 +91,9 @@
 	);
 	// With exactly one client there is nothing to choose, so the dialog starts on that client.
 	const chosenReviewer = $derived(reviewerId || (clients.length === 1 ? clients[0].user_id : ''));
-	const canEdit = $derived(
-		Boolean(
-			workspaceCtx.currentWorkspace?.id === workspaceId && workspaceCtx.currentWorkspace.can_edit
-		)
-	);
 	const latest = $derived(reviews.data?.[0]);
 	// Sending a draft needs only the client; there is no message to write.
-	const sendIntent = $derived(!reviewState || reviewState === 'changes_requested');
+	const sendIntent = $derived(canEdit && (!reviewState || reviewState === 'changes_requested'));
 	const canDecide = $derived(
 		latest?.current &&
 			!latest.decision &&
@@ -239,6 +243,7 @@
 		type="button"
 		variant="outline"
 		size="sm"
+		style="--dither-button-opacity: 0"
 		class={toolbar
 			? 'min-h-11 max-md:px-2 max-md:text-xs max-md:leading-tight max-md:whitespace-normal md:min-h-8 [@media(pointer:coarse)]:min-h-11'
 			: undefined}
@@ -256,7 +261,10 @@
 	{/if}
 {/if}
 <Dialog.Root bind:open>
-	<Dialog.Content class="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-2xl">
+	<Dialog.Content
+		class="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-2xl"
+		style="--dither-button-opacity: 0"
+	>
 		<Dialog.Header
 			><Dialog.Title
 				>{sendIntent ? m.compose_send_for_approval() : m.common_client_review()}</Dialog.Title
@@ -286,7 +294,10 @@
 					{#if latest.feedback}<p class="text-sm whitespace-pre-wrap">{latest.feedback}</p>{/if}
 				{/if}
 				{#if canDecide}
-					<PublicationReviewPreview publication={latest!.snapshot} accounts={accounts.data ?? []} />
+					<PublicationReviewPreview
+						publication={latest!.snapshot}
+						accounts={canReadWorkspace ? (accounts.data ?? []) : []}
+					/>
 					<label class="grid gap-2 text-sm"
 						>{m.review_feedback()}<Textarea
 							bind:value={feedback}
@@ -297,7 +308,8 @@
 					<div class="flex flex-wrap gap-2" style="--dither-button-opacity: 0">
 						<Button
 							onclick={() => void decide('approved')}
-							disabled={busy || accounts.isPending || Boolean(accounts.error)}
+							disabled={busy ||
+								(canReadWorkspace && (accounts.isPending || Boolean(accounts.error)))}
 							>{m.review_approve()}</Button
 						><Button
 							variant="outline"
