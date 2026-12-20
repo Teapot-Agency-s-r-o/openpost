@@ -1677,7 +1677,7 @@ export const docsPageCatalog = Object.freeze([
   {
     "page": "self-hosting/integrations/telegram.mdx",
     "title": "Telegram",
-    "description": "Connect a Telegram channel or group to your self-hosted instance through one instance-owned bot.",
+    "description": "Connect a Telegram channel or group with a private Zernio code or your own Telegram bot.",
     "route": "/self-hosting/integrations/telegram",
     "agentRepresentation": {
       "membership": "ordinary"
@@ -1789,7 +1789,7 @@ export const docsPageCatalog = Object.freeze([
   {
     "page": "self-hosting/integrations/zernio.mdx",
     "title": "Zernio",
-    "description": "Let members connect accounts on OpenPost Hosted or your own server without sharing the workspace API key.",
+    "description": "Set up social sign-in for every workspace or let a workspace admin bring a separate key.",
     "route": "/self-hosting/integrations/zernio",
     "agentRepresentation": {
       "membership": "ordinary"

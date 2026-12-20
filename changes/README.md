@@ -36,3 +36,41 @@ release.
 `bun scripts/release-notes.mjs <tag>` previews the notes for a tag from the
 current working tree. `bun scripts/record-release-changelog.mjs <tag>` is the
 CI recorder; it pins fragments to the tag and refuses empty releases.
+
+## Show a small change
+
+Add a short scene in `tests/capture/changelog.spec.ts`. Use a new, lowercase,
+hyphenated test title for each clip. Set up a local sample workspace, wait for
+the control, then put just the interaction in `record`. Check the saved result
+afterwards. Run one scene from the repository root with, for example,
+`bun run capture:changelog -g youtube-translations`. It records the app, checks
+the result and prints a Markdown link. Avoid running unrelated scenes when
+adding a clip. Never overwrite a shipped URL.
+
+For a screen recording you already have, run
+`bun run encode:changelog my-change /path/to/recording.mov 2 7` to take seven
+seconds starting at second two. Use sample data and crop to the relevant
+control. An 800 × 720 frame fits the page. Leave a moment to read the result.
+
+Review the silent loop and its poster for legibility and private information.
+Commit the MP4 and WebP in `apps/marketing/static/changelog-clips/` along with
+the fragment. Keep sources and intermediates in ignored `tmp/changelog/`.
+Each pair must fit in 500 kB. The encoder strips audio and metadata, limits
+the width to 960 pixels and enforces a duration of 5 to 10 seconds.
+
+Paste the printed link at the end of the bullet. The site embeds the loop
+below the text. GitHub and feed readers keep a link you can also share.
+
+## Discord announcements
+
+The release workflow turns each demo link into a ▶️ and posts the MP4 below
+the announcement. The first sentence of the bullet becomes the caption.
+To give a clip a shorter description, add its filename without `.mp4` as a
+key in `config/changelog-captions.json`. Describe what someone can do.
+
+If delivery stops, check the channel and the message IDs in the workflow
+summary before sending anything else. Run **Announce Release** with the
+published tag and the original Discord message ID. Use `edit` to refresh
+only the notes, `clip` with a single missing filename stem to send that
+video, or `edit-and-clips` if no clips have been sent yet. Use `publish`
+only when there is no announcement.

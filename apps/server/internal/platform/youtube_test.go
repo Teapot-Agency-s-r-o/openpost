@@ -286,3 +286,37 @@ func TestYouTubeUploadMediaWithMetadataSurfacesProcessingFailures(t *testing.T) 
 		t.Fatalf("expected terminal processing classification, got %q, %v", retryClass, ok)
 	}
 }
+
+func TestYouTubeChannelFailures(t *testing.T) {
+	original := httpClient
+	t.Cleanup(func() { httpClient = original })
+	for _, tc := range []struct {
+		status     int
+		body, code string
+	}{
+		{200, `{"items":[]}`, "youtube:no_channel"},
+		{401, `{"error":{"code":401,"errors":[{"reason":"youtubeSignupRequired"}]}}`, "youtube:no_channel"},
+		{403, `{"error":{"code":403,"errors":[{"reason":"authenticatedUserAccountSuspended"}]}}`, "youtube:channel_suspended"},
+		{403, `{"error":{"code":403,"errors":[{"reason":"insufficientPermissions"}]}}`, "403"},
+	} {
+		httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return jsonResponseWithStatus(r, tc.status, tc.body), nil
+		})}
+		_, err := NewYouTubeAdapter("", "", "").GetProfile(t.Context(), "token")
+		var failure *HTTPError
+		if !errors.As(err, &failure) || failure.Code != tc.code {
+			t.Errorf("want %s, got %v", tc.code, err)
+		}
+	}
+}
+
+func TestYouTubeChannelQuotaIsNotATemporarySlowdown(t *testing.T) {
+	err := youtubeAPIError(&youtubeHTTPResponse{
+		statusCode: http.StatusBadRequest,
+		body:       []byte(`{"error":{"code":400,"errors":[{"reason":"uploadLimitExceeded","domain":"youtube.video"}]}}`),
+	})
+	var rejection *HTTPError
+	if !errors.As(err, &rejection) || rejection.Code != "uploadLimitExceeded" || rejection.RetryAfter != 0 {
+		t.Fatalf("want channel upload limit, got %#v", err)
+	}
+}

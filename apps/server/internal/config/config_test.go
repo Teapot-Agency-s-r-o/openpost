@@ -73,6 +73,7 @@ var configTestEnvKeys = []string{
 	"OPENPOST_STOCK_MEDIA_ENABLED",
 	"OPENPOST_PEXELS_API_KEY",
 	"OPENPOST_ZERNIO_API_KEY", "OPENPOST_ZERNIO_WORKSPACE_ID",
+	"OPENPOST_ZERNIO_INSTANCE_API_KEY", "OPENPOST_ZERNIO_INSTANCE_PLATFORMS",
 	"OPENPOST_UNSPLASH_ACCESS_KEY",
 	"OPENPOST_PIXABAY_API_KEY",
 	"OPENPOST_FEEDBACK_ENABLED",
@@ -138,6 +139,7 @@ var configTestEnvKeys = []string{
 	"LINKEDIN_DISABLE_THREAD_REPLIES",
 	"OPENPOST_DISABLE_LINKEDIN_THREAD_REPLIES",
 	"OPENPOST_LINKEDIN_ORGANIZATIONS_ENABLED",
+	"OPENPOST_ENABLE_FACEBOOK_INSIGHTS",
 	"OPENPOST_DISABLE_TIKTOK_DISPLAY_API",
 	"OPENPOST_DISABLE_TIKTOK_DIRECT_POST",
 	"OPENPOST_DISABLE_TIKTOK_INBOX_UPLOAD",
@@ -515,6 +517,41 @@ func TestZernioServerKeyRequiresOneWorkspaceAndSupportsSecretFiles(t *testing.T)
 	require.ErrorContains(t, Load().ValidateRuntime(), "OPENPOST_ZERNIO_WORKSPACE_ID")
 }
 
+func TestZernioInstanceRoutingIsIndependentOfWorkspaceKey(t *testing.T) {
+	t.Setenv("OPENPOST_DATABASE_URL", "postgres://localhost/openpost")
+	t.Setenv("OPENPOST_EDITION", EditionSelfHost)
+	t.Setenv("OPENPOST_ZERNIO_WORKSPACE_ID", "workspace")
+	t.Setenv("OPENPOST_ZERNIO_API_KEY", "legacy")
+	t.Setenv("OPENPOST_ZERNIO_INSTANCE_PLATFORMS", "tiktok,instagram,facebook,threads,whatsapp,googlebusiness,pinterest")
+	require.ErrorContains(t, Load().ValidateRuntime(), "OPENPOST_ZERNIO_INSTANCE_API_KEY")
+	path := filepath.Join(t.TempDir(), "instance-secret")
+	require.NoError(t, os.WriteFile(path, []byte("instance-key\n"), 0600))
+	t.Setenv("OPENPOST_ZERNIO_INSTANCE_API_KEY_FILE", path)
+	cfg := Load()
+	require.NoError(t, cfg.ValidateRuntime())
+	require.Equal(t, "instance-key", cfg.Zernio.InstanceAPIKey)
+	require.Equal(t, "legacy", cfg.Zernio.ForWorkspace("workspace"))
+	require.Empty(t, cfg.Zernio.ForWorkspace("other"))
+	for _, network := range []string{"tiktok", "instagram", "facebook", "threads", "whatsapp", "googlebusiness", "pinterest"} {
+		require.True(t, cfg.Zernio.InstanceEnabled(network), network)
+	}
+	require.False(t, cfg.Zernio.InstanceEnabled("slack"))
+	fingerprint := cfg.Zernio.InstanceFingerprint()
+	require.NotEmpty(t, fingerprint)
+	t.Setenv("OPENPOST_ZERNIO_INSTANCE_PLATFORMS", "")
+	require.Equal(t, fingerprint, Load().Zernio.InstanceFingerprint())
+	require.False(t, Load().Zernio.InstanceEnabled("instagram"))
+	t.Setenv("OPENPOST_ZERNIO_INSTANCE_API_KEY", "replacement")
+	require.NotEqual(t, fingerprint, Load().Zernio.InstanceFingerprint())
+	require.Equal(t, cfg.Zernio.Fingerprint(), Load().Zernio.Fingerprint())
+	for _, key := range []string{"legacy", "bad key"} {
+		t.Setenv("OPENPOST_ZERNIO_INSTANCE_API_KEY", key)
+		err := Load().ValidateRuntime()
+		require.ErrorContains(t, err, "OPENPOST_ZERNIO_INSTANCE_API_KEY")
+		require.NotContains(t, err.Error(), key)
+	}
+}
+
 func TestCloudRegistersNativeSlack(t *testing.T) {
 	t.Setenv("OPENPOST_EDITION", EditionCloud)
 	providers, _, err := platform.BuildAdapterRegistry(Load().ProviderApps, platform.RegistryOptions{})
@@ -609,4 +646,10 @@ func TestSelfHostedFeedbackDefaults(t *testing.T) {
 	require.NoError(t, cfg.ValidateManagedRuntimeSettings())
 	t.Setenv("OPENPOST_FEEDBACK_ENABLED", "false")
 	require.False(t, Load().FeedbackEnabled)
+}
+
+func TestFacebookInsightsDefaultAndOperatorOptOut(t *testing.T) {
+	require.True(t, Load().EnableFacebookInsights)
+	t.Setenv("OPENPOST_ENABLE_FACEBOOK_INSIGHTS", "false")
+	require.False(t, Load().EnableFacebookInsights)
 }

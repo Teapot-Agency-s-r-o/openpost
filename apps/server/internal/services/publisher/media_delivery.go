@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -40,7 +41,7 @@ type mediaUploadTarget struct {
 	account     *models.SocialAccount
 	provider    platform.Publisher
 	token       string
-	relations   *renditionMediaRelations
+	relations   renditionMediaRelations
 }
 
 func (s *Service) platformMediaID(ctx context.Context, target *mediaUploadTarget, media models.MediaAttachment) (string, error) {
@@ -61,7 +62,7 @@ func (s *Service) platformMediaID(ctx context.Context, target *mediaUploadTarget
 		if err != nil {
 			return "", err
 		}
-		target.relations = &relations
+		target.relations = relations
 	}
 	state, storedRelations, err := s.loadRenditionMediaDeliveryState(ctx, target, media.ID)
 	if err != nil {
@@ -71,7 +72,7 @@ func (s *Service) platformMediaID(ctx context.Context, target *mediaUploadTarget
 	if resumable && expiredReadyMedia(target.account.Platform, state) {
 		state = platform.ResumableMediaUploadState{TotalBytes: media.Size}
 	}
-	if state.Status == platform.MediaUploadReady && state.ProviderMediaID != "" && storedRelations == *target.relations {
+	if state.Status == platform.MediaUploadReady && state.ProviderMediaID != "" && maps.Equal(storedRelations, target.relations) {
 		return state.ProviderMediaID, nil
 	}
 	if resumable {
@@ -147,31 +148,36 @@ func (s *Service) validateRenditionMediaDeliveryOwner(ctx context.Context, publi
 	return nil
 }
 
-type renditionMediaRelations struct {
-	coverID     string
-	thumbnailID string
-	captionID   string
-}
+type renditionMediaRelations map[string]string
 
 func (s *Service) renditionMediaRelations(ctx context.Context, workspaceID string, settings map[string]any) (renditionMediaRelations, error) {
-	relations := renditionMediaRelations{
-		coverID:     localSettingMediaID(settings, "cover_media_id"),
-		thumbnailID: localSettingMediaID(settings, "thumbnail_media_id"),
-		captionID:   localSettingMediaID(settings, "caption_media_id"),
+	relations := renditionMediaRelations{}
+	for _, role := range []string{"cover", "thumbnail", "caption"} {
+		if id := localSettingMediaID(settings, role+"_media_id"); id != "" {
+			relations[role] = id
+		}
 	}
-	for role, mediaID := range map[string]string{
-		"cover": relations.coverID, "thumbnail": relations.thumbnailID, "caption": relations.captionID,
-	} {
-		if mediaID == "" {
-			continue
-		}
-		var count int
-		if err := s.db.NewSelect().ColumnExpr("COUNT(*)").TableExpr("media_attachments").
-			Where("id = ? AND workspace_id = ?", mediaID, workspaceID).Scan(ctx, &count); err != nil {
-			return renditionMediaRelations{}, fmt.Errorf("validating %s media relation: %w", role, err)
-		}
-		if count != 1 {
-			return renditionMediaRelations{}, fmt.Errorf("%s media %s does not belong to workspace %s", role, mediaID, workspaceID)
+	for i, id := range settingx.CaptionMediaIDs(settings) {
+		relations[fmt.Sprintf("caption:%d", i)] = id
+	}
+	if len(relations) == 0 {
+		return relations, nil
+	}
+	ids := make([]string, 0, len(relations))
+	for _, id := range relations {
+		ids = append(ids, id)
+	}
+	var owned []string
+	if err := s.db.NewSelect().Column("id").Table("media_attachments").Where("workspace_id = ? AND id IN (?)", workspaceID, bun.List(ids)).Scan(ctx, &owned); err != nil {
+		return nil, fmt.Errorf("validating media relations: %w", err)
+	}
+	found := make(map[string]bool, len(owned))
+	for _, id := range owned {
+		found[id] = true
+	}
+	for role, id := range relations {
+		if !found[id] {
+			return nil, fmt.Errorf("%s media %s does not belong to workspace %s", role, id, workspaceID)
 		}
 	}
 	return relations, nil
@@ -215,6 +221,11 @@ func (s *Service) resumablePlatformMediaID(
 	}
 	defer closeReaders()
 	providerMediaID, uploadErr := uploader.UploadMediaResumable(ctx, target.token, account.AccountID, req, state, checkpoint)
+	if errors.Is(uploadErr, platform.ErrMediaProcessingPending) {
+		// Keep the accepted media checkpoint. A continuation runs through the same
+		// upload owner without spending a failed-attempt retry or creating a post.
+		return "", &providerwrite.OutcomeError{Kind: string(platform.PublishSubmissionPending), ProviderState: "media_processing", RetryAfter: 30 * time.Second, Err: uploadErr}
+	}
 	if uploadErr != nil {
 		return "", s.recordRenditionMediaUploadFailure(ctx, target, media.ID, state, uploadErr)
 	}
@@ -246,6 +257,7 @@ func (s *Service) recordRenditionMediaUploadFailure(
 	uploadErr = redactResumableMediaStateFromError(uploadErr, state.OpaqueState)
 	state.Status = platform.MediaUploadFailed
 	classification, classified := platform.MediaRetryClassificationForError(uploadErr)
+	failureCode := deliveryfailure.Classify(uploadErr).Code
 	switch {
 	case classified:
 		state.RetryClassification = classification
@@ -253,7 +265,7 @@ func (s *Service) recordRenditionMediaUploadFailure(
 		state.RetryClassification = platform.MediaRetryReconcile
 	case state.OpaqueState != "":
 		state.RetryClassification = platform.MediaRetrySafeResume
-	case isExpiredTokenError(uploadErr), deliveryfailure.Classify(uploadErr).Code == "youtube:daily_upload_quota_exceeded":
+	case isExpiredTokenError(uploadErr), failureCode == "youtube:daily_upload_quota_exceeded", failureCode == "uploadLimitExceeded":
 		// The provider rejected the request before accepting media: an expired
 		// credential is refreshed and retried, and a quota rejection keeps a later
 		// explicit attempt possible while the publication policy stops retries.
@@ -368,16 +380,9 @@ func (s *Service) loadRenditionMediaDeliveryState(ctx context.Context, target *m
 		Scan(ctx); err != nil {
 		return platform.ResumableMediaUploadState{}, renditionMediaRelations{}, fmt.Errorf("loading rendition media delivery relations: %w", err)
 	}
-	var storedRelations renditionMediaRelations
+	storedRelations := renditionMediaRelations{}
 	for _, row := range rows {
-		switch row.Role {
-		case "cover":
-			storedRelations.coverID = row.RelatedMediaID
-		case "thumbnail":
-			storedRelations.thumbnailID = row.RelatedMediaID
-		case "caption":
-			storedRelations.captionID = row.RelatedMediaID
-		}
+		storedRelations[row.Role] = row.RelatedMediaID
 	}
 	opaqueState := ""
 	if len(delivery.SessionStateEnc) > 0 {
@@ -409,7 +414,7 @@ func (s *Service) saveRenditionMediaDelivery(
 	errorMessage string,
 ) error {
 	publication, rendition, account := target.publication, target.rendition, target.account
-	relations := *target.relations
+	relations := target.relations
 	var encryptedState []byte
 	if state.OpaqueState != "" {
 		if s.mediaStateEncryptor == nil {
@@ -473,16 +478,11 @@ func (s *Service) saveRenditionMediaDelivery(
 			Exec(ctx); err != nil {
 			return fmt.Errorf("replacing rendition media delivery relations: %w", err)
 		}
-		rows := make([]models.RenditionMediaDeliveryRelation, 0, 3)
-		for _, relation := range [...]struct{ role, mediaID string }{
-			{"cover", relations.coverID}, {"thumbnail", relations.thumbnailID}, {"caption", relations.captionID},
-		} {
-			if relation.mediaID != "" {
-				rows = append(rows, models.RenditionMediaDeliveryRelation{
-					WorkspaceID: publication.WorkspaceID, RenditionID: rendition.ID,
-					DeliveryMediaID: mediaID, Role: relation.role, RelatedMediaID: relation.mediaID,
-				})
-			}
+		rows := make([]models.RenditionMediaDeliveryRelation, 0, len(relations))
+		for role, relatedID := range relations {
+			rows = append(rows, models.RenditionMediaDeliveryRelation{
+				WorkspaceID: publication.WorkspaceID, RenditionID: rendition.ID, DeliveryMediaID: mediaID, Role: role, RelatedMediaID: relatedID,
+			})
 		}
 		if len(rows) == 0 {
 			return nil
@@ -562,19 +562,8 @@ func (s *Service) renditionUploadRequest(ctx context.Context, workspaceID string
 		readers = append(readers, captionReader)
 	}
 	req := platform.UploadMediaRequest{
-		// A media upload can create the provider post (YouTube). Recheck the
-		// review gate and the worker lease immediately before the write.
 		BeforeWrite: func(writeCtx context.Context) error {
-			if err := publicationauth.RequireReview(writeCtx, s.db, rendition.PublicationID); err != nil {
-				return &platform.MediaUploadError{RetryClassification: platform.MediaRetrySafeResume, Err: err}
-			}
-			if err := publicationtracking.Require(writeCtx, s.db, rendition.PublicationID, rendition.ID); err != nil {
-				return &platform.MediaUploadError{RetryClassification: platform.MediaRetrySafeResume, Err: err}
-			}
-			if err := providerwrite.RequireCurrentJobExecution(writeCtx, s.db, ""); err != nil {
-				return &platform.MediaUploadError{RetryClassification: platform.MediaRetrySafeResume, Err: err}
-			}
-			return nil
+			return s.checkMediaWrite(writeCtx, rendition)
 		},
 		Profile:       rendition.Profile,
 		OutputProfile: rendition.OutputProfile,
@@ -608,7 +597,61 @@ func (s *Service) renditionUploadRequest(ctx context.Context, workspaceID string
 		req.CaptionSize = caption.Size
 		req.CaptionReader = captionReader
 	}
+	if ids := settingx.CaptionMediaIDs(settings); len(ids) > 0 {
+		files, err := s.captionFiles(ctx, workspaceID, ids)
+		if err != nil {
+			closeReaders()
+			return platform.UploadMediaRequest{}, nil, err
+		}
+		req.CaptionFiles = files
+	}
 	return req, closeReaders, nil
+}
+
+// A media upload can create the provider post (YouTube). Recheck the
+// review gate and the worker lease immediately before the write.
+func (s *Service) checkMediaWrite(writeCtx context.Context, rendition *models.Rendition) error {
+	if err := publicationauth.RequireReview(writeCtx, s.db, rendition.PublicationID); err != nil {
+		return &platform.MediaUploadError{RetryClassification: platform.MediaRetrySafeResume, Err: err}
+	}
+	if err := publicationtracking.Require(writeCtx, s.db, rendition.PublicationID, rendition.ID); err != nil {
+		return &platform.MediaUploadError{RetryClassification: platform.MediaRetrySafeResume, Err: err}
+	}
+	if err := providerwrite.RequireCurrentJobExecution(writeCtx, s.db, ""); err != nil {
+		return &platform.MediaUploadError{RetryClassification: platform.MediaRetrySafeResume, Err: err}
+	}
+	return nil
+}
+
+// Resolve every track before the primary upload, but open only one blob at
+// a time. A resumable upload may spend hours transferring the video first.
+func (s *Service) captionFiles(ctx context.Context, workspaceID string, ids []string) (map[string]platform.CaptionFile, error) {
+	if s.db == nil || s.storage == nil {
+		return nil, errors.New("caption media storage is not configured")
+	}
+	var files []models.MediaAttachment
+	if err := s.db.NewSelect().Model(&files).Where("workspace_id = ? AND id IN (?)", workspaceID, bun.List(ids)).Scan(ctx); err != nil {
+		return nil, fmt.Errorf("loading caption files: %w", err)
+	}
+	resolved := make(map[string]platform.CaptionFile, len(files))
+	for _, file := range files {
+		resolved[file.ID] = platform.CaptionFile{
+			MimeType: file.MimeType, Size: file.Size,
+			Open: func() (io.ReadCloser, error) {
+				reader, err := s.storage.Open(ctx, filepath.Base(file.FilePath))
+				if err != nil {
+					return nil, mediaAccessError(file, err)
+				}
+				return reader, nil
+			},
+		}
+	}
+	for _, id := range ids {
+		if _, ok := resolved[id]; !ok {
+			return nil, fmt.Errorf("loading caption media %s: %w", id, sql.ErrNoRows)
+		}
+	}
+	return resolved, nil
 }
 
 func (s *Service) openMediaReaderAt(ctx context.Context, storageKey string, offset int64) (io.ReadCloser, error) {

@@ -14,6 +14,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humaecho"
 	"github.com/labstack/echo/v4"
+	"github.com/openpost/backend/internal/capabilities"
 	"github.com/openpost/backend/internal/config"
 	"github.com/openpost/backend/internal/models"
 	"github.com/openpost/backend/internal/platform"
@@ -29,10 +30,12 @@ import (
 const zernioSecret = "temporary-secret-for-redaction"
 
 type zernioStub struct {
-	calls    int
-	fail     bool
-	redirect string
-	platform string
+	calls     int
+	fail      bool
+	pending   bool
+	redirect  string
+	profileID string
+	platform  string
 }
 
 var zernioIdentity = zernio.Identity{UserID: "remote", WorkspaceID: "team"}
@@ -47,18 +50,26 @@ func (s *zernioStub) Profiles(_ context.Context, key string) (zernio.Identity, [
 	}
 	return zernioIdentity, []zernio.Profile{{ID: "profile", Name: "Orchard"}}, nil
 }
-func (s *zernioStub) CreateProfile(context.Context, string, string, string) (zernio.Profile, error) {
-	return zernio.Profile{ID: "profile", Name: "Orchard"}, nil
+func (s *zernioStub) CreateProfile(_ context.Context, _, name, external string) (zernio.Profile, error) {
+	return zernio.Profile{ID: "created", Name: name, ExternalID: external}, nil
 }
 func (s *zernioStub) StartConnection(_ context.Context, key string, i zernio.ConnectionInput) (zernio.Connection, error) {
 	if key != zernioSecret {
 		return zernio.Connection{}, zernio.ErrUnauthorized
 	}
-	s.redirect, s.platform = i.RedirectURL, i.Platform
+	s.redirect, s.platform, s.profileID = i.RedirectURL, i.Platform, i.ProfileID
+	if i.Platform == "telegram" {
+		return zernio.Connection{ID: "remote-flow", Platform: i.Platform, ProfileID: i.ProfileID,
+			Status: "awaiting_authorization", ExpiresAt: time.Now().Add(time.Minute),
+			AccessCode: &zernio.TelegramAccessCode{Code: "ZRN-ABC123", BotUsername: "LateScheduleBot"}}, nil
+	}
 	return zernio.Connection{ID: "remote-flow", Platform: i.Platform, ProfileID: i.ProfileID, Status: "awaiting_authorization", AuthURL: "https://www.instagram.com/oauth/authorize?state=provider"}, nil
 }
 func (s *zernioStub) GetConnection(context.Context, string, string) (zernio.Connection, error) {
-	return zernio.Connection{ID: "remote-flow", Platform: s.platform, ProfileID: "profile", Status: "connected", AccountIDs: []string{"z-" + s.platform}}, nil
+	if s.pending {
+		return zernio.Connection{ID: "remote-flow", Platform: s.platform, ProfileID: s.profileID, Status: "awaiting_authorization"}, nil
+	}
+	return zernio.Connection{ID: "remote-flow", Platform: s.platform, ProfileID: s.profileID, Status: "connected", AccountIDs: []string{"z-" + s.platform}}, nil
 }
 func (s *zernioStub) ConnectedAccounts(_ context.Context, _ string, c zernio.Connection) (zernio.Identity, []zernio.Destination, error) {
 	return zernioIdentity, []zernio.Destination{{ID: c.AccountIDs[0], Platform: c.Platform, PlatformUserID: "ig", ProfileID: c.ProfileID, Username: "ada"}}, nil
@@ -74,7 +85,16 @@ func (s *zernioStub) signIn(t *testing.T, e *echo.Echo, network string) string {
 	t.Helper()
 	started := publicationApplicationRequest(t.Context(), t, e, http.MethodPost, "/api/v1/accounts/zernio/connect", map[string]string{"workspace_id": "ws-1", "platform": network})
 	require.Equal(t, 200, started.Code, started.Body.String())
-	confirmed := publicationApplicationRequest(t.Context(), t, e, http.MethodPost, "/api/v1/accounts/zernio/complete", map[string]string{"state": s.state(t)})
+	var state string
+	if network == "telegram" {
+		var launch ZernioConnectOutputBody
+		require.NoError(t, json.Unmarshal(started.Body.Bytes(), &launch))
+		require.NotNil(t, launch.Telegram)
+		state = launch.Telegram.State
+	} else {
+		state = s.state(t)
+	}
+	confirmed := publicationApplicationRequest(t.Context(), t, e, http.MethodPost, "/api/v1/accounts/zernio/complete", map[string]string{"state": state})
 	require.Equal(t, 200, confirmed.Code, confirmed.Body.String())
 	var body AccountConnectionResponse
 	require.NoError(t, json.Unmarshal(confirmed.Body.Bytes(), &body))
@@ -306,6 +326,44 @@ func TestServerZernioKeyRequiresWorkspaceAdminAndMatchingWorkspace(t *testing.T)
 	}
 }
 
+func TestZernioManagedTelegram(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := newMCPTestServer(t).db
+	e := echo.New()
+	api := humaecho.NewV4WithGroup(e, e.Group("/api/v1"), huma.DefaultConfig("Test", "1"))
+	h := NewOAuthHandler(db, crypto.NewTokenEncryptor("test-master-key"), nil, browserSessionTestAuthenticator(), false, "https://openpost.test")
+	h.zernio = config.ZernioKey{InstanceAPIKey: zernioSecret, InstancePlatforms: []string{"telegram"}}
+	remote := &zernioStub{pending: true}
+	h.registerZernio(api, remote)
+	started := publicationApplicationRequest(ctx, t, e, http.MethodPost, "/api/v1/accounts/zernio/connect", map[string]string{"workspace_id": "ws-1", "platform": "telegram"})
+	require.Equal(t, http.StatusOK, started.Code, started.Body.String())
+	require.Equal(t, "no-store", started.Header().Get("Cache-Control"))
+	require.Empty(t, remote.redirect)
+	var launch ZernioConnectOutputBody
+	require.NoError(t, json.Unmarshal(started.Body.Bytes(), &launch))
+	require.Empty(t, launch.AuthURL)
+	require.NotNil(t, launch.Telegram)
+	require.Equal(t, "ZRN-ABC123", launch.Telegram.Code)
+	require.Equal(t, "LateScheduleBot", launch.Telegram.BotUsername)
+	var challenge models.AuthChallenge
+	require.NoError(t, db.NewSelect().Model(&challenge).Where("type = 'zernio_connect'").Scan(ctx))
+	require.NotContains(t, challenge.Payload, launch.Telegram.Code)
+	require.NotContains(t, challenge.Payload, launch.Telegram.State)
+	require.WithinDuration(t, time.Now().Add(time.Minute), challenge.ExpiresAt, 5*time.Second)
+	complete := func() *httptest.ResponseRecorder {
+		return publicationApplicationRequest(ctx, t, e, http.MethodPost, "/api/v1/accounts/zernio/complete", map[string]string{"state": launch.Telegram.State})
+	}
+	pending := complete()
+	require.Equal(t, http.StatusConflict, pending.Code)
+	require.Contains(t, pending.Body.String(), "zernio_pending")
+	remote.pending = false
+	confirmed := complete()
+	require.Equal(t, http.StatusOK, confirmed.Code, confirmed.Body.String())
+	require.NotContains(t, confirmed.Body.String(), launch.Telegram.Code)
+	require.Equal(t, http.StatusBadRequest, complete().Code)
+}
+
 func TestZernioOneKeySchedulesAcrossNetworks(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -465,4 +523,63 @@ func TestZernioSchedulesThreadsWithEachPost(t *testing.T) {
 		})
 	}
 	require.Equal(t, 1, remote.calls, "scheduling must not contact Zernio")
+}
+
+func TestManagedNetworkSignIn(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := newMCPTestServer(t).db
+	e := echo.New()
+	api := humaecho.NewV4WithGroup(e, e.Group("/api/v1"), huma.DefaultConfig("Test", "1"))
+	oauth := NewOAuthHandler(db, crypto.NewTokenEncryptor("test-master-key"), nil, browserSessionTestAuthenticator(), false, "https://openpost.test")
+	networks := []string{"instagram", "tiktok", "facebook", "threads", "whatsapp", "googlebusiness", "pinterest", "telegram"}
+	oauth.zernio = config.ZernioKey{InstanceAPIKey: zernioSecret, InstancePlatforms: networks}
+	remote := &zernioStub{}
+	oauth.registerZernio(api, remote)
+	oauth.ListProviders(api)
+	oauth.ListAccounts(api)
+	oauth.SetProviderReadiness(providerreadiness.NewService(providerreadiness.NewRepository(db), providerreadiness.ServiceOptions{ManagedProduction: true, DefaultControl: providerreadiness.RuntimeControlStateEnabled}))
+	list := func(path string) []byte {
+		response := publicationApplicationRequest(ctx, t, e, http.MethodGet, "/api/v1/accounts"+path+"?workspace_id=ws-1", nil)
+		require.Equal(t, 200, response.Code)
+		require.NotContains(t, response.Body.String(), zernioSecret)
+		return response.Body.Bytes()
+	}
+	var providers []ProviderInfo
+	require.NoError(t, json.Unmarshal(list("/providers"), &providers))
+	var managed []string
+	for _, p := range providers {
+		require.False(t, p.ZernioManage, "new workspaces shouldn't be asked for a key")
+		if p.ZernioManaged {
+			managed = append(managed, p.Platform)
+			require.True(t, p.ZernioAvailable && p.Configured && p.Readiness.Connectable, p.Platform)
+			require.Empty(t, p.ConfiguredConnectionModes)
+			require.Equal(t, "zernio", p.AuthMode)
+		}
+	}
+	require.ElementsMatch(t, networks, managed)
+	require.Zero(t, remote.calls)
+	_, err := db.ExecContext(ctx, "UPDATE workspace_members SET role='editor' WHERE workspace_id='ws-1' AND user_id='user-1'")
+	require.NoError(t, err)
+	id := remote.signIn(t, e, "instagram")
+	var accounts []AccountResponse
+	require.NoError(t, json.Unmarshal(list(""), &accounts))
+	var found bool
+	for _, account := range accounts {
+		if account.ID == id {
+			found = true
+			require.True(t, account.ZernioManaged)
+		}
+	}
+	require.True(t, found)
+	var a models.SocialAccount
+	require.NoError(t, db.NewSelect().Model(&a).Where("id = ?", id).Scan(ctx))
+	cap, ok := capabilities.ZernioCapability("instagram", "image_post", "instagram.feed")
+	require.True(t, ok)
+	for _, key := range []string{zernioSecret, "different-key", ""} {
+		opts := providerreadiness.ServiceOptions{ManagedProduction: true, DefaultControl: providerreadiness.RuntimeControlStateEnabled, ZernioInstanceFingerprint: config.ZernioKey{InstanceAPIKey: key}.InstanceFingerprint()}
+		ready := providerreadiness.NewService(providerreadiness.NewRepository(db), opts)
+		decision := ready.DecideAccountPublication(ctx, a, cap, providerreadiness.OperationPublishScheduled, providerreadiness.ExecutionIntentProduction, "")
+		require.Equal(t, key == zernioSecret, decision.Publishable, "%+v", decision)
+	}
 }

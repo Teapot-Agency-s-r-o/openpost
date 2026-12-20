@@ -31,10 +31,11 @@ var facebookVideoUploadPollDelay = 5 * time.Second
 var ErrNoFacebookPages = errors.New("facebook account has no manageable pages")
 
 type FacebookAdapter struct {
-	clientID     string
-	clientSecret string
-	redirectURI  string
-	graphVersion string
+	clientID        string
+	clientSecret    string
+	redirectURI     string
+	graphVersion    string
+	disableInsights bool
 }
 
 func NewFacebookAdapter(clientID, clientSecret, redirectURI string) *FacebookAdapter {
@@ -66,7 +67,7 @@ func (f *FacebookAdapter) graphURL(path string) string {
 }
 
 func (f *FacebookAdapter) GenerateAuthURL(state string) (string, map[string]string) {
-	return f.generateAuthURL(state, facebookScopes())
+	return f.generateAuthURL(state, f.facebookScopes())
 }
 
 func (f *FacebookAdapter) GeneratePublishOnlyAuthURL(state string) (string, map[string]string) {
@@ -606,15 +607,30 @@ type facebookVideoPhase struct {
 	} `json:"error"`
 }
 
+func facebookVideoFailed(status string) bool {
+	switch status {
+	case "error", "expired", "failed", "upload_failed", "processing_failed", "publishing_failed", "publish_failed":
+		return true
+	}
+	return false
+}
+
+func (phase facebookVideoPhase) complete() bool {
+	return phase.Status == "complete" || phase.Status == "completed"
+}
+
 func (s facebookVideoStatus) failed() bool {
-	return s.UploadingPhase.Error.Message != "" || s.ProcessingPhase.Error.Message != "" || s.PublishingPhase.Error.Message != "" || s.PublishingPhase.Status == "error" ||
-		s.UploadingPhase.Status == "error" || s.ProcessingPhase.Status == "error" ||
-		s.VideoStatus == "error" || s.VideoStatus == "expired"
+	for _, phase := range []facebookVideoPhase{s.UploadingPhase, s.ProcessingPhase, s.PublishingPhase} {
+		if phase.Error.Message != "" || facebookVideoFailed(phase.Status) {
+			return true
+		}
+	}
+	return facebookVideoFailed(s.VideoStatus)
 }
 
 func (s facebookVideoStatus) uploadComplete() bool {
 	// Finish starts provider processing, so upload readiness cannot wait for it.
-	return !s.failed() && (s.UploadingPhase.Status == "complete" || s.VideoStatus == "upload_complete" || s.VideoStatus == "ready")
+	return !s.failed() && (s.UploadingPhase.complete() || s.VideoStatus == "upload_complete" || s.VideoStatus == "upload_completed" || s.VideoStatus == "ready")
 }
 
 func isTransientFacebookVideoPollError(err error) bool {
@@ -687,7 +703,8 @@ func (f *FacebookAdapter) publishVideo(ctx context.Context, accessToken, pageID 
 	if err != nil {
 		return "", fmt.Errorf("facebook video publish: %w", err)
 	}
-	return facebookPublishedID("facebook video publish", respBody)
+	// Comments, insights and preferred thumbnails all use the video ID.
+	return facebookPublishedObjectID("facebook video publish", respBody, true)
 }
 
 func facebookVideoDescription(req *PublishRequest) string {
@@ -956,6 +973,10 @@ func (f *FacebookAdapter) DeleteComment(ctx context.Context, accessToken, _ stri
 }
 
 func facebookPublishedID(label string, respBody []byte) (string, error) {
+	return facebookPublishedObjectID(label, respBody, false)
+}
+
+func facebookPublishedObjectID(label string, respBody []byte, preferVideoID bool) (string, error) {
 	var publishResp struct {
 		ID     string `json:"id"`
 		PostID string `json:"post_id"`
@@ -981,6 +1002,9 @@ func facebookPublishedID(label string, respBody []byte) (string, error) {
 			Subcode:    firstSafeProviderCode([]any{publishResp.Error.Subcode}),
 		})
 	}
+	if preferVideoID && strings.TrimSpace(publishResp.ID) != "" {
+		return strings.TrimSpace(publishResp.ID), nil
+	}
 	id := textutil.FirstNonEmpty(publishResp.PostID, publishResp.ID)
 	if id == "" {
 		return "", fmt.Errorf("%s: missing published id", label)
@@ -988,8 +1012,10 @@ func facebookPublishedID(label string, respBody []byte) (string, error) {
 	return id, nil
 }
 
-func facebookScopes() []string {
-	return []string{
+const facebookInsightsScope = "read_insights"
+
+func (f *FacebookAdapter) facebookScopes() []string {
+	scopes := []string{
 		metaBusinessManagementScope,
 		"pages_show_list",
 		"pages_read_engagement",
@@ -999,6 +1025,10 @@ func facebookScopes() []string {
 		"pages_manage_posts",
 		"pages_messaging",
 	}
+	if !f.disableInsights {
+		scopes = append(scopes, facebookInsightsScope)
+	}
+	return scopes
 }
 
 func pendingFacebookVideo(stage, videoID string) PublishResult {
@@ -1035,7 +1065,7 @@ func (f *FacebookAdapter) ResumePublish(ctx context.Context, token, pageID strin
 		pending.RetrySafety = PublishRetryNever
 		return pending, &HTTPError{StatusCode: http.StatusBadRequest, Code: "facebook_video_processing_failed"}
 	}
-	if status.PublishingPhase.Status == "complete" || status.VideoStatus == "published" {
+	if status.PublishingPhase.complete() || status.VideoStatus == "published" || status.VideoStatus == "publish_complete" {
 		// Reel comments and video insights use the upload's video ID. The
 		// finish response may instead identify its associated feed post.
 		if req.Profile != "story" && req.OutputProfile != "facebook.story" {

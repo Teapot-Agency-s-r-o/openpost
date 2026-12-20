@@ -515,6 +515,7 @@ func main() {
 		providerreadiness.NewRepository(db),
 		providerreadiness.ServiceOptions{
 			ZernioKeyFingerprint:         cfg.Zernio.Fingerprint(),
+			ZernioInstanceFingerprint:    cfg.Zernio.InstanceFingerprint(),
 			Configurations:               providerConfigurationCatalog,
 			ManagedProduction:            managedProviderProduction,
 			EnforceCertification:         enforceProviderCertification,
@@ -546,6 +547,7 @@ func main() {
 		EnableLinkedInOrganizations:   cfg.EnableLinkedInOrganizations,
 		EnableLinkedInMemberReads:     cfg.EnableLinkedInMemberReads,
 		EnableLinkedInMemberAnalytics: cfg.EnableLinkedInMemberAnalytics,
+		DisableFacebookInsights:       !cfg.EnableFacebookInsights,
 		DisableTikTokDisplayAPI:       cfg.DisableTikTokDisplayAPI,
 		DisableTikTokDirectPost:       cfg.DisableTikTokDirectPost,
 		DisableTikTokInboxUpload:      cfg.DisableTikTokInboxUpload,

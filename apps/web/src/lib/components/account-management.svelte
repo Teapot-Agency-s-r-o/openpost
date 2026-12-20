@@ -28,6 +28,7 @@
 	import AccountSlackDialog from './account-slack-dialog.svelte';
 	import FediverseConnectDialog from '#lib/components/fediverse-connect-dialog.svelte';
 	import TelegramConnectionDialog from '#lib/components/telegram-connection-dialog.svelte';
+	import TelegramCodeDialog from '#lib/components/telegram-code-dialog.svelte';
 	import AppToast from '#lib/components/app-toast.svelte';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
 	import Disclosure from '#lib/components/disclosure.svelte';
@@ -231,7 +232,7 @@
 	let lastFailedProvider = $state.raw<ProviderEntry | null>(null);
 	let lastFailedMessage = $state('');
 	let setupRequiredOpen = $state(false);
-	let connectingInstallationID = $state('');
+	let connectingProviderKey = $state('');
 
 	let blueskyModalOpen = $state(false);
 	let blueskyHandle = $state('');
@@ -245,6 +246,10 @@
 	let devnullError = $state('');
 	let discordModalOpen = $state(false);
 	let telegramModalOpen = $state(false);
+	let telegramLogin = $state.raw<{
+		request: ConnectionRequest;
+		challenge: components['schemas']['TelegramChallenge'];
+	} | null>(null);
 	let discordWebhookUrl = $state('');
 	let discordLoading = $state(false);
 	let discordError = $state('');
@@ -303,6 +308,7 @@
 		const workspaceID = selectedWorkspaceId;
 		const identity = auth.captureIdentity();
 		if (!workspaceID || !identity) return null;
+		connectingProviderKey = '';
 		return { workspaceID, identity, sequence: ++connectionMutationSequence };
 	}
 
@@ -407,7 +413,9 @@
 
 	function canRemoveAccount(account: SocialAccount) {
 		return (
-			canEditWorkspace && (account.publishing_backend !== 'zernio' || Boolean(zernioAdminProvider))
+			canEditWorkspace &&
+			(account.publishing_backend !== 'zernio' ||
+				(account.zernio_managed ? workspace?.role === 'admin' : Boolean(zernioAdminProvider)))
 		);
 	}
 
@@ -450,6 +458,7 @@
 		if (isConnectorAccount(action.account)) {
 			return m.accounts_connector_remove_body({ account });
 		}
+		if (action.account.zernio_managed) return m.accounts_managed_disconnect_body();
 		if (action.account.publishing_backend === 'zernio') {
 			return m.accounts_zernio_disconnect_body({ account });
 		}
@@ -864,6 +873,7 @@
 			blueskyError = '';
 			discordModalOpen = false;
 			telegramModalOpen = false;
+			telegramLogin = null;
 			discordLoading = false;
 			discordError = '';
 			compatModalOpen = false;
@@ -874,7 +884,7 @@
 			fediverseError = '';
 			fediverseChannels = [];
 			fediverseConnectionID = '';
-			connectingInstallationID = '';
+			connectingProviderKey = '';
 		}
 		if (editingWorkspaceID && editingWorkspaceID !== workspaceID) resetAccountEditor();
 	});
@@ -1265,7 +1275,7 @@
 
 	function providerActionEnabled(provider: ProviderEntry): boolean {
 		if (
-			connectingInstallationID !== provider.installation_id &&
+			connectingProviderKey !== providerKey(provider) &&
 			(providerCanConnect(provider) || providerReadiness(provider).action === 'retry')
 		) {
 			return true;
@@ -1281,7 +1291,7 @@
 	}
 
 	function providerActionLabel(provider: ProviderEntry): string {
-		if (connectingInstallationID && connectingInstallationID === provider.installation_id) {
+		if (connectingProviderKey && connectingProviderKey === providerKey(provider)) {
 			return m.common_connecting();
 		}
 		if (providerCanConnect(provider)) return m.common_connect();
@@ -1429,8 +1439,12 @@
 	}
 
 	function connectProvider(provider: ProviderEntry) {
-		if (!providerCanConnect(provider)) return;
+		if (!providerCanConnect(provider) || connectingProviderKey === providerKey(provider)) return;
 		clearConnectionFailure();
+		if (provider.zernio_managed && provider.platform !== 'instagram') {
+			void connectZernio(provider);
+			return;
+		}
 		if (
 			!isConnectorProvider(provider) &&
 			(usesRedirectOAuth(provider) ||
@@ -1452,12 +1466,12 @@
 		beginProviderConnection(provider, connectionMode);
 	}
 
-	async function connectZernio(method?: 'facebook_login') {
-		const provider = oauthConfirmProvider;
+	async function connectZernio(provider: ProviderEntry | null, method?: 'facebook_login') {
 		if (!canConnectWorkspace || !provider?.zernio_available || $auth.sessionExpired) return;
 		const request = beginConnectionRequest();
 		if (!request) return;
 		oauthConfirmOpen = false;
+		connectingProviderKey = providerKey(provider);
 		try {
 			const { data, error } = await client.POST('/accounts/zernio/connect', {
 				body: {
@@ -1469,6 +1483,10 @@
 			});
 			if (!isCurrentConnectionRequest(request) || $auth.sessionExpired || !canConnectWorkspace)
 				return;
+			if (!error && provider.platform === 'telegram' && data?.telegram) {
+				telegramLogin = { request, challenge: data.telegram };
+				return;
+			}
 			if (error || !data?.auth_url || new URL(data.auth_url).protocol !== 'https:') {
 				throw new Error();
 			}
@@ -1484,6 +1502,8 @@
 				undefined,
 				provider
 			);
+		} finally {
+			if (isCurrentConnectionRequest(request)) connectingProviderKey = '';
 		}
 	}
 
@@ -1546,7 +1566,7 @@
 		const workspaceID = request.workspaceID;
 		const installationID = provider.installation_id;
 		const isCurrentRequest = () => isCurrentConnectionRequest(request);
-		connectingInstallationID = installationID;
+		connectingProviderKey = providerKey(provider);
 		try {
 			const { data, error: requestError } = await client.POST(
 				'/accounts/connectors/{installation_id}/connections',
@@ -1575,7 +1595,7 @@
 				provider
 			);
 		} finally {
-			if (isCurrentRequest()) connectingInstallationID = '';
+			if (isCurrentRequest()) connectingProviderKey = '';
 		}
 	}
 </script>
@@ -1762,7 +1782,7 @@
 												</DropdownMenu.Content>
 											</DropdownMenu.Root>{/if}
 									</div>
-									{#if account.is_active && account.publishing_backend === 'zernio' && !account.capability_checked_at}
+									{#if account.is_active && account.publishing_backend === 'zernio' && !account.zernio_managed && !account.capability_checked_at}
 										{#if canConnectWorkspace && zernioAdminProvider}
 											<InlineNotice tone="warning" size="compact">
 												<p>{m.accounts_zernio_check_connection()}</p>
@@ -1911,7 +1931,7 @@
 									size="sm"
 									disabled={!providerActionEnabled(provider)}
 								>
-									{#if connectingInstallationID === provider.installation_id}
+									{#if connectingProviderKey === providerKey(provider)}
 										<ProtectedIcon
 											icon="loading"
 											class="size-4 animate-spin motion-reduce:animate-none"
@@ -1999,8 +2019,26 @@
 	</div>
 {/snippet}
 
-{#snippet publishingIssue(account: SocialAccount)}
-	{#if canEditWorkspace && account.is_active && !isConnectorAccount(account) && account.publishing_backend !== 'zernio'}
+{#snippet publishingIssue(account: SocialAccount, details = false)}
+	{@const needsReconnect = !account.capability_checked_at || !account.is_active}
+	{#if account.zernio_managed && (details || needsReconnect)}
+		{@const provider = providerEntries.find(
+			(entry) =>
+				entry.platform === account.platform && entry.zernio_managed && entry.zernio_available
+		)}
+		{#if provider && canConnectWorkspace}
+			<Button
+				variant="outline"
+				size="sm"
+				class="min-h-11 self-start sm:min-h-9"
+				disabled={!providerActionEnabled(provider)}
+				onclick={() => void reconnectAccount(account, provider)}
+				>{m.common_reconnect_account()}</Button
+			>
+		{:else if providersReady && needsReconnect}
+			<InlineNotice tone="warning" size="compact" message={m.accounts_managed_ask_admin()} />
+		{/if}
+	{:else if canEditWorkspace && account.is_active && !isConnectorAccount(account) && account.publishing_backend !== 'zernio'}
 		{@const provider = providerEntries.find(
 			(entry) =>
 				entry.platform === account.platform &&
@@ -2050,7 +2088,7 @@
 		? providerDescription(oauthConfirmProvider)
 		: null}
 	onConfirm={confirmOAuthConnection}
-	onZernio={connectZernio}
+	onZernio={(method) => void connectZernio(oauthConfirmProvider, method)}
 	onRetry={() => {
 		oauthConfirmOpen = false;
 		void loadProviders();
@@ -2187,7 +2225,16 @@
 	onErrorDismiss={() => (devnullError = '')}
 />
 
-{#if telegramModalOpen && selectedWorkspaceId}
+{#if telegramLogin && canConnectWorkspace && isCurrentConnectionRequest(telegramLogin.request) && !$auth.sessionExpired}
+	{@const login = telegramLogin}
+	<TelegramCodeDialog
+		challenge={login.challenge}
+		workspaceID={login.request.workspaceID}
+		onClose={() => (telegramLogin = null)}
+		onConnected={(connection) =>
+			finishConnection(login.request, connection, () => (telegramLogin = null))}
+	/>
+{:else if telegramModalOpen && selectedWorkspaceId}
 	{#key selectedWorkspaceId}
 		<TelegramConnectionDialog
 			workspaceID={selectedWorkspaceId}
@@ -2310,7 +2357,7 @@
 							</Button>
 						{/if}
 					</div>
-					{@render publishingIssue(editingAccount)}
+					{@render publishingIssue(editingAccount, true)}
 					<div class="space-y-2">
 						<Label for="account-alias">{m.accounts_internal_label()}</Label>
 						<Input

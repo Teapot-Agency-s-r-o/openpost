@@ -49,9 +49,12 @@ pages_manage_engagement
 pages_manage_metadata
 pages_manage_posts
 pages_messaging
+read_insights
 ```
 
 Complete Meta's review for your intended users. Comment access needs `pages_read_user_content`, and Messenger conversation reads need `pages_manage_metadata`. OpenPost requests `pages_messaging` even when you do not enable Direct messages.
+
+OpenPost requests `read_insights` by default for [Page Insights](#enable-page-insights). If your app lacks access, turn this permission off in OpenPost before connecting.
 
   </Step>
   <Step title="Copy the App ID and App Secret.">
@@ -80,6 +83,18 @@ In **Settings → Instance → Configuration → Provider apps**, choose **Faceb
     approved app supports.
   </Step>
 </Steps>
+
+### Enable Page Insights
+
+OpenPost requests `read_insights` for visibility and reach on new connections. Reconnect existing Pages to grant it.
+
+If Meta rejects sign-in with **Invalid Scopes: read_insights**, turn off **Request Facebook Page insights** in **Settings → Instance → Configuration → Provider behavior**, or set `OPENPOST_ENABLE_FACEBOOK_INSIGHTS=false`. [Reload your configuration](/self-hosting/configuration) and try again. Follower counts, feed engagement and replies still work.
+
+1. Once your app has access, check that **Request Facebook Page insights** is on. If you change it, save and restart OpenPost.
+2. Connect the Page or choose **Reconnect account** in **Accounts**. Sign in as someone who can perform the `ANALYZE` task on the Page and grant the requested permissions.
+3. Turn on **Analytics** in **Account details → Optional features**. In [Analytics](/guides/analytics), choose **Refresh data** and check a published feed post.
+
+Most [Page Insights metrics](https://developers.facebook.com/docs/graph-api/reference/insights/) update once a day. A video can show views even when reach is unavailable.
 
 ### Troubleshoot
 

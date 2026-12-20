@@ -5,9 +5,12 @@
 	import HeroAccent from '../_components/HeroAccent.svelte';
 	import { reveal, STAGGER_MS } from '../_components/motion/reveal';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { githubUrl } from '../_marketing';
+	import ChangeClip from './ChangeClip.svelte';
+	import { plainText } from '@openpost/changelog/release-items';
 	import PaceChart from './PaceChart.svelte';
-	import type { Group, Inline, ReleaseView } from './release-items';
+	import type { Group, Inline, ReleaseView } from '@openpost/changelog/release-items';
 
 	type ChangelogPageData = {
 		sections: Array<
@@ -32,6 +35,17 @@
 
 	let { data }: { data: ChangelogPageData } = $props();
 
+	// Keep ordinary release links intact in the feed, GitHub and text-only readers.
+	function demoURL(item: Inline[]) {
+		const link = item.at(-1);
+		if (
+			link?.type !== 'link' ||
+			!/^https:\/\/openpo\.st\/changelog-clips\/[a-z0-9]+(?:-[a-z0-9]+)*\.mp4$/.test(link.href)
+		)
+			return;
+		return new URL(link.href).pathname;
+	}
+
 	const changelogUrl = `${githubUrl}/blob/main/CHANGELOG.md`;
 	const numberFormat = new Intl.NumberFormat('en');
 	const kindClass = (kind: string) =>
@@ -43,6 +57,7 @@
 			(label) => ({ label, id: monthId(label) })
 		)
 	);
+	const linkedRelease = $derived(typeof window === 'undefined' ? '' : page.url.hash);
 	/* Open the newest release, and every release up to the first one with notes for customers. */
 	const firstUserIndex = $derived(
 		Math.max(
@@ -158,7 +173,7 @@
 						class="release scroll-mt-24"
 						aria-labelledby={`release-${entry.label}`}
 					>
-						<details open={index <= firstUserIndex}>
+						<details open={index <= firstUserIndex || linkedRelease === `#v${entry.label}`}>
 							<summary class="focus-ring">
 								<span class="release-title">
 									<h4 id={`release-${entry.label}`}>{heading(entry.label)}</h4>
@@ -228,7 +243,13 @@
 			</p>
 			<ul>
 				{#each group.items as item, itemIndex (itemIndex)}
-					<li>{@render inline(item)}</li>
+					{@const clip = demoURL(item)}
+					<li>
+						{@render inline(item)}
+						{#if clip}
+							<ChangeClip src={clip} label={plainText(item.slice(0, -1)).trim()} />
+						{/if}
+					</li>
 				{/each}
 			</ul>
 		</section>

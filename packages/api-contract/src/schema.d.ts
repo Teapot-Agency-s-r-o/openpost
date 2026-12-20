@@ -7978,6 +7978,8 @@ export interface components {
             slug: string;
             /** @description Whether this account supports thread replies in current server config */
             thread_replies_supported: boolean;
+            /** @description This account is linked through an instance-managed publishing connection. */
+            zernio_managed?: boolean;
         };
         AccountSelectionCompletionResponse: {
             /**
@@ -8047,6 +8049,8 @@ export interface components {
             thread_replies_supported: boolean;
             /** @description Workspace receiving the connected destinations */
             workspace_id: string;
+            /** @description This account is linked through an instance-managed publishing connection. */
+            zernio_managed?: boolean;
         };
         AccountSelectionOption: {
             avatar_url?: string;
@@ -15006,6 +15010,8 @@ export interface components {
             zernio_configured?: boolean;
             /** @description May manage this workspace's Zernio key and network permissions. */
             zernio_manage?: boolean;
+            /** @description The instance handles sign-in for this network. Start a connection without workspace key setup. */
+            zernio_managed?: boolean;
             /** @description This workspace can use a server-managed Zernio key. */
             zernio_server_key?: boolean;
         };
@@ -18122,6 +18128,18 @@ export interface components {
             /** Format: int64 */
             value: number;
         };
+        TelegramChallenge: {
+            bot_username: string;
+            /** @description Single-use secret to send privately to the bot. Do not log or store it. */
+            code: string;
+            /** Format: date-time */
+            expires_at: string;
+            /**
+             * Format: uuid
+             * @description Return this value to the completion endpoint in the same browser session.
+             */
+            state: string;
+        };
         Template: {
             animated: boolean;
             blank_url: string;
@@ -20271,7 +20289,9 @@ export interface components {
              * @example https://example.com/api/v1/schemas/ZernioConnectOutputBody.json
              */
             readonly $schema?: string;
+            /** @description Open this URL to sign in. Empty for Telegram, which uses a one-time code instead. */
             auth_url: string;
+            telegram?: components["schemas"]["TelegramChallenge"];
         };
         ZernioProfile: {
             id: string;

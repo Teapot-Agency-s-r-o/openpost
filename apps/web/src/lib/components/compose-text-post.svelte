@@ -941,6 +941,23 @@
 		settingsAccount ? dialogSettingsForAccount(settingsAccount) : {}
 	);
 	const settingsDialogMedia = $derived(mediaForSettingsDialog());
+	const coverImages = $derived.by(() => {
+		const ids = new SvelteSet<string>();
+		for (const post of posts) {
+			for (const id of post.mediaIds) ids.add(id);
+			for (const accountId of selectedAccountIds) {
+				for (const id of getVariantMediaIds(accountId, post.key) ?? []) ids.add(id);
+			}
+		}
+		return [...ids]
+			.map((id) => ({
+				id,
+				mimeType: composerMedia.mediaMimeTypes.get(id) ?? '',
+				size: composerMedia.mediaSizes.get(id)
+			}))
+			.filter((item) => item.mimeType.startsWith('image/'));
+	});
+
 	const settingsDialogMediaValues = $derived(
 		settingsAccount ? mediaSettingsForDialog(settingsAccount) : {}
 	);
@@ -1634,7 +1651,12 @@
 		for (const field of visibleSettings(account)) {
 			if (field.scope !== scope || next[field.key] !== undefined) continue;
 			if (field.default !== undefined) next[field.key] = parseComposerSettingValue(field.default);
-			else if (field.control === 'optional_boolean') continue;
+			else if (
+				field.control === 'optional_boolean' ||
+				field.key === 'caption_tracks' ||
+				field.key === 'localizations'
+			)
+				continue;
 			else if (field.type === 'boolean') next[field.key] = false;
 			else next[field.key] = '';
 		}
@@ -2101,6 +2123,12 @@
 		capabilityResolver.scheduleCapabilityResolve();
 	}
 
+	async function uploadCaptionFile(file: File) {
+		if (!selectedWorkspaceId) throw new UserFacingError(m.compose_please_select_workspace());
+		const uploaded = await uploadMediaFile({ workspaceId: selectedWorkspaceId, file });
+		return uploaded.id;
+	}
+
 	async function uploadDestinationSettingFile(
 		setting: SettingDefinition,
 		file: File,
@@ -2213,7 +2241,11 @@
 		account: SocialAccount,
 		presentation: ProviderReadinessPresentation
 	): string {
-		if (account.publishing_backend === 'zernio' && presentation.state === 'reconnect_required') {
+		if (
+			account.publishing_backend === 'zernio' &&
+			!account.zernio_managed &&
+			presentation.state === 'reconnect_required'
+		) {
 			return m.accounts_zernio_check_connection();
 		}
 		return readinessStateMessage(presentation.state, destinationPlatformName(account));
@@ -2239,11 +2271,10 @@
 		);
 	}
 
-	// Only offer reconnecting when readiness says reconnecting is the fix. Zernio accounts
-	// recover through their own connection check, which their message already names.
+	// Workspace-owned Zernio credentials need a key check before reconnecting.
 	function accountNeedsReconnect(account: SocialAccount): boolean {
 		if (!capabilityResolver.capabilityReadinessKnown) return false;
-		if (account.publishing_backend === 'zernio') return false;
+		if (account.publishing_backend === 'zernio' && !account.zernio_managed) return false;
 		return (['publish_immediate', 'publish_scheduled'] as const).some(
 			(operation) => accountReadiness(account, operation).action === 'reconnect'
 		);
@@ -7001,6 +7032,7 @@
 				: undefined}
 			values={settingsDialogValues}
 			mediaItems={settingsDialogMedia}
+			{coverImages}
 			mediaValues={settingsDialogMediaValues}
 			optionGroups={settingsAccount
 				? (capabilityResolver.destinationOptionsByAccount[settingsAccount.id] ?? {})
@@ -7071,6 +7103,7 @@
 				}
 			}}
 			onFileChange={uploadDestinationSettingFile}
+			onCaptionUpload={uploadCaptionFile}
 			onEditCover={editorHandoff.editDestinationCover}
 		/>
 	{/await}

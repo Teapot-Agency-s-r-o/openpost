@@ -332,7 +332,9 @@ func sanitizedLifecycleEvent(
 				TraceID:   historyMetadataString(media, "trace_id"),
 			}
 		}
-		if lifecycleFailureMatchesCurrent(rendition, delivery, response.Error, response.Superseded) {
+		if eventType == lifecycle.EventVideoCoverFailed {
+			response.Error.Message = "Open the video on Facebook to change its cover."
+		} else if lifecycleFailureMatchesCurrent(rendition, delivery, response.Error, response.Superseded) {
 			response.Error.Message = safeCurrentRenditionError(rendition)
 			response.Error.Action = rendition.ErrorAction
 		}
@@ -371,6 +373,8 @@ func lifecycleSummary(eventType, policyMode string) string {
 		return "Media upload started"
 	case lifecycle.EventUploadResumed:
 		return "Media upload resumed"
+	case lifecycle.EventVideoCoverFailed:
+		return "Video published without the custom cover"
 	case lifecycle.EventProviderProcessing:
 		return "Provider delivery started"
 	case lifecycle.EventPublished:
@@ -380,14 +384,7 @@ func lifecycleSummary(eventType, policyMode string) string {
 	case lifecycle.EventRetried:
 		return "Delivery retry started"
 	case lifecycle.EventAuthorizationConfirmed:
-		switch policyMode {
-		case "scheduled", "legacy_scheduled":
-			return "Schedule confirmed"
-		case "retry":
-			return "Retry confirmed"
-		default:
-			return "Publish action confirmed"
-		}
+		return confirmationSummary(policyMode)
 	case lifecycle.EventCommentActionSucceeded:
 		return "Comment action completed"
 	case lifecycle.EventModerationActionFailed:
@@ -400,6 +397,17 @@ func lifecycleSummary(eventType, policyMode string) string {
 		return "Publication deleted"
 	default:
 		return "Publication activity"
+	}
+}
+
+func confirmationSummary(policyMode string) string {
+	switch policyMode {
+	case "scheduled", "legacy_scheduled":
+		return "Schedule confirmed"
+	case "retry":
+		return "Retry confirmed"
+	default:
+		return "Publish action confirmed"
 	}
 }
 
