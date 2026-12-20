@@ -1,6 +1,10 @@
 import { readLocalStorage, writeLocalStorage } from '#lib/safe-storage.ts';
 import type { releaseHighlights } from '../../../../../scripts/release-highlights.ts';
 
+// Teapot Social keeps upstream's What's new hidden: its highlights are the English
+// OpenPost changelog with links to openpo.st, which our users and clients must not see.
+export const releaseNotesEnabled = false;
+
 declare const __OPENPOST_RELEASES__: ReturnType<typeof releaseHighlights>;
 
 const [pending, ...published] = __OPENPOST_RELEASES__;
@@ -30,7 +34,7 @@ class Releases {
 	watch(userID: string | undefined) {
 		this.open = false;
 		this.unread = false;
-		if (!installed || !userID) return;
+		if (!releaseNotesEnabled || !installed || !userID) return;
 		this.#key = 'openpost-release-seen:' + userID;
 		const refresh = () => {
 			this.unread = newer(installed, readLocalStorage(this.#key) ?? '');
@@ -51,6 +55,7 @@ class Releases {
 	}
 
 	show() {
+		if (!releaseNotesEnabled) return;
 		this.dismiss();
 		this.open = true;
 	}

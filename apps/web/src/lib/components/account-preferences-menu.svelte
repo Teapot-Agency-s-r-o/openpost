@@ -8,7 +8,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
 	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
-	import { releases } from '#lib/stores/releases.svelte.ts';
+	import { releaseNotesEnabled, releases } from '#lib/stores/releases.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { FEEDBACK_SHORTCUT, formatShortcut } from '#lib/shortcuts.ts';
 	let { onNavigate }: { onNavigate?: () => void } = $props();
@@ -50,15 +50,17 @@
 	<ThemeIcon role="controls" class="size-4 text-muted-foreground" />{m.common_preferences()}
 </DropdownMenu.Item>
 <DropdownMenu.Separator />
-<DropdownMenu.Item
-	class="min-h-9 gap-3 [@media(pointer:coarse)]:min-h-11"
-	onclick={() => {
-		onNavigate?.();
-		releases.show();
-	}}
->
-	<ThemeIcon role="launch" class="size-4 text-muted-foreground" />{m.release_whats_new()}
-</DropdownMenu.Item>
+{#if releaseNotesEnabled}
+	<DropdownMenu.Item
+		class="min-h-9 gap-3 [@media(pointer:coarse)]:min-h-11"
+		onclick={() => {
+			onNavigate?.();
+			releases.show();
+		}}
+	>
+		<ThemeIcon role="launch" class="size-4 text-muted-foreground" />{m.release_whats_new()}
+	</DropdownMenu.Item>
+{/if}
 <DropdownMenu.Item
 	class="min-h-9 gap-3 [@media(pointer:coarse)]:min-h-11"
 	onclick={() => {
