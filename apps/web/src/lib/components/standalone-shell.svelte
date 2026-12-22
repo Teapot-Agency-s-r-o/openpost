@@ -33,6 +33,9 @@
 	}: Props = $props();
 
 	const widthClass = $derived(maxWidth === 'lg' ? 'max-w-lg' : 'max-w-md');
+	// Teapot: the wordmark wraps to two lines instead of running off narrow screens with large text.
+	const wordmarkClass =
+		'gap-3 text-2xl [&>span]:py-0.5 [&>span]:leading-tight [&>span]:whitespace-normal';
 </script>
 
 <!-- Grid tracks size to their content, so a long localized string could push the
@@ -52,14 +55,14 @@ card past the viewport on narrow phones. Keep the single track shrinkable. -->
 			{#if logoHref}
 				<a
 					href={resolve(logoHref as '/')}
-					class="relative inline-flex h-16 items-center justify-center rounded-md px-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
+					class="relative inline-flex min-h-16 max-w-full min-w-0 items-center justify-center rounded-md px-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
 					aria-label={appBranding.profile.display_name}
 				>
-					<Logo width={56} height={56} showText decorative class="gap-3 text-2xl" />
+					<Logo width={56} height={56} showText decorative class={wordmarkClass} />
 				</a>
 			{:else}
-				<div class="relative flex h-16 items-center justify-center" aria-hidden="true">
-					<Logo width={56} height={56} showText decorative class="gap-3 text-2xl" />
+				<div class="relative flex min-h-16 max-w-full min-w-0 items-center justify-center" aria-hidden="true">
+					<Logo width={56} height={56} showText decorative class={wordmarkClass} />
 				</div>
 			{/if}
 		</div>
