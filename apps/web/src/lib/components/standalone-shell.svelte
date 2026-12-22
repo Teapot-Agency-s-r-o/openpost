@@ -4,7 +4,6 @@
 	import { resolve } from '$app/paths';
 	import Logo from '#lib/components/Logo.svelte';
 	import { Card, CardContent, CardDescription, CardHeader } from '@openpost/ui/components/card';
-	import { ditherMask } from '@openpost/dither/engine';
 	import { Skeleton } from '@openpost/ui/components/skeleton';
 	import { cn } from '#lib/utils.ts';
 
@@ -46,12 +45,9 @@ card past the viewport on narrow phones. Keep the single track shrinkable. -->
 	style="min-height: 100dvh; padding-top: max(3rem, calc(env(safe-area-inset-top) + 1.5rem)); padding-bottom: max(3rem, calc(env(safe-area-inset-bottom) + 1.5rem));"
 >
 	<div class={cn('flex w-full flex-col items-center gap-4 sm:gap-6', widthClass, className)}>
-		<!-- Teapot: the Teapot mark with the "Teapot Social" wordmark (PROTECTED row 20); upstream's
-		dither-theme signal stays behind it. -->
+		<!-- Teapot: the Teapot mark with the "Teapot Social" wordmark (PROTECTED row 20), without
+		upstream's dithered ripple behind it, which is not part of the Teapot brand. -->
 		<div class="relative flex w-full justify-center">
-			{#if !appBranding.profile.logo?.url}
-				<div class="signal" aria-hidden="true" style:--grain={ditherMask(0.5, { cell: 2 })}></div>
-			{/if}
 			{#if logoHref}
 				<a
 					href={resolve(logoHref as '/')}
@@ -115,36 +111,10 @@ card past the viewport on narrow phones. Keep the single track shrinkable. -->
 </main>
 
 <style>
-	.signal {
-		display: none;
-	}
-
 	@scope ([data-theme-id='dither-orange']) to ([data-theme-id]) {
 		/* Keep the center of the action label clear. */
 		main :global([data-dither-button][data-action-intent])::before {
 			background: linear-gradient(90deg, currentColor, transparent 30% 70%, currentColor);
-		}
-
-		.signal {
-			display: block;
-			position: absolute;
-			pointer-events: none;
-			inset: 0;
-			mask-image: radial-gradient(ellipse at center, black 20%, transparent 70%);
-		}
-
-		.signal::after {
-			content: '';
-			position: absolute;
-			inset: 0;
-			background: repeating-radial-gradient(
-				circle,
-				transparent 0 10px,
-				var(--action-focal) 11px 15px,
-				transparent 16px 21px
-			);
-			mask-image: var(--grain), radial-gradient(circle, transparent 40px, black 45px);
-			mask-composite: intersect;
 		}
 	}
 </style>
