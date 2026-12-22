@@ -21,6 +21,7 @@ END`
 type publicationListRange struct {
 	createdFrom    time.Time
 	createdBefore  time.Time
+	calendarOrder  bool
 	calendarFrom   time.Time
 	calendarBefore time.Time
 }
@@ -40,8 +41,7 @@ func (h *PublicationHandler) listPublicationsPage(ctx context.Context, input *Li
 
 	var publications []models.Publication
 	query := publicationListQuery(h.db, &publications, input, ranges, reviewerID)
-	calendarRange := !ranges.calendarFrom.IsZero()
-	if calendarRange {
+	if ranges.calendarOrder {
 		query = query.OrderExpr(publicationCalendarOccurrenceSQL + " ASC").Order("publication.id ASC")
 	} else {
 		query = query.Order("publication.created_at DESC", "publication.id DESC")
@@ -79,7 +79,7 @@ func (h *PublicationHandler) listPublicationsPage(ctx context.Context, input *Li
 		hasMore = cursorHasMore
 	}
 	nextCursor := ""
-	if !calendarRange && hasMore && len(publications) > 0 {
+	if !ranges.calendarOrder && hasMore && len(publications) > 0 {
 		last := publications[len(publications)-1]
 		nextCursor = encodeTimestampIDCursor(last.CreatedAt, last.ID)
 	}
@@ -149,6 +149,7 @@ func parsePublicationListRanges(input *ListPublicationsInput) (publicationListRa
 		}
 		*field.target = parsed
 	}
+	ranges.calendarOrder = input.CalendarOrder || !ranges.calendarFrom.IsZero()
 	return ranges, nil
 }
 
@@ -162,10 +163,10 @@ func validatePublicationListRanges(ranges publicationListRange, cursorValue stri
 	if !ranges.createdFrom.IsZero() && !ranges.createdBefore.IsZero() && !ranges.createdFrom.Before(ranges.createdBefore) {
 		return huma.Error400BadRequest("created_from must be before created_before")
 	}
-	if !ranges.calendarFrom.IsZero() && (!ranges.createdFrom.IsZero() || !ranges.createdBefore.IsZero()) {
+	if ranges.calendarOrder && (!ranges.createdFrom.IsZero() || !ranges.createdBefore.IsZero()) {
 		return huma.Error400BadRequest("calendar and creation ranges cannot be combined")
 	}
-	if !ranges.calendarFrom.IsZero() && cursorValue != "" {
+	if ranges.calendarOrder && cursorValue != "" {
 		return huma.Error400BadRequest("calendar ranges use offset pagination")
 	}
 	return nil
@@ -217,7 +218,7 @@ func publicationListQuery(
 	if !ranges.createdBefore.IsZero() {
 		query = query.Where("publication.created_at < ?", ranges.createdBefore)
 	}
-	if !ranges.calendarFrom.IsZero() {
+	if ranges.calendarOrder {
 		// Upstream: dated drafts plus queued and published posts. Teapot:
 		// activity_bucket=all asks for every status that has a date, so failed
 		// posts show too; a draft's date is its scheduled_at, which never
@@ -231,9 +232,13 @@ func publicationListQuery(
 			}))
 		}
 		query = query.
-			Where("(publication.status <> ? OR publication.scheduled_at IS NOT NULL)", models.PublicationStatusDraft).
-			Where(publicationCalendarOccurrenceSQL+" >= ?", ranges.calendarFrom).
-			Where(publicationCalendarOccurrenceSQL+" < ?", ranges.calendarBefore)
+			Where("(publication.status <> ? OR publication.scheduled_at IS NOT NULL)", models.PublicationStatusDraft)
+		if ranges.calendarFrom.IsZero() {
+			query = query.Where(publicationCalendarOccurrenceSQL + " IS NOT NULL")
+		} else {
+			query = query.Where(publicationCalendarOccurrenceSQL+" >= ?", ranges.calendarFrom).
+				Where(publicationCalendarOccurrenceSQL+" < ?", ranges.calendarBefore)
+		}
 	}
 	if input.Unscheduled {
 		query = query.Where("publication.scheduled_at IS NULL")

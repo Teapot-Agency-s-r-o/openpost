@@ -9,6 +9,7 @@
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { auth } from '#lib/stores/auth.ts';
 	import { client } from '#lib/api/client.ts';
+	import { workspaceCreationAttempt } from '#lib/query/create-workspace.ts';
 	import type { AuthConfiguration } from '#lib/api/client.ts';
 	import {
 		authConfigurationQueryOptions,
@@ -21,6 +22,8 @@
 	import { executeQueryCachePlan } from '#lib/query/cache-plan.ts';
 	import { queryClient } from '#lib/query/client.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
+	import { validateWorkspaceName } from '#lib/workspace-name.ts';
+	import FormField from '#lib/components/form-field.svelte';
 	import { Button } from '@openpost/ui/components/button';
 	import { Input } from '@openpost/ui/components/input';
 	import * as RadioGroup from '@openpost/ui/components/radio-group';
@@ -59,6 +62,8 @@
 	let managedAccount = $state(false);
 	let managedOrganizationName = $state('');
 	let workspaceName = $state('');
+	const { name, error: nameError } = $derived(validateWorkspaceName(workspaceName));
+	const createWorkspace = workspaceCreationAttempt();
 	let selectedPlanID = $state<HostedPlanID>('founder');
 	let billingPeriod = $state<BillingPeriod>('monthly');
 	let purchaseChoice = $state.raw<PurchaseChoice | null>(null);
@@ -266,8 +271,7 @@
 
 	async function confirmWelcome(event: SubmitEvent) {
 		event.preventDefault();
-		if (isSubmitting || (purchaseChoiceRequired && !purchaseChoice) || !workspaceName.trim())
-			return;
+		if (isSubmitting || (purchaseChoiceRequired && !purchaseChoice) || nameError) return;
 		isSubmitting = true;
 		submitError = '';
 		const actorID = get(auth).user?.id ?? '';
@@ -280,9 +284,7 @@
 		const isSameActor = () => Boolean(actorID) && get(auth).user?.id === actorID;
 		try {
 			if (!purchaseChoiceRequired) {
-				const { data, error } = await client.POST('/workspaces', {
-					body: { name: workspaceName.trim() }
-				});
+				const { data, error } = await createWorkspace(actorID, name);
 				if (error || !data?.id) {
 					throw new Error(error?.detail || m.onboarding_create_failed());
 				}
@@ -305,7 +307,7 @@
 
 			const { data, error } = await client.POST('/billing/welcome', {
 				body: {
-					workspace_name: workspaceName.trim(),
+					workspace_name: name,
 					plan_id: confirmedPurchaseChoice.plan_id,
 					billing_period: confirmedPurchaseChoice.billing_period,
 					purchase_choice_token: confirmedPurchaseChoice.token,
@@ -397,18 +399,25 @@
 			<form class="space-y-6" onsubmit={confirmWelcome}>
 				<WorkStyleChoice />
 
-				<div class="space-y-2">
-					<label for="workspace-name" class="text-sm font-medium">{m.common_workspace_name()}</label
-					>
-					<Input
-						id="workspace-name"
-						bind:value={workspaceName}
-						maxlength={100}
-						required
-						placeholder={m.onboarding_workspace_placeholder()}
-						autocomplete="organization"
-					/>
-				</div>
+				<FormField
+					id="workspace-name"
+					label={m.common_workspace_name()}
+					error={nameError}
+					touched={Boolean(workspaceName)}
+					required
+				>
+					{#snippet children({ id, describedBy, invalid })}
+						<Input
+							{id}
+							aria-describedby={describedBy}
+							aria-invalid={invalid}
+							bind:value={workspaceName}
+							required
+							placeholder={m.onboarding_workspace_placeholder()}
+							autocomplete="organization"
+						/>
+					{/snippet}
+				</FormField>
 
 				<div class="space-y-2">
 					<Label for="onboarding-timezone">{m.common_timezone()}</Label>
@@ -479,7 +488,7 @@
 					type="submit"
 					disabled={isSubmitting ||
 						choiceLoading ||
-						!workspaceName.trim() ||
+						Boolean(nameError) ||
 						(purchaseChoiceRequired && !purchaseChoice)}
 				>
 					{#if isSubmitting}<ProtectedIcon

@@ -26,6 +26,7 @@
 	import CredentialConnectDialog from '#lib/components/credential-connect-dialog.svelte';
 	import OAuthConfirmDialog from '#lib/components/oauth-confirm-dialog.svelte';
 	import AccountSlackDialog from './account-slack-dialog.svelte';
+	import AccountConnectionLinks from './account-connection-links.svelte';
 	import FediverseConnectDialog from '#lib/components/fediverse-connect-dialog.svelte';
 	import TelegramConnectionDialog from '#lib/components/telegram-connection-dialog.svelte';
 	import TelegramCodeDialog from '#lib/components/telegram-code-dialog.svelte';
@@ -1447,10 +1448,7 @@
 		}
 		if (
 			!isConnectorProvider(provider) &&
-			(usesRedirectOAuth(provider) ||
-				provider.zernio_available ||
-				provider.platform === 'mastodon' ||
-				provider.platform === 'pixelfed')
+			(usesRedirectOAuth(provider) || provider.zernio_available)
 		) {
 			oauthConfirmProvider = provider;
 			oauthConfirmOpen = true;
@@ -1834,7 +1832,23 @@
 
 {#snippet connectSection()}
 	<div>
-		<SectionHeader title={m.accounts_add_channel()} class="mb-4" />
+		<SectionHeader title={m.accounts_add_channel()} class="mb-4">
+			{#snippet actions()}
+				{#if canEditWorkspace && selectedWorkspaceId}
+					{#key selectedWorkspaceId}
+						<AccountConnectionLinks
+							workspaceID={selectedWorkspaceId}
+							networks={connectionProviderEntries
+								.filter(
+									(p) =>
+										p.zernio_available && p.platform !== 'telegram' && p.platform !== 'whatsapp'
+								)
+								.map((p) => p.platform)}
+						/>
+					{/key}
+				{/if}
+			{/snippet}
+		</SectionHeader>
 
 		{#if providersLoadError}
 			<div data-testid="providers-load-error" class="mb-4">
@@ -2084,7 +2098,8 @@
 	title={oauthConfirmProvider
 		? providerTitle(oauthConfirmProvider)
 		: m.accounts_callback_social_account()}
-	description={oauthConfirmProvider && isConnectorProvider(oauthConfirmProvider)
+	description={oauthConfirmProvider &&
+	(isConnectorProvider(oauthConfirmProvider) || oauthConfirmProvider.platform === 'snapchat')
 		? providerDescription(oauthConfirmProvider)
 		: null}
 	onConfirm={confirmOAuthConnection}
@@ -2110,13 +2125,11 @@
 	title={compatModalProvider === 'pixelfed'
 		? m.accounts_connect_pixelfed()
 		: m.accounts_connect_mastodon()}
+	description={m.accounts_server_authorization({ action: m.accounts_code() })}
 	fields={[
 		{
 			id: `${compatModalProvider}-server`,
-			label:
-				compatModalProvider === 'pixelfed'
-					? m.accounts_mastodon_server_address()
-					: m.accounts_mastodon_server_address(),
+			label: m.accounts_mastodon_server_address(),
 			placeholder: compatModalProvider === 'pixelfed' ? 'pixelfed.social' : 'mastodon.social',
 			autocomplete: 'url',
 			get value() {
@@ -2253,7 +2266,7 @@
 		{
 			id: 'discord-webhook-url',
 			label: m.accounts_discord_webhook_url(),
-			kind: 'password',
+			kind: 'secret',
 			placeholder: 'https://discord.com/api/webhooks/…',
 			help: m.accounts_discord_url_help(),
 			get value() {

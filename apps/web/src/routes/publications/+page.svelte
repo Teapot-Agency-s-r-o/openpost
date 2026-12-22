@@ -69,6 +69,7 @@
 		copyPublicationLink,
 		duplicatePublicationAsDraft
 	} from '#lib/publications/post-actions.ts';
+	import RepeatPostDialog from '#lib/workflows/repeat-post-dialog.svelte';
 	import { publicationDeleteKind, publicationMenuEntries } from '#lib/publications/post-menu.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocaleTag } from '#lib/i18n.ts';
@@ -96,6 +97,7 @@
 	} from './publication-operation-scope';
 
 	type Publication = components['schemas']['PublicationResponse'];
+	let repeatTarget = $state.raw<Publication | null>(null);
 	type ActivityDestination = NonNullable<Publication['renditions']>[number];
 	type ActivityChip = PublicationListTab;
 	type DestinationFilters = { platform?: string; socialAccountIds?: string[] };
@@ -909,6 +911,9 @@
 		return publicationMenuEntries(post.publication, {
 			canEdit: canEditPosts,
 			onOpen: () => void goto(resolveAppPath(post.href)),
+			onRepeat: () => {
+				repeatTarget = post.publication;
+			},
 			onDuplicate: () => void duplicatePost(post.publication),
 			duplicating: duplicatingId === post.publication.id,
 			onCopyLink: () => void copyPublicationLink(post.publication),
@@ -1697,3 +1702,12 @@
 	confirmLabel={deleteTargetKind === 'remove' ? m.common_remove_from_openpost() : undefined}
 	onConfirm={deletePost}
 />
+
+{#if repeatTarget && canEditPosts && repeatTarget.workspace_id === workspaceCtx.currentWorkspace?.id}
+	<RepeatPostDialog
+		post={repeatTarget}
+		onclose={() => {
+			repeatTarget = null;
+		}}
+	/>
+{/if}

@@ -9,6 +9,7 @@
 		copyPublicationLink,
 		duplicatePublicationAsDraft
 	} from '#lib/publications/post-actions.ts';
+	import RepeatPostDialog from '#lib/workflows/repeat-post-dialog.svelte';
 	import { publicationDeleteKind, publicationMenuEntries } from '#lib/publications/post-menu.ts';
 	import { Badge } from '@openpost/ui/components/badge';
 	import { writeClipboardText } from '#lib/clipboard.ts';
@@ -57,6 +58,7 @@
 	} from '../publication-operation-scope';
 
 	type Publication = components['schemas']['PublicationResponse'];
+	let repeatTarget = $state.raw<Publication | null>(null);
 	let publication = $state.raw<Publication | null>(null);
 	let hasLoaded = $state(false);
 	let error = $state('');
@@ -417,6 +419,9 @@
 		}
 		return publicationMenuEntries(current, {
 			canEdit,
+			onRepeat: () => {
+				repeatTarget = current;
+			},
 			onDuplicate: () => void copyAsDraft(),
 			duplicating: copying,
 			onCopyLink: () => void copyPublicationLink(current),
@@ -623,10 +628,10 @@
 		<Sheet.Root bind:open={historyOpen}>
 			<Sheet.Content
 				side="right"
-				class="w-full! gap-0 overflow-hidden p-0 sm:max-w-lg!"
+				class="w-full! gap-0 overflow-hidden p-0 sm:max-w-lg! [&>button]:end-2 [&>button]:top-1.5 sm:[&>button]:top-3"
 				data-testid="publication-history-drawer"
 			>
-				<Sheet.Header class="shrink-0 border-b px-4 py-3 pe-14 text-start">
+				<Sheet.Header class="min-h-14 shrink-0 justify-center border-b px-4 py-3 pe-14 text-start">
 					<Sheet.Title>{m.common_version_history()}</Sheet.Title>
 				</Sheet.Header>
 				<div
@@ -657,3 +662,12 @@
 	confirmLabel={removalKind === 'delete' ? undefined : m.common_remove_from_openpost()}
 	onConfirm={removeLocalRecord}
 />
+
+{#if repeatTarget && canEdit && repeatTarget.workspace_id === workspaceCtx.currentWorkspace?.id}
+	<RepeatPostDialog
+		post={repeatTarget}
+		onclose={() => {
+			repeatTarget = null;
+		}}
+	/>
+{/if}

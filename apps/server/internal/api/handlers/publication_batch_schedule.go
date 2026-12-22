@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -311,7 +312,18 @@ func (h *PublicationHandler) batchSchedulePreflight(ctx context.Context, post *m
 		return err
 	}
 	if err := h.requirePublicationReadinessWithDB(ctx, h.db, post, providerreadiness.OperationPublishScheduled, providerreadiness.ExecutionIntentProduction, false); err != nil {
-		return err
+		notReady, ok := errors.AsType[*providerreadiness.NotReadyError](err)
+		if !ok {
+			return err
+		}
+		switch notReady.Decision.State {
+		case providerreadiness.EffectiveStateReconnectRequired:
+			return huma.Error409Conflict("Reconnect the social account for this post in Accounts, then try again.")
+		case providerreadiness.EffectiveStateNeedsConfiguration:
+			return huma.Error409Conflict("Ask an instance administrator to finish setting up this provider before scheduling.")
+		default:
+			return huma.Error409Conflict("Open Accounts to check why this account can’t publish yet.")
+		}
 	}
 	err = h.checkScheduledPublicationQuota(ctx, post.WorkspaceID, at)
 	return err

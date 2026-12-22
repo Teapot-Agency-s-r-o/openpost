@@ -1,7 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { authenticatePage, createWorkspace, registerUser, createPublication } from "./helpers";
+import { openDisabledGrow } from "./find-people-fixture";
 import { execute } from "./database";
+
+test("Find people opens the only compatible account when Grow is off", async ({
+  page,
+  request,
+}) => {
+  await openDisabledGrow(page, request);
+  await page.getByRole("link", { name: "Open account details" }).click();
+  await expect(page.getByRole("dialog")).toContainText("garden.bsky.social");
+});
 
 test("Inbox refresh recovers offline and ignores errors after leaving Messages", async ({
   page,
@@ -148,10 +158,14 @@ test.describe("inbox mentions and reviews", () => {
     await expect(
       page.locator("section").filter({ has: mentionRow }).locator("[data-engagement-id]"),
     ).toHaveCount(1);
-    await page
-      .getByTestId("communications-navigation")
-      .getByRole("link", { name: "Reviews", exact: true })
-      .click();
+    const navigation = page.getByTestId("communications-navigation");
+    const mentions = navigation.getByRole("link", { name: "Mentions", exact: true });
+    await mentions.click();
+    await expect(mentions).toHaveAttribute("aria-current", "page");
+    await expect(reviewRow).toHaveCount(0);
+    await expect(mentionRow).toBeVisible();
+    await expect(page.locator(`[data-engagement-id="${anotherMention}"]`)).toBeVisible();
+    await navigation.getByRole("link", { name: "Reviews", exact: true }).click();
     await expect(mentionRow).toHaveCount(0);
     await expect(reviewRow).toBeVisible();
     await reviewRow.getByRole("button", { name: "Reply", exact: true }).click();

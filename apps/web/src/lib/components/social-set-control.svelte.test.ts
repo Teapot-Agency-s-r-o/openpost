@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page, userEvent } from 'vitest/browser';
+import { tick } from 'svelte';
 import '../../routes/layout.css';
 import type { components } from '#lib/api/types.js';
 import { client, type SocialAccount } from '#lib/api/client.ts';
@@ -449,6 +450,70 @@ describe('Social Set request ownership', () => {
 		await screen.getByRole('button', { name: 'Manage Social Sets' }).click();
 		await expect.element(screen.getByRole('dialog')).toBeVisible();
 		expect(screen.getByRole('button', { name: /Default format/ }).elements()).toHaveLength(1);
+		await expect.element(screen.getByRole('button', { name: 'Edit post settings' })).toBeEnabled();
+		await expect
+			.element(screen.getByRole('button', { name: 'Edit post settings' }))
+			.not.toHaveAttribute('aria-describedby');
+	});
+
+	it('switches between a new and saved set without changing the post on a narrow phone', async () => {
+		const existing = socialSet('workspace-a');
+		existing.name = 'Launch updates for a long account name';
+		queryClient.setQueryData(openPostQueryKeys.socialSets('workspace-a'), [existing]);
+		installResolvedReads();
+		const onApply = vi.fn();
+		await page.viewport(320, 740);
+		try {
+			const screen = await render(SocialSetControl, {
+				workspaceId: 'workspace-a',
+				accounts: [socialAccount('acc-1', 'x', 'openpost')],
+				onApply
+			});
+			await openManager(screen);
+			const name = screen.getByRole('textbox', { name: 'Set name' });
+			const picker = screen.getByRole('button', { name: 'Social Set', exact: true });
+			await expect.element(name).toHaveValue('');
+			await picker.click();
+			await screen.getByRole('option', { name: existing.name }).click();
+			await expect.element(name).toHaveValue(existing.name);
+			await expect.element(screen.getByRole('checkbox', { name: /openpost/i })).not.toBeChecked();
+			await picker.click();
+			await screen.getByRole('option', { name: 'New Social Set' }).click();
+			await expect.element(name).toHaveValue('');
+			await expect.element(screen.getByRole('checkbox', { name: /openpost/i })).toBeChecked();
+			expect(onApply).not.toHaveBeenCalled();
+		} finally {
+			await page.viewport(1280, 900);
+		}
+	});
+
+	it('ignores late settings for an account removed from a new set', async () => {
+		queryClient.setQueryData(openPostQueryKeys.socialSets('workspace-a'), []);
+		installResolvedReads();
+		const pending = deferred<ReturnType<typeof response<ResolvedSettings>>>();
+		postMock.mockReturnValue(pending.promise);
+		const screen = await render(SocialSetControl, {
+			workspaceId: 'workspace-a',
+			accounts: [socialAccount('acc-1', 'x', 'openpost')],
+			capabilities: [capability('x', 'x.post', 'Post')],
+			onApply: vi.fn()
+		});
+		await openManager(screen);
+		await screen.getByRole('button', { name: /Default format/ }).click();
+		await screen.getByRole('option', { name: 'Post', exact: true }).click();
+		await screen.getByRole('button', { name: 'Edit post settings' }).click();
+		await screen.getByRole('checkbox', { name: /openpost/i }).click();
+		pending.resolve(
+			response({
+				account_id: 'acc-1',
+				output_profile: 'x.post',
+				settings: [xReplySetting]
+			})
+		);
+		await pending.promise;
+		await tick();
+		expect(screen.getByRole('dialog', { name: 'X settings' }).elements()).toHaveLength(0);
+		await expect.element(screen.getByRole('checkbox', { name: /openpost/i })).not.toBeChecked();
 	});
 
 	it('keeps Automatic free of format-specific presets', async () => {
@@ -465,12 +530,41 @@ describe('Social Set request ownership', () => {
 		});
 		await openManager(screen);
 		await expect.element(screen.getByRole('button', { name: 'Edit post settings' })).toBeDisabled();
-		await expect.element(screen.getByText('Choose a format')).toBeVisible();
+		await expect
+			.element(screen.getByRole('button', { name: 'Edit post settings' }))
+			.toHaveAccessibleDescription(/format.*account/i);
 		await screen.getByRole('button', { name: /Default format/ }).click();
 		await expect.element(screen.getByRole('option', { name: 'Post', exact: true })).toBeVisible();
 		await screen.getByRole('option', { name: 'Post', exact: true }).click();
 		await expect.element(screen.getByRole('button', { name: 'Edit post settings' })).toBeEnabled();
 		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it('retries a lost create until the Social Set changes', async () => {
+		postMock.mockRejectedValue(new Error('Response lost'));
+		getMock.mockResolvedValue(response([]));
+		const screen = await render(SocialSetControl, {
+			workspaceId: 'workspace-a',
+			accounts: [],
+			onApply: vi.fn()
+		});
+		await openManager(screen);
+		const name = screen.getByRole('textbox', { name: 'Set name' });
+		const save = screen.getByRole('dialog').getByRole('button', { name: 'Save' });
+		await name.fill('Launch');
+		await save.click();
+		await expect.element(screen.getByText('Response lost')).toBeVisible();
+		await save.click();
+		await name.fill('Updates');
+		await save.click();
+
+		expect(postMock).toHaveBeenCalledTimes(3);
+		const [first, retry, edited] = postMock.mock.calls.map(([, request]) => request);
+		expect(first.params?.header?.['Idempotency-Key']).toBeTruthy();
+		expect(retry).toEqual(first);
+		expect(edited.params.header['Idempotency-Key']).not.toBe(
+			first.params.header['Idempotency-Key']
+		);
 	});
 
 	it('does not refresh or apply an old Social Set save in a new Workspace', async () => {
@@ -492,6 +586,7 @@ describe('Social Set request ownership', () => {
 		await screen.getByRole('textbox', { name: 'Set name' }).fill('Workspace A set');
 		await screen.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
 		expect(postMock).toHaveBeenCalledWith('/social-sets', {
+			params: { header: { 'Idempotency-Key': expect.any(String) } },
 			body: {
 				workspace_id: 'workspace-a',
 				name: 'Workspace A set',

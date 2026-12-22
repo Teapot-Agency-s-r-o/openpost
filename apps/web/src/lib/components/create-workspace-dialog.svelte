@@ -6,8 +6,8 @@
 	import FormField from '#lib/components/form-field.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
-	import { client } from '#lib/api/client.ts';
-	import type { components } from '#lib/api/types.js';
+	import { workspaceCreationAttempt } from '#lib/query/create-workspace.ts';
+	import { validateWorkspaceName } from '#lib/workspace-name.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { auth } from '#lib/stores/auth.ts';
 	import { get } from 'svelte/store';
@@ -26,9 +26,12 @@
 	let pending = $state(false);
 	let requestSequence = 0;
 	let active = true;
-	const canCreate = $derived(Boolean(workspaceName.trim()) && !pending);
+	const { name, error: nameError } = $derived(validateWorkspaceName(workspaceName));
+	const canCreate = $derived(!nameError && !pending);
+	let submit = workspaceCreationAttempt();
 
 	function reset() {
+		submit = workspaceCreationAttempt();
 		workspaceName = '';
 		error = '';
 	}
@@ -46,8 +49,7 @@
 	// fallow-ignore-next-line complexity -- pre-existing hotspot (23/22 on main); this change only adds straight-line selection currency.
 	async function createWorkspace(event: SubmitEvent) {
 		event.preventDefault();
-		const name = workspaceName.trim();
-		if (!name || pending) return;
+		if (!canCreate) return;
 
 		pending = true;
 		error = '';
@@ -67,11 +69,7 @@
 		const isSelectionCurrent = () => isSameActor();
 		try {
 			const organizationID = workspaceCtx.currentWorkspace?.organization_id?.trim() ?? '';
-			const body: components['schemas']['CreateWorkspaceInputBody'] = { name };
-			if (organizationID) body.organization_id = organizationID;
-			const { data, error: responseError } = await client.POST('/workspaces', {
-				body
-			});
+			const { data, error: responseError } = await submit(actorID, name, organizationID);
 			if (responseError || !data?.id) {
 				throw new Error(responseError?.detail || m.onboarding_create_failed());
 			}
@@ -109,21 +107,29 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={handleOpenChange}>
-	<Dialog.Content aria-busy={pending} showCloseButton={false} class="sm:max-w-md">
-		<form onsubmit={createWorkspace} class="space-y-4">
+	<Dialog.Content
+		aria-busy={pending}
+		showCloseButton={false}
+		mobileLayout="sheet"
+		class="max-sm:p-[min(1rem,5vw)] max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
+	>
+		<form onsubmit={createWorkspace} class="min-w-0 space-y-4 wrap-anywhere">
 			<Dialog.Header>
 				<Dialog.Title>{m.common_create_workspace()}</Dialog.Title>
-				<Dialog.Description>{m.onboarding_workspace_hint()}</Dialog.Description>
+				<Dialog.Description><bdi>{m.workspace_creation_switch_hint()}</bdi></Dialog.Description>
 			</Dialog.Header>
 
-			{#if error}
-				<InlineNotice tone="error" message={error} />
-			{/if}
-
-			<FormField id="new-workspace-name" label={m.common_workspace_name()} required>
+			<FormField
+				id="new-workspace-name"
+				label={m.common_workspace_name()}
+				error={nameError}
+				touched={Boolean(workspaceName)}
+				required
+			>
 				{#snippet children({ id, describedBy, invalid })}
 					<Input
 						{id}
+						class="max-md:min-h-11"
 						aria-describedby={describedBy}
 						aria-invalid={invalid}
 						bind:value={workspaceName}
@@ -136,11 +142,27 @@
 				{/snippet}
 			</FormField>
 
-			<Dialog.Footer>
-				<Button type="button" variant="outline" disabled={pending} onclick={close}>
+			{#if error}
+				<InlineNotice tone="error" size="compact" message={error} />
+			{/if}
+
+			<Dialog.Footer class="flex-row flex-wrap justify-end">
+				<Button
+					type="button"
+					multiline
+					class="min-h-11 max-w-full py-2 md:min-h-[var(--theme-control-height)]"
+					variant="ghost"
+					disabled={pending}
+					onclick={close}
+				>
 					{m.common_cancel()}
 				</Button>
-				<Button type="submit" class="gap-2" disabled={!canCreate}>
+				<Button
+					type="submit"
+					multiline
+					class="min-h-11 max-w-full gap-2 py-2 max-sm:grow md:min-h-[var(--theme-control-height)]"
+					disabled={!canCreate}
+				>
 					{#if pending}<ProtectedIcon
 							icon="loading"
 							class="size-4 animate-spin motion-reduce:animate-none"

@@ -128,29 +128,25 @@
 	const timerPresets = videoTimerPresets();
 	const searching = $derived(query.trim() !== '');
 
-	const shapeItems = SHAPE_PRESETS.map(
-		(shape): ElementItem => ({
-			id: `shape:${shape.id}`,
-			label: shape.label(),
-			kind: 'shape',
-			shape
-		})
-	);
+	const shapeItems = SHAPE_PRESETS.map((shape): ElementItem => ({
+		id: `shape:${shape.id}`,
+		label: shape.label(),
+		kind: 'shape',
+		shape
+	}));
 	const backgroundItems = $derived(
-		BACKGROUND_PRESETS.map(
-			(preset): ElementItem => ({
-				id: `background:${preset.id}`,
-				label: backgroundPresetLabel(preset.id),
-				kind: 'background',
-				presetId: preset.id,
-				background: preset.background,
-				disabledReason:
-					preset.background.kind === 'shader' &&
-					!shaderBackgroundSupport.isAvailable(preset.background.shader)
-						? m.video_editor_shader_unavailable()
-						: undefined
-			})
-		)
+		BACKGROUND_PRESETS.map((preset): ElementItem => ({
+			id: `background:${preset.id}`,
+			label: backgroundPresetLabel(preset.id),
+			kind: 'background',
+			presetId: preset.id,
+			background: preset.background,
+			disabledReason:
+				preset.background.kind === 'shader' &&
+				!shaderBackgroundSupport.isAvailable(preset.background.shader)
+					? m.video_editor_shader_unavailable()
+					: undefined
+		}))
 	);
 	const stickers = $derived.by((): readonly FluentEmojiSticker[] => {
 		if (!stickerCatalog) return [];
@@ -173,18 +169,16 @@
 					]
 				: []
 		),
-		...timerPresets.map(
-			(preset): ElementItem => ({
-				id: `timer:${preset.timer.style}:${preset.timer.direction}`,
-				label: preset.name,
-				kind: 'timer',
-				timer: preset.timer,
-				favorite: {
-					catalogId: `timer:${preset.timer.style}:${preset.timer.direction}`,
-					recipe: { kind: 'timer', timer: preset.timer }
-				}
-			})
-		)
+		...timerPresets.map((preset): ElementItem => ({
+			id: `timer:${preset.timer.style}:${preset.timer.direction}`,
+			label: preset.name,
+			kind: 'timer',
+			timer: preset.timer,
+			favorite: {
+				catalogId: `timer:${preset.timer.style}:${preset.timer.direction}`,
+				recipe: { kind: 'timer', timer: preset.timer }
+			}
+		}))
 	]);
 
 	function overview<T>(items: readonly T[], sectionId: string): readonly T[] {
@@ -192,33 +186,29 @@
 	}
 
 	const sections = $derived.by((): GallerySection<ElementItem>[] => {
-		const stickerItems = stickers.map(
-			(sticker): ElementItem => ({
-				id: `sticker:${sticker.name}`,
-				label: sticker.label,
-				kind: 'sticker',
-				sticker,
-				busy: busyIds.has(`sticker:${sticker.name}`)
-			})
-		);
-		const animationItems = lottieItems.map(
-			(animation): ElementItem => ({
-				id: `lottie:${animation.id}`,
-				label: animation.name,
-				keywords: animation.author ?? undefined,
-				kind: 'lottie',
-				animation,
-				busy: busyIds.has(`lottie:${animation.id}`),
-				failure: failures[`lottie:${animation.id}`]
-			})
-		);
+		const stickerItems = stickers.map((sticker): ElementItem => ({
+			id: `sticker:${sticker.name}`,
+			label: sticker.label,
+			kind: 'sticker',
+			sticker,
+			busy: busyIds.has(`sticker:${sticker.name}`)
+		}));
+		const animationItems = lottieItems.map((animation): ElementItem => ({
+			id: `lottie:${animation.id}`,
+			label: animation.name,
+			keywords: animation.author ?? undefined,
+			kind: 'lottie',
+			animation,
+			busy: busyIds.has(`lottie:${animation.id}`),
+			failure: failures[`lottie:${animation.id}`]
+		}));
 		return [
 			{
 				id: 'shapes',
 				label: m.video_editor_shapes(),
 				items: shapeItems,
 				aspect: 1,
-				minCardWidth: 56
+				minCardWidth: 76
 			},
 			{
 				id: 'backgrounds',
@@ -460,16 +450,17 @@
 					class="size-7 rounded"
 					style:background={`linear-gradient(135deg, ${item.shape.style.gradientStartColor}, ${item.shape.style.gradientEndColor})`}
 				></span>
-			{:else if item.shape.style}
+			{:else if item.shape.style?.fillColor}
 				<span class="size-7 rounded" style:background={item.shape.style.fillColor}></span>
 			{:else}
 				<svg viewBox="0 0 24 24" class="size-7">
 					<path
 						d={item.shape.path}
+						fill-rule={item.shape.type === 'spotlight' ? 'evenodd' : undefined}
 						class={item.shape.type === 'path' || item.shape.type === 'highlight'
 							? 'shape-outline'
 							: 'shape-fill'}
-						stroke-width="1"
+						stroke-width="1.25"
 						stroke-linejoin="round"
 					/>
 				</svg>

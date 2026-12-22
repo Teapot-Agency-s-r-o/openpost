@@ -18,6 +18,10 @@ import (
 )
 
 const (
+	// PrincipalScope is an explicit partition for operations that precede
+	// workspace selection. An accidentally omitted workspace is still invalid.
+	PrincipalScope = "@principal"
+
 	stateProcessing = "processing"
 	stateCompleted  = "completed"
 	defaultTTL      = 24 * time.Hour
@@ -76,6 +80,28 @@ func Hash(value any) (string, error) {
 	return fmt.Sprintf("%x", digest[:]), nil
 }
 
+// Create stores only the generated resource ID. The caller authorizes every
+// request and reads the resource through its normal workspace-scoped loader.
+// Without a key the write still runs in a transaction, without a receipt.
+func Create(ctx context.Context, db *bun.DB, req Request, body any, insert func(context.Context, bun.Tx) (string, error)) (string, error) {
+	if strings.TrimSpace(req.Key) == "" {
+		var id string
+		err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			var err error
+			id, err = insert(ctx, tx)
+			return err
+		})
+		return id, err
+	}
+	hash, err := Hash(body)
+	if err != nil {
+		return "", err
+	}
+	req.RequestHash = hash
+	result, err := ExecuteWithIdentity(ctx, db, req, insert, func(id string) (string, string) { return id, "" })
+	return result.Value, err
+}
+
 func Replay[T any](ctx context.Context, db *bun.DB, request Request) (Result[T], bool, error) {
 	var zero Result[T]
 	request = normalize(request)
@@ -98,17 +124,8 @@ func Replay[T any](ctx context.Context, db *bun.DB, request Request) (Result[T],
 	if !existing.ExpiresAt.After(time.Now().UTC()) {
 		return zero, false, nil
 	}
-	if existing.RequestHash != request.RequestHash {
-		return zero, true, ErrConflict
-	}
-	if existing.State != stateCompleted {
-		return zero, true, ErrInProgress
-	}
-	var value T
-	if err := json.Unmarshal([]byte(existing.ResponseJSON), &value); err != nil {
-		return zero, true, fmt.Errorf("decode stored idempotent response: %w", err)
-	}
-	return Result[T]{Value: value, HTTPStatus: existing.HTTPStatus, Replayed: true}, true, nil
+	result, err := replayClaim[T](existing, request)
+	return result, true, err
 }
 
 func Execute[T any](

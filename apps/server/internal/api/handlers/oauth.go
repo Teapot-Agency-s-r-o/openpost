@@ -353,6 +353,7 @@ type ListAccountsInput struct {
 }
 
 type AccountResponse struct {
+	MessagingOnly          bool       `json:"messaging_only,omitempty" doc:"This account supports messages only and cannot be selected for posts."`
 	ZernioManaged          bool       `json:"zernio_managed,omitempty" doc:"This account is linked through an instance-managed publishing connection."`
 	PublishingBackend      string     `json:"publishing_backend,omitempty" doc:"Publishing backend when the account uses an external service."`
 	ID                     string     `json:"id" doc:"Account ID"`
@@ -505,6 +506,14 @@ var providerCatalog = []ProviderInfo{
 		ConnectionModes: []string{"app_password"},
 		Description:     "Handle and app-password connection with no server app setup.",
 		Capabilities:    coreProviderCapabilities,
+	},
+	{
+		Platform:        "snapchat",
+		DisplayName:     "Snapchat",
+		AuthMode:        "oauth",
+		ConnectionModes: []string{"oauth"},
+		Description:     "Connect a Public Profile to post one 9:16 JPEG per Story.",
+		Capabilities:    []string{"Image Stories", "Scheduling"},
 	},
 	{
 		Platform:        "pinterest",

@@ -79,6 +79,8 @@ test.describe("calendar draft planning", () => {
       .poll(async () => (await readPublication(request, auth.token, undated.id)).scheduled_at)
       .toMatch(/^2054-10-08T09:00/);
 
+    await expect(sidebarDraft.locator("time")).toHaveAttribute("datetime", /^2054-10-08T09:00/);
+
     // Drop on a week slot to change the day and the hour. Teapot's week view stacks preview
     // cards per day; the hourly slots are the compact view without previews.
     await page.getByTestId("calendar-menu").click();

@@ -626,7 +626,7 @@ func (h *PublicationHandler) insertRenditions(
 		if !ok {
 			return huma.Error400BadRequest("one or more social accounts are invalid, disconnected, or outside this workspace")
 		}
-		if account.Platform == capabilities.ProviderWhatsApp {
+		if accountMessagingOnly(account.Platform) {
 			return huma.Error400BadRequest("WhatsApp is available for messages only.")
 		}
 		targetKey, err := normalizeRenditionTargetKey(account, input.TargetKey, input.Settings)
@@ -675,7 +675,7 @@ func (h *PublicationHandler) insertRenditions(
 			OutputProfile:   outputProfile,
 			FormatLocked:    formatLocked,
 			Body:            publicationFirstNonEmpty(effectiveBody, publication.SourceText),
-			Title:           publicationFirstNonEmpty(effectiveTitle, publication.Title),
+			Title:           capabilities.DestinationTitle(account.Platform, publication.Title, effectiveTitle),
 			Description:     effectiveDescription,
 			SettingsJSON:    mustJSON(input.Settings),
 			Status:          status,

@@ -847,6 +847,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/provider-health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Hosted publishing health
+         * @description Returns instance-wide publishing events, current delivery and queue health, and estimated X usage for an unscoped Hosted operator browser session.
+         */
+        get: operations["get-provider-health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/provider-readiness/approval-reviews": {
         parameters: {
             query?: never;
@@ -2372,6 +2392,130 @@ export interface paths {
         put?: never;
         /** Reply to a provider comment */
         post: operations["reply-to-comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List recent client connection links
+         * @description Requires a workspace editor or administrator signed in through a browser.
+         */
+        get: operations["list-connection-links"];
+        put?: never;
+        /**
+         * Create a single-use client connection link
+         * @description Requires a workspace editor or administrator signed in through a browser.
+         */
+        post: operations["create-connection-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-links/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect only the accounts the client reviewed
+         * @description Requires an unexpired connection link or its recipient browser challenge. Grants no workspace access.
+         */
+        post: operations["confirm-connection-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-links/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show the receiving workspace and allowed networks
+         * @description Requires an unexpired connection link or its recipient browser challenge. Grants no workspace access.
+         */
+        post: operations["preview-connection-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-links/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Review the accounts before sharing access
+         * @description Requires an unexpired connection link or its recipient browser challenge. Grants no workspace access.
+         */
+        post: operations["review-connection-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-links/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a client connection link
+         * @description Requires a workspace editor or administrator signed in through a browser.
+         */
+        post: operations["revoke-connection-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-links/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a client connection
+         * @description Requires an unexpired connection link or its recipient browser challenge. Grants no workspace access.
+         */
+        post: operations["start-connection-link"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7961,6 +8105,8 @@ export interface components {
              * @description Deprecated compatibility shim. Use GET /account-features for messaging enabled state.
              */
             messages_enabled: boolean;
+            /** @description This account supports messages only and cannot be selected for posts. */
+            messaging_only?: boolean;
             /**
              * @deprecated
              * @description Deprecated compatibility shim. Use GET /account-features for messaging availability and enabled state.
@@ -8028,6 +8174,8 @@ export interface components {
              * @description Deprecated compatibility shim. Use GET /account-features for messaging enabled state.
              */
             messages_enabled: boolean;
+            /** @description This account supports messages only and cannot be selected for posts. */
+            messaging_only?: boolean;
             /**
              * @deprecated
              * @description Deprecated compatibility shim. Use GET /account-features for messaging availability and enabled state.
@@ -9244,6 +9392,19 @@ export interface components {
             /** @description Ownership transfer ID */
             id: string;
         };
+        ConfirmConnectionLinkInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ConfirmConnectionLinkInputBody.json
+             */
+            readonly $schema?: string;
+            /** Format: uuid */
+            browser: string;
+            confirmation: string;
+            /** Format: uuid */
+            state: string;
+        };
         ConfirmEmailChangeInputBody: {
             /**
              * Format: uri
@@ -9335,6 +9496,15 @@ export interface components {
             readonly $schema?: string;
             /** @description Workspace receiving the connected destinations */
             workspace_id: string;
+        };
+        ConnectionLinkLaunchBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ConnectionLinkLaunchBody.json
+             */
+            readonly $schema?: string;
+            auth_url: string;
         };
         ConsumeBillingCheckoutReturnOutputBody: {
             /**
@@ -9442,6 +9612,11 @@ export interface components {
             /** Format: date-time */
             published_at: string;
             reference: components["schemas"]["ContentReference"];
+            /**
+             * Format: date-time
+             * @description When the provider reported this post unavailable. Omitted without active evidence.
+             */
+            remote_unavailable_at?: string;
             rendition_id?: string;
             stale: boolean;
             status: string;
@@ -9598,6 +9773,18 @@ export interface components {
             purpose: "manage" | "update_payment_method" | "cancel_subscription" | "invoices" | "billing_details";
             /** @description Workspace ID */
             workspace_id?: string;
+        };
+        CreateConnectionLinkInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/CreateConnectionLinkInputBody.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            days: number;
+            platforms: string[] | null;
+            workspace_id: string;
         };
         CreateExternalApplicationInputBody: {
             /**
@@ -10225,6 +10412,17 @@ export interface components {
             id: string;
             name: string;
             organization_id: string;
+        };
+        CreatedConnectionLinkBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/CreatedConnectionLinkBody.json
+             */
+            readonly $schema?: string;
+            id: string;
+            /** @description Shown once. Share in the URL fragment only. */
+            token: string;
         };
         DailyBreakdownItem: {
             account_id?: string;
@@ -12901,6 +13099,18 @@ export interface components {
             dimension: string;
             label: string;
         };
+        LinkCallback: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/LinkCallback.json
+             */
+            readonly $schema?: string;
+            /** Format: uuid */
+            browser: string;
+            /** Format: uuid */
+            state: string;
+        };
         LinkDay: {
             /** Format: int64 */
             clicks: number;
@@ -12933,6 +13143,15 @@ export interface components {
             action: "add" | "verify" | "default" | "disable";
             hostname: string;
         };
+        LinkInfo: {
+            account_ids?: string[] | null;
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            platforms: string[] | null;
+            /** @enum {string} */
+            status: "open" | "completed" | "expired" | "revoked";
+        };
         LinkNetworkResult: {
             account_id: string;
             /** Format: int64 */
@@ -12955,6 +13174,18 @@ export interface components {
             shared: boolean;
             title: string;
         };
+        LinkPreview: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/LinkPreview.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            expires_at: string;
+            platforms: string[] | null;
+            workspace_name: string;
+        };
         LinkPreviewBody: {
             /**
              * Format: uri
@@ -12972,6 +13203,18 @@ export interface components {
             title?: string;
             /** @description Requested page URL */
             url: string;
+        };
+        LinkReview: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/LinkReview.json
+             */
+            readonly $schema?: string;
+            accounts: string[] | null;
+            confirmation: string;
+            platform: string;
+            workspace_name: string;
         };
         LinkScratchpadDraftInputBody: {
             /**
@@ -14660,6 +14903,15 @@ export interface components {
              */
             status: "ready";
         };
+        PreviewConnectionLinkInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/PreviewConnectionLinkInputBody.json
+             */
+            readonly $schema?: string;
+            token: string;
+        };
         PreviewMemeInputBody: {
             /**
              * Format: uri
@@ -14837,6 +15089,8 @@ export interface components {
             bot_username?: string;
             /** @description OAuth client or application ID */
             client_id: string;
+            /** @description Facebook Login for Business configuration ID for Instagram */
+            config_id?: string;
             /** @description Instance-owned provider connection mode */
             connection_mode: string;
             /** @description Creation time */
@@ -14973,6 +15227,87 @@ export interface components {
             state: string;
             target_key: string;
             terminal_reason?: string;
+        };
+        ProviderHealthIncident: {
+            code: string;
+            /** @enum {string} */
+            kind: "failed" | "follow_up" | "overdue" | "uncertain";
+            /** Format: date-time */
+            latest: string;
+            /** @enum {string} */
+            limit: "throttle" | "daily" | "credits" | "project" | "none";
+            /** Format: int64 */
+            posts: number;
+            /** @description Most recent incident's post ID */
+            publication_id: string;
+            /** @description Recorded creation channel of that post, or unknown */
+            source: string;
+        };
+        ProviderHealthLane: {
+            lane: string;
+            /** Format: date-time */
+            oldest_due: string | null;
+            /** Format: int64 */
+            processing: number;
+            /** Format: int64 */
+            stale: number;
+            /** Format: int64 */
+            waiting: number;
+        };
+        ProviderHealthNetwork: {
+            /**
+             * Format: int64
+             * @description Distinct posts with failed publish events in the window
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Distinct posts with follow-up failures in the window
+             */
+            follow_up: number;
+            incidents: components["schemas"]["ProviderHealthIncident"][] | null;
+            /**
+             * Format: date-time
+             * @description Most recent confirmed publish in the window
+             */
+            last_success: string | null;
+            /**
+             * Format: int64
+             * @description Posts with pending primary publish jobs past their dispatch time
+             */
+            overdue: number;
+            provider: string;
+            /**
+             * Format: int64
+             * @description Disconnected accounts or accounts with a confirmed credential failure
+             */
+            reconnect: number;
+            /**
+             * Format: int64
+             * @description Posts with a currently ambiguous publish or one needing manual resolution
+             */
+            uncertain: number;
+        };
+        ProviderHealthReport: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ProviderHealthReport.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            as_of: string;
+            /** @description Instance-wide queues with due or running work */
+            lanes: components["schemas"]["ProviderHealthLane"][] | null;
+            networks: components["schemas"]["ProviderHealthNetwork"][] | null;
+            /** @description Confirmed X usage in the window, null when unrecorded */
+            x_usage: components["schemas"]["ProviderHealthUsage"];
+        };
+        ProviderHealthUsage: {
+            /** Format: int64 */
+            cost_microusd: number;
+            /** Format: int64 */
+            units: number;
         };
         ProviderInfo: {
             /** @description Primary connection method retained for compatibility */
@@ -16150,6 +16485,11 @@ export interface components {
             platform: string;
             profile: string;
             publication_id: string;
+            /**
+             * Format: date-time
+             * @description When the provider reported this post unavailable. Omitted without active evidence.
+             */
+            remote_unavailable_at?: string;
             schedule_override?: string;
             segments: components["schemas"]["RenditionSegmentResponse"][] | null;
             settings: {
@@ -16809,6 +17149,17 @@ export interface components {
             readonly $schema?: string;
             revoked: boolean;
         };
+        RevokeConnectionLinkInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/RevokeConnectionLinkInputBody.json
+             */
+            readonly $schema?: string;
+            /** Format: uuid */
+            id: string;
+            workspace_id: string;
+        };
         RevokeUserSessionOutputBody: {
             /**
              * Format: uri
@@ -16991,6 +17342,8 @@ export interface components {
             client_id?: string;
             /** @description OAuth client secret. Omit to preserve the existing secret when updating. */
             client_secret?: string;
+            /** @description Facebook Login for Business configuration ID for Instagram. Omit to keep the saved ID or send an empty string to request individual permissions. */
+            config_id?: string;
             /** @description Provider connection mode; inferred when omitted */
             connection_mode?: string;
             /** @description Federated provider instance URL */
@@ -17771,6 +18124,21 @@ export interface components {
             interval: number;
             user_code: string;
             verification_url: string;
+        };
+        StartConnectionLinkInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/StartConnectionLinkInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: uuid
+             * @description Random nonce kept in the recipient tab. Never put this in the URL.
+             */
+            browser: string;
+            platform: string;
+            token: string;
         };
         StartPublicationSeriesConceptInputBody: {
             /**
@@ -22629,7 +22997,7 @@ export interface operations {
     "search-account-publishing-options": {
         parameters: {
             query?: {
-                /** @description Case-insensitive label search */
+                /** @description Case-insensitive label search. For instagram_professional_accounts, enter one exact professional username with or without @. */
                 search?: string;
                 /** @description BCP 47 locale */
                 locale?: string;
@@ -22691,6 +23059,15 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23590,6 +23967,66 @@ export interface operations {
             };
             /** @description Error */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-provider-health": {
+        parameters: {
+            query?: {
+                /** @description Lookback for publication events and usage */
+                hours?: "1" | "24" | "168";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderHealthReport"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29275,6 +29712,551 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-connection-links": {
+        parameters: {
+            query: {
+                workspace_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkInfo"][] | null;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-connection-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateConnectionLinkInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedConnectionLinkBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "confirm-connection-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmConnectionLinkInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "preview-connection-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewConnectionLinkInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkPreview"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "review-connection-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkCallback"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkReview"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "revoke-connection-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeConnectionLinkInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "start-connection-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartConnectionLinkInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionLinkLaunchBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -41369,6 +42351,8 @@ export interface operations {
                 created_from?: string;
                 /** @description Include publications created before this RFC3339 timestamp */
                 created_before?: string;
+                /** @description List dated calendar occurrences earliest first without requiring date bounds. Uses offset pagination. */
+                calendar_order?: boolean;
                 /** @description Include calendar occurrences at or after this RFC3339 timestamp */
                 calendar_from?: string;
                 /** @description Include calendar occurrences before this RFC3339 timestamp */
@@ -45172,7 +46156,10 @@ export interface operations {
     "create-social-set": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Reuse this key with the same request within 24 hours to retry creation without a duplicate. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -45202,6 +46189,15 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -49405,7 +50401,10 @@ export interface operations {
             query: {
                 workspace_id: string;
             };
-            header?: never;
+            header?: {
+                /** @description Reuse this key with the same request within 24 hours to retry creation without a duplicate. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -50379,7 +51378,10 @@ export interface operations {
             query: {
                 workspace_id: string;
             };
-            header?: never;
+            header?: {
+                /** @description Reuse this key with the same request within 24 hours to retry creation without a duplicate. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -51420,7 +52422,10 @@ export interface operations {
     "create-workspace": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Reuse this key with the same request to retry workspace creation for this user within 24 hours. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -51439,6 +52444,15 @@ export interface operations {
                     "application/json": components["schemas"]["CreateWorkspaceOutputBody"];
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
             /** @description Payment Required */
             402: {
                 headers: {
@@ -51450,6 +52464,15 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

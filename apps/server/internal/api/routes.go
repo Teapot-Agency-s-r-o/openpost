@@ -367,6 +367,7 @@ func RegisterHumaRoutes(api huma.API, deps RouteDeps) {
 	handlers.NewNotificationHandler(deps.DB, deps.Authenticator, deps.NotificationService).RegisterRoutes(api)
 	growthHandler := handlers.NewGrowthHandler(deps.GrowthService, deps.Authenticator)
 	growthHandler.RegisterRoutes(api)
+	handlers.RegisterProviderHealth(api, deps.DB, deps.Authenticator, deps.Edition)
 	handlers.NewInstanceAdminHandler(
 		deps.DB,
 		deps.Authenticator,
@@ -464,6 +465,7 @@ func RegisterHumaRoutes(api huma.API, deps RouteDeps) {
 	oauthHandler.SetConnectorRegistry(deps.ConnectorRegistry, deps.ConnectorStore)
 	if deps.MCPHandler != nil {
 		deps.MCPHandler.SetTrackedLinks(deps.TrackedLinks)
+		deps.MCPHandler.SetPublishingHandlers(capabilityResolverHandler, destinationOptionsHandler)
 		providerRegistrars = append(providerRegistrars, deps.MCPHandler.SetProvider)
 	}
 	oauthHandler.SetTelemetry(deps.Telemetry)

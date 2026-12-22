@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { parseChangelog } from "../../packages/changelog/src/index.js";
-import { plainText, presentRelease } from "../../packages/changelog/src/release-items";
+import { plainText, presentRelease, releaseDemo } from "../../packages/changelog/src/release-items";
 import { dismissTelemetryConsent } from "./helpers";
 
 test.describe("marketing", () => {
@@ -109,6 +109,88 @@ test.describe("marketing", () => {
     ).toBe(true);
   });
 
+  for (const path of ["/agencies", "/pricing"]) {
+    test(`${path} keeps plan choices in view with enlarged text`, async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 720 });
+      await page.goto(path);
+      await dismissTelemetryConsent(page);
+      await page.evaluate(async () => {
+        document.documentElement.style.fontSize = "200%";
+        await document.fonts.ready;
+      });
+      if (path === "/pricing") {
+        const yearly = page.getByRole("button", { name: /Yearly/ });
+        await yearly.click();
+        await expect(yearly).toHaveAttribute("aria-pressed", "true");
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    });
+  }
+
+  test("a failed release demo can be retried without leaving the changelog", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    let requests = 0;
+    await page.route("**/changelog-clips/*.mp4", (route) =>
+      ++requests === 1 ? route.fulfill({ status: 404 }) : route.continue(),
+    );
+    await page.goto("/changelog");
+    await dismissTelemetryConsent(page);
+    const release = page.locator("article > details:has(a[aria-haspopup=dialog])").first();
+    if ((await release.getAttribute("open")) === null) {
+      await release.locator("summary").first().click();
+    }
+    const play = release.getByRole("link", { name: /^Play demo/ }).first();
+    await play.scrollIntoViewIfNeeded();
+    expect(requests).toBe(0);
+    await play.click();
+    const retry = page.getByRole("button", { name: /^Retry demo/ });
+    await expect(retry).toBeVisible({ timeout: 4000 });
+    await retry.press("Enter");
+    const video = page.getByRole("dialog").locator("video");
+    await expect.poll(() => video.evaluate((v) => v.currentTime)).toBeGreaterThan(0);
+    expect(requests).toBeGreaterThan(1);
+    await page.keyboard.press("Escape");
+    await expect(play).toBeFocused();
+  });
+
+  test("release demos load on demand and open the matching note in one player", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const fetched = new Set<string>();
+    page.on("request", (request) => {
+      if (request.url().endsWith(".mp4")) fetched.add(new URL(request.url()).pathname);
+    });
+    await page.goto("/changelog");
+    await dismissTelemetryConsent(page);
+    const gallery = page
+      .getByRole("region", { name: /release demos/i, includeHidden: true })
+      .filter({ has: page.locator("a:nth-of-type(2)") })
+      .first();
+    const release = page.locator("article").filter({ has: gallery });
+    if (!(await gallery.isVisible())) await release.locator("summary").first().click();
+    const tiles = gallery.getByRole("link");
+    const first = await tiles.first().getAttribute("href");
+    const second = await tiles.nth(1).getAttribute("href");
+    expect(fetched.size).toBe(0);
+    const jump = release
+      .getByRole("listitem")
+      .getByRole("link", { name: /^Play demo/ })
+      .nth(1);
+    await expect(jump).toHaveAttribute("href", second!);
+    await jump.focus();
+    await page.keyboard.press("Enter");
+    const player = page.getByRole("dialog").locator("video");
+    await expect(player).toHaveAttribute("src", second!);
+    await expect.poll(() => [...fetched]).toEqual([second]);
+    await page.keyboard.press("ArrowLeft");
+    await expect(player).toHaveAttribute("src", first!);
+    await page.keyboard.press("Escape");
+    await expect(player).toHaveCount(0);
+    await expect(jump).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  });
+
   test("public changelog is generated from the canonical release record", async ({ page }) => {
     const canonicalSection = parseChangelog(
       readFileSync(new URL("../../CHANGELOG.md", import.meta.url), "utf8"),
@@ -134,8 +216,14 @@ test.describe("marketing", () => {
     const section = page.locator("article").filter({
       has: page.getByRole("heading", { name: canonicalLabel, exact: true }),
     });
+    const headings = await section
+      .locator(".release-body > .change-group > .kind")
+      .allTextContents();
+    expect(headings).toEqual([...new Set(headings)]);
     const firstItem = section.getByRole("listitem").first();
-    await expect(firstItem).toHaveText(plainText(leadItem));
+    await expect(firstItem).toHaveText(
+      plainText(releaseDemo(leadItem) ? leadItem.slice(0, -1) : leadItem).trim(),
+    );
     await expect(firstItem).toBeVisible();
     await expect(section).not.toContainText("**");
     await expect(section).not.toContainText("`");

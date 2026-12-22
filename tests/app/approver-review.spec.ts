@@ -187,6 +187,31 @@ test.describe("approver review", () => {
     ).toHaveCount(2);
   });
 
+  test("a long title leaves the remove action reachable on a phone", async ({ page, request }) => {
+    const f = await reviewWorkspace(request, "Review on phone");
+    const title = "Meet the makers behind the first collection of this season";
+    await draft(request, f, title);
+    await draft(request, f, "Studio tour");
+    await authenticatePage(page, f.ownerToken);
+    await page.goto("/publications?tab=drafts&workspace_id=" + f.workspaceID);
+    await page.getByRole("button", { name: "Select drafts", exact: true }).click();
+    const checks = page.getByRole("checkbox", { name: "Select post", exact: true });
+    await expect(checks).toHaveCount(2);
+    for (const check of await checks.all()) await check.check();
+    await page.getByRole("button", { name: "Send to client", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Send to client" });
+    const remove = dialog.getByRole("button", { name: "Remove " + title, exact: true });
+    await expect(remove).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 740 });
+    await expect(dialog.getByText(title, { exact: true })).toBeInViewport({
+      ratio: 1,
+      timeout: 1800,
+    });
+    await expect(remove).toBeInViewport({ ratio: 1, timeout: 1800 });
+    await remove.click();
+    await expect(dialog.getByRole("button", { name: "Send 1 post", exact: true })).toBeEnabled();
+  });
+
   test("one post goes to the only client, who sees the account alias", async ({
     page,
     request,
@@ -339,6 +364,13 @@ test.describe("approver review", () => {
     await pendingDialog.getByRole("button", { name: "Request changes", exact: true }).click();
     await expect(pendingDialog.getByText("Changes requested", { exact: true })).toBeVisible();
     await approver.goto(`/review?workspace_id=${fixture.workspaceID}`);
+    // Upstream 9.24: the phone bottom navigation marks Review as the current page. Teapot's client
+    // decided in the post details above, so the inbox is already empty here.
+    await approver.setViewportSize({ width: 320, height: 740 });
+    const navigation = approver.locator('[data-slot="mobile-bottom-nav"]');
+    await expect(navigation.locator('[aria-current="page"]')).toHaveText(["Review"], {
+      timeout: 2500,
+    });
     await expect(approver.getByText("Nothing is waiting for your review.")).toBeVisible();
     // A client can revisit their decision from the same details link the list provides.
     const forbiddenDetailReads: string[] = [];

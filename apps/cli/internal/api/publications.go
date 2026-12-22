@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -266,33 +267,34 @@ type RenditionAccountIdentity struct {
 }
 
 type Rendition struct {
-	Account          *RenditionAccountIdentity `json:"account,omitempty"`
-	ID               string                    `json:"id"`
-	PublicationID    string                    `json:"publication_id"`
-	SocialAccountID  string                    `json:"social_account_id"`
-	TargetKey        string                    `json:"target_key"`
-	Platform         string                    `json:"platform"`
-	Profile          string                    `json:"profile"`
-	OutputProfile    string                    `json:"output_profile"`
-	FormatLocked     bool                      `json:"format_locked"`
-	Body             string                    `json:"body"`
-	Title            string                    `json:"title"`
-	Description      string                    `json:"description"`
-	Settings         map[string]interface{}    `json:"settings"`
-	Status           string                    `json:"status"`
-	ScheduleOverride string                    `json:"schedule_override,omitempty"`
-	Delivery         *ProviderDelivery         `json:"delivery,omitempty"`
-	Segments         []RenditionSegment        `json:"segments"`
-	Media            []MediaSummary            `json:"media"`
-	ExternalID       string                    `json:"external_id,omitempty"`
-	ExternalURL      string                    `json:"external_url,omitempty"`
-	ErrorMessage     string                    `json:"error_message,omitempty"`
-	ErrorKind        string                    `json:"error_kind,omitempty"`
-	ErrorCode        string                    `json:"error_code,omitempty"`
-	ErrorHTTPStatus  int                       `json:"error_http_status,omitempty"`
-	ErrorRetryable   bool                      `json:"error_retryable"`
-	ErrorRetryAt     string                    `json:"error_retry_at,omitempty"`
-	ErrorAction      string                    `json:"error_action,omitempty"`
+	Account             *RenditionAccountIdentity `json:"account,omitempty"`
+	ID                  string                    `json:"id"`
+	PublicationID       string                    `json:"publication_id"`
+	SocialAccountID     string                    `json:"social_account_id"`
+	TargetKey           string                    `json:"target_key"`
+	Platform            string                    `json:"platform"`
+	Profile             string                    `json:"profile"`
+	OutputProfile       string                    `json:"output_profile"`
+	FormatLocked        bool                      `json:"format_locked"`
+	Body                string                    `json:"body"`
+	Title               string                    `json:"title"`
+	Description         string                    `json:"description"`
+	Settings            map[string]interface{}    `json:"settings"`
+	Status              string                    `json:"status"`
+	ScheduleOverride    string                    `json:"schedule_override,omitempty"`
+	Delivery            *ProviderDelivery         `json:"delivery,omitempty"`
+	Segments            []RenditionSegment        `json:"segments"`
+	Media               []MediaSummary            `json:"media"`
+	ExternalID          string                    `json:"external_id,omitempty"`
+	ExternalURL         string                    `json:"external_url,omitempty"`
+	RemoteUnavailableAt string                    `json:"remote_unavailable_at,omitempty"`
+	ErrorMessage        string                    `json:"error_message,omitempty"`
+	ErrorKind           string                    `json:"error_kind,omitempty"`
+	ErrorCode           string                    `json:"error_code,omitempty"`
+	ErrorHTTPStatus     int                       `json:"error_http_status,omitempty"`
+	ErrorRetryable      bool                      `json:"error_retryable"`
+	ErrorRetryAt        string                    `json:"error_retry_at,omitempty"`
+	ErrorAction         string                    `json:"error_action,omitempty"`
 }
 
 type ListPublicationsInput struct {
@@ -301,6 +303,11 @@ type ListPublicationsInput struct {
 	ActivityBucket string
 	ContentProfile string
 	Platform       string
+	Search         string
+	Cursor         string
+	CreatedFrom    string
+	CreatedBefore  string
+	CalendarOrder  bool
 	CalendarFrom   string
 	CalendarBefore string
 	Limit          int
@@ -308,12 +315,19 @@ type ListPublicationsInput struct {
 }
 
 type ValidationIssue struct {
-	Severity string `json:"severity"`
-	Code     string `json:"code"`
-	Message  string `json:"message"`
-	Provider string `json:"provider,omitempty"`
-	Profile  string `json:"profile,omitempty"`
-	Field    string `json:"field,omitempty"`
+	Severity        string          `json:"severity"`
+	Code            string          `json:"code"`
+	Message         string          `json:"message"`
+	FallbackMessage string          `json:"fallback_message"`
+	Parameters      json.RawMessage `json:"parameters,omitempty"`
+	Provider        string          `json:"provider,omitempty"`
+	Profile         string          `json:"profile,omitempty"`
+	OutputProfile   string          `json:"output_profile,omitempty"`
+	SegmentID       string          `json:"segment_id,omitempty"`
+	Scope           string          `json:"scope,omitempty"`
+	ScopeID         string          `json:"scope_id,omitempty"`
+	MediaID         string          `json:"media_id,omitempty"`
+	Field           string          `json:"field,omitempty"`
 }
 
 type PublicationValidation struct {
@@ -352,16 +366,24 @@ func (c *Client) CreatePublication(ctx context.Context, in CreatePublicationInpu
 	return doJSON[Publication](ctx, c, http.MethodPost, "/api/v1/publications", in)
 }
 
-func (c *Client) ListPublications(ctx context.Context, in ListPublicationsInput) ([]Publication, error) {
-	return getList[Publication](ctx, c, "/api/v1/publications", listQuery(in.Limit, in.Offset, map[string]string{
+func (c *Client) ListPublications(ctx context.Context, in ListPublicationsInput) (*Page[Publication], error) {
+	query := listQuery(in.Limit, in.Offset, map[string]string{
 		"workspace_id":    in.WorkspaceID,
 		"status":          in.Status,
 		"activity_bucket": in.ActivityBucket,
 		"content_profile": in.ContentProfile,
 		"platform":        in.Platform,
+		"search":          in.Search,
+		"cursor":          in.Cursor,
+		"created_from":    in.CreatedFrom,
+		"created_before":  in.CreatedBefore,
 		"calendar_from":   in.CalendarFrom,
 		"calendar_before": in.CalendarBefore,
-	}))
+	})
+	if in.CalendarOrder {
+		query.Set("calendar_order", "true")
+	}
+	return getPage[Publication](ctx, c, "/api/v1/publications", query)
 }
 
 func (c *Client) GetPublication(ctx context.Context, id string) (*Publication, error) {

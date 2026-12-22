@@ -4,6 +4,7 @@
 	import { resolve } from '$app/paths';
 	import Logo from '#lib/components/Logo.svelte';
 	import { Card, CardContent, CardDescription, CardHeader } from '@openpost/ui/components/card';
+	import { ditherMask } from '@openpost/dither/engine';
 	import { Skeleton } from '@openpost/ui/components/skeleton';
 	import { cn } from '#lib/utils.ts';
 
@@ -38,26 +39,35 @@
 card past the viewport on narrow phones. Keep the single track shrinkable. -->
 <main
 	data-slot="standalone-shell"
-	class="grid w-full grid-cols-[minmax(0,1fr)] place-items-center px-4 sm:px-6"
+	class="grid w-full grid-cols-[minmax(0,1fr)] place-items-center px-[min(1rem,5vw)] sm:px-6"
 	style="min-height: 100dvh; padding-top: max(3rem, calc(env(safe-area-inset-top) + 1.5rem)); padding-bottom: max(3rem, calc(env(safe-area-inset-bottom) + 1.5rem));"
 >
-	<div class={cn('flex w-full flex-col items-center gap-6', widthClass, className)}>
-		{#if logoHref}
-			<a
-				href={resolve(logoHref as '/')}
-				class="inline-flex h-16 items-center justify-center rounded-md px-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
-				aria-label={appBranding.profile.display_name}
-			>
-				<Logo width={56} height={56} showText decorative class="gap-3 text-2xl" />
-			</a>
-		{:else}
-			<div class="flex h-16 items-center justify-center" aria-hidden="true">
-				<Logo width={56} height={56} showText decorative class="gap-3 text-2xl" />
-			</div>
-		{/if}
+	<div class={cn('flex w-full flex-col items-center gap-4 sm:gap-6', widthClass, className)}>
+		<!-- Teapot: the Teapot mark with the "Teapot Social" wordmark (PROTECTED row 20); upstream's
+		dither-theme signal stays behind it. -->
+		<div class="relative flex w-full justify-center">
+			{#if !appBranding.profile.logo?.url}
+				<div class="signal" aria-hidden="true" style:--grain={ditherMask(0.5, { cell: 2 })}></div>
+			{/if}
+			{#if logoHref}
+				<a
+					href={resolve(logoHref as '/')}
+					class="relative inline-flex h-16 items-center justify-center rounded-md px-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
+					aria-label={appBranding.profile.display_name}
+				>
+					<Logo width={56} height={56} showText decorative class="gap-3 text-2xl" />
+				</a>
+			{:else}
+				<div class="relative flex h-16 items-center justify-center" aria-hidden="true">
+					<Logo width={56} height={56} showText decorative class="gap-3 text-2xl" />
+				</div>
+			{/if}
+		</div>
 
 		<Card class="w-full gap-0 py-0">
-			<CardHeader class="gap-2 px-5 pt-6 pb-4 text-center sm:px-6">
+			<CardHeader
+				class="gap-2 px-[min(1rem,5vw)] pt-5 pb-4 text-center wrap-anywhere sm:px-6 sm:pt-6"
+			>
 				{#if icon}
 					<div
 						class="mx-auto mb-1 flex size-12 items-center justify-center rounded-lg bg-primary/10 text-primary"
@@ -67,16 +77,18 @@ card past the viewport on narrow phones. Keep the single track shrinkable. -->
 					</div>
 				{/if}
 				<!-- Error pages focus the heading programmatically; it is not a control. -->
-				<h1 class="text-lg/6 font-semibold tracking-tight focus:outline-none">{title}</h1>
+				<h1 class="text-lg/6 font-semibold tracking-tight text-balance focus:outline-none">
+					{title}
+				</h1>
 				{#if description}
-					<CardDescription class="mx-auto max-w-[48ch] text-sm/relaxed">
+					<CardDescription class="mx-auto max-w-[48ch] text-sm/5 text-pretty">
 						{description}
 					</CardDescription>
 				{/if}
 			</CardHeader>
 
 			{#if loading || children}
-				<CardContent class="px-5 pb-6 sm:px-6">
+				<CardContent class="min-w-0 px-[min(1rem,5vw)] pb-5 sm:px-6 sm:pb-6">
 					{#if loading}
 						<div
 							data-slot="standalone-loading"
@@ -98,3 +110,38 @@ card past the viewport on narrow phones. Keep the single track shrinkable. -->
 		</Card>
 	</div>
 </main>
+
+<style>
+	.signal {
+		display: none;
+	}
+
+	@scope ([data-theme-id='dither-orange']) to ([data-theme-id]) {
+		/* Keep the center of the action label clear. */
+		main :global([data-dither-button][data-action-intent])::before {
+			background: linear-gradient(90deg, currentColor, transparent 30% 70%, currentColor);
+		}
+
+		.signal {
+			display: block;
+			position: absolute;
+			pointer-events: none;
+			inset: 0;
+			mask-image: radial-gradient(ellipse at center, black 20%, transparent 70%);
+		}
+
+		.signal::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+			background: repeating-radial-gradient(
+				circle,
+				transparent 0 10px,
+				var(--action-focal) 11px 15px,
+				transparent 16px 21px
+			);
+			mask-image: var(--grain), radial-gradient(circle, transparent 40px, black 45px);
+			mask-composite: intersect;
+		}
+	}
+</style>

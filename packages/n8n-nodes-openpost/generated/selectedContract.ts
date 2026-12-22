@@ -1018,18 +1018,6 @@ export const selectedContract = {
           },
           {
             in: "query",
-            name: "social_account_ids",
-            required: false,
-            type: "string",
-          },
-          {
-            in: "query",
-            name: "review_state",
-            required: false,
-            type: "string",
-          },
-          {
-            in: "query",
             name: "search",
             required: false,
             type: "string",
@@ -1054,6 +1042,12 @@ export const selectedContract = {
           },
           {
             in: "query",
+            name: "calendar_order",
+            required: false,
+            type: "boolean",
+          },
+          {
+            in: "query",
             name: "calendar_from",
             required: false,
             type: "string",
@@ -1063,12 +1057,6 @@ export const selectedContract = {
             name: "calendar_before",
             required: false,
             type: "string",
-          },
-          {
-            in: "query",
-            name: "unscheduled",
-            required: false,
-            type: "boolean",
           },
           {
             in: "query",
@@ -2935,7 +2923,7 @@ export const selectedContract = {
       synthetic: false,
     },
   ],
-  checksum: "5a8dcd7b884b0a80b9697ac0984922d33a73d3ba00935567885d05d403634eec",
+  checksum: "9992af3e34c35d16bd7cbe0ddbfeb511256be20c416c9e465ffbe368f49eaae1",
   findings: [
     {
       code: "selector-metadata-missing",

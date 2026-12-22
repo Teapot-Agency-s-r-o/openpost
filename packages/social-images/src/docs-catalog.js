@@ -1533,7 +1533,7 @@ export const docsPageCatalog = Object.freeze([
   {
     "page": "self-hosting/integrations/instagram.mdx",
     "title": "Instagram",
-    "description": "Connect a professional account with Instagram Login, Facebook Login or Zernio.",
+    "description": "Connect a professional account with Unified Login, Instagram Login, Page-linked Facebook Login or Zernio.",
     "route": "/self-hosting/integrations/instagram",
     "agentRepresentation": {
       "membership": "ordinary"
@@ -1663,6 +1663,22 @@ export const docsPageCatalog = Object.freeze([
     "title": "Slack",
     "description": "Send messages to a Slack channel with a bot or Zernio.",
     "route": "/self-hosting/integrations/slack",
+    "agentRepresentation": {
+      "membership": "ordinary"
+    },
+    "agentDiscovery": {
+      "membership": "unlisted"
+    },
+    "agentCorpus": {
+      "membership": "included",
+      "section": "self-hosting"
+    }
+  },
+  {
+    "page": "self-hosting/integrations/snapchat.mdx",
+    "title": "Snapchat",
+    "description": "Connect a Snapchat Public Profile and schedule image Stories with an approved Snap app.",
+    "route": "/self-hosting/integrations/snapchat",
     "agentRepresentation": {
       "membership": "ordinary"
     },

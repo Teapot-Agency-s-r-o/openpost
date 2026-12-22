@@ -5,6 +5,39 @@ import { expectNoSeriousAccessibilityViolations } from "./accessibility";
 import { execute } from "./database";
 
 test.describe("navigation organization", () => {
+  test("Up next fetches only three posts and shows the full scheduled count", async ({
+    page,
+    request,
+  }) => {
+    const auth = await registerUser(request, `up-next-${randomUUID()}@example.com`);
+    const workspace = await createWorkspace(request, auth.token, "Studio");
+    execute(`INSERT INTO publications (id, workspace_id, created_by, title, source_content, status, scheduled_at, created_at)
+      SELECT gen_random_uuid(), workspace_id, user_id, 'Launch ' || n, '', 'scheduled',
+        now() + n * interval '1 day', now() - (60 - n) * interval '1 minute'
+      FROM workspace_members CROSS JOIN generate_series(1, 60) AS n
+      WHERE workspace_id = '${workspace.id}'`);
+    await authenticatePage(page, auth.token);
+    const scheduledPages: Promise<number>[] = [];
+    page.on("response", (response) => {
+      const url = new URL(response.url());
+      if (
+        url.pathname === "/api/v1/publications" &&
+        url.searchParams.get("status") === "scheduled"
+      ) {
+        scheduledPages.push(response.json().then((items) => items.length));
+      }
+    });
+    await page.goto("/accounts");
+    const upcoming = page.getByTestId("sidebar-up-next");
+    await expect(upcoming.getByLabel("60 scheduled")).toBeVisible();
+    const posts = upcoming.getByRole("link");
+    await expect(posts).toHaveCount(3);
+    for (const [index, title] of ["Launch 1", "Launch 2", "Launch 3"].entries()) {
+      await expect(posts.nth(index).getByText(title, { exact: true })).toBeVisible();
+    }
+    expect(await Promise.all(scheduledPages)).toEqual([3]);
+  });
+
   test("navigation separates work, workspace management, and personal preferences", async ({
     page,
     request,
@@ -164,6 +197,25 @@ test.describe("not found", () => {
 
 test.describe("chunk recovery navigation", () => {
   test.use({ serviceWorkers: "block" });
+
+  test("a failed app entry download offers a manual retry before client hooks load", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const entry = "**/_app/immutable/entry/app.*.js";
+    await page.route(entry, (route) => route.abort("failed"));
+    await page.goto("/login");
+    const fallback = page.getByTestId("app-startup-error");
+    await expect(
+      fallback.getByRole("heading", { name: "OpenPost could not show this page" }),
+    ).toBeVisible();
+    const retry = fallback.getByRole("button", { name: "Try again" });
+    await expect(retry).toBeFocused();
+    await page.unroute(entry);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(fallback).toHaveCount(0);
+  });
 
   test("a persistent route import failure stops at a visible error", async ({ page }) => {
     test.setTimeout(60_000);
@@ -363,12 +415,23 @@ test.describe("workspace switcher", () => {
     await expect(dialog.getByRole("heading", { name: "Create workspace" })).toBeVisible();
     await dialog.getByLabel("Workspace name").fill(newName);
 
+    // The server accepted the request, but the client only saw a gateway error.
+    let acceptedID = "";
+    await page.route("**/api/v1/workspaces", async (route) => {
+      if (route.request().method() !== "POST" || acceptedID) return route.continue();
+      const saved = await route.fetch();
+      expect(saved.ok()).toBe(true);
+      acceptedID = (await saved.json()).id;
+      await route.fulfill({ status: 502, json: { detail: "Gateway timeout" } });
+    });
+    await dialog.getByRole("button", { name: "Create workspace" }).click();
+    await expect(dialog.getByText("Gateway timeout")).toBeVisible();
     const createResponse = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return url.pathname === "/api/v1/workspaces" && response.request().method() === "POST";
     });
     await dialog.getByRole("button", { name: "Create workspace" }).click();
-    expect((await createResponse).ok()).toBe(true);
+    expect(await (await createResponse).json()).toMatchObject({ id: acceptedID });
 
     await expect(dialog).toBeHidden();
     await expect(workspaceButton).toContainText(newName);

@@ -113,6 +113,7 @@ type ListPublicationsInput struct {
 	Cursor           string `query:"cursor" doc:"Opaque cursor for stable newest-first pagination"`
 	CreatedFrom      string `query:"created_from" doc:"Include publications created at or after this RFC3339 timestamp"`
 	CreatedBefore    string `query:"created_before" doc:"Include publications created before this RFC3339 timestamp"`
+	CalendarOrder    bool   `query:"calendar_order" doc:"List dated calendar occurrences earliest first without requiring date bounds. Uses offset pagination."`
 	CalendarFrom     string `query:"calendar_from" doc:"Include calendar occurrences at or after this RFC3339 timestamp"`
 	CalendarBefore   string `query:"calendar_before" doc:"Include calendar occurrences before this RFC3339 timestamp"`
 	Unscheduled      bool   `query:"unscheduled" doc:"Keep only posts that have no scheduled date"`
@@ -193,6 +194,8 @@ type RenditionResponse struct {
 	Delivery         *ProviderDeliveryResponse  `json:"delivery,omitempty"`
 	Segments         []RenditionSegmentResponse `json:"segments"`
 	Media            []MediaSummary             `json:"media"`
+
+	RemoteUnavailableAt time.Time `json:"remote_unavailable_at,omitempty,omitzero" doc:"When the provider reported this post unavailable. Omitted without active evidence."`
 }
 
 // RenditionAccountIdentity is the bounded destination account identity

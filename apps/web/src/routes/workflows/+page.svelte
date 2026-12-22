@@ -7,7 +7,8 @@
 	import { describeRunError } from '#lib/workflows/readiness.ts';
 	import { Badge } from '@openpost/ui/components/badge';
 	import { page } from '$app/state';
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
+	import { isAbortError, toUserMessage } from '#lib/errors.ts';
 	import { createQuery } from '@tanstack/svelte-query';
 	import {
 		repostAutomationQueryOptions,
@@ -22,7 +23,7 @@
 	import Disclosure from '#lib/components/disclosure.svelte';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import {
-		saveWorkflow,
+		workflowDraftCreation,
 		deleteWorkflow,
 		type Workflow,
 		type Definition
@@ -84,6 +85,14 @@
 		repostHistoryOpen = $state(false),
 		busy = $state(false),
 		error = $state('');
+	let savedID = $state('');
+	const createDisabled = $derived(
+		busy || !!savedID || !workspaceID || workspaceCtx.currentWorkspace?.role === 'viewer'
+	);
+	let disposed = false;
+	onDestroy(() => {
+		disposed = true;
+	});
 	// A notification may point outside the currently selected workspace.
 	// Select through the context owner before enabling any workspace-scoped reads.
 	$effect(() => {
@@ -232,22 +241,27 @@
 		const card = runList?.querySelector<HTMLButtonElement>(`#workflow-run-${CSS.escape(origin)}`);
 		(card ?? runList)?.focus();
 	}
-	async function create(
-		name: string = m.workflows_untitled(),
-		definition: Definition = { schema: 1, source: { kind: 'manual' }, steps: [] }
-	) {
+	const createWorkflowDraft = $derived.by(() => {
+		// Leaving the setup form ends its retry lifetime.
+		void tab;
+		void replyTemplate;
+		return workflowDraftCreation();
+	});
+	async function create(draft?: { name: string; definition: Definition }, templateID?: string) {
+		if (createDisabled) return;
+		const origin = page.url.href;
+		const setup = replyTemplate;
+		const current = () => !disposed && origin === page.url.href && setup === replyTemplate;
 		busy = true;
 		error = '';
 		try {
-			const workflow = await saveWorkflow(workspaceID, '', {
-				name,
-				description: '',
-				expected_revision: 0,
-				definition
-			});
-			await goto(`/workflows/${workflow.id}`);
+			const workflow = await createWorkflowDraft(workspaceID, draft, templateID);
+			if (!current()) return;
+			savedID = workflow.id;
+			await goto(`/workflows/${savedID}`);
 		} catch (cause) {
-			error = cause instanceof Error ? cause.message : m.workflows_operation_failed();
+			if (current() && !savedID && !isAbortError(cause))
+				error = toUserMessage(cause, m.workflows_operation_failed());
 		} finally {
 			busy = false;
 		}
@@ -256,13 +270,24 @@
 
 <svelte:head><title>{m.nav_automations()} · {appBranding.profile.display_name}</title></svelte:head>
 <PageContainer title={m.nav_automations()} themeIconRole="repeat" loading={loading && !error}>
-	{#snippet actions()}<Button
-			variant="outline"
-			disabled={busy || !workspaceID || workspaceCtx.currentWorkspace?.role === 'viewer'}
-			onclick={() => create()}><ThemeIcon role="add" class="size-4" />{m.workflows_new()}</Button
+	{#snippet actions()}<Button variant="outline" disabled={createDisabled} onclick={() => create()}
+			><ThemeIcon role="add" class="size-4" />{m.workflows_new()}</Button
 		>{/snippet}
 	{#snippet navigation()}<AutomationsNavigation active={tab} />{/snippet}
 	<div class="space-y-6">
+		{#if savedID && !busy}
+			<InlineNotice
+				message={m.workflows_saved_unpublished()}
+				onDismiss={() => (savedID = '')}
+				dismissLabel={m.common_close()}
+			>
+				{#snippet actions()}
+					<Button variant="outline" size="sm" href={`/workflows/${savedID}`}
+						>{m.common_open_draft()}</Button
+					>
+				{/snippet}
+			</InlineNotice>
+		{/if}
 		{#if error}<InlineNotice tone="error" message={error} />{/if}
 		{#each visibleQueries.filter((query) => query.error) as query}<InlineNotice
 				tone="error"
@@ -358,8 +383,8 @@
 						template={replyTemplate}
 						accounts={accountsQuery.data ?? []}
 						{workspaceID}
-						{busy}
-						onsubmit={create}
+						busy={createDisabled}
+						onsubmit={(name, definition) => create({ name, definition })}
 						onclose={() => (replyTemplate = null)}
 					/>
 				{/key}
@@ -383,11 +408,15 @@
 									</div>
 									<Button
 										variant="outline"
-										disabled={busy || workspaceCtx.currentWorkspace?.role === 'viewer'}
+										disabled={createDisabled}
 										onclick={() => {
 											if (template.definition.source.kind === 'comment_received')
 												replyTemplate = template;
-											else void create(template.name, template.definition);
+											else
+												void create(
+													{ name: template.name, definition: template.definition },
+													template.id
+												);
 										}}>{m.workflows_use_template()}</Button
 									>
 								</div>{/each}

@@ -7,6 +7,7 @@ const identity = {
   avatar_url: "https://avatars.githubusercontent.com/u/316708436?v=4",
 };
 const noMentions = { allowed_mentions: { parse: [] } };
+const maxHighlights = 4;
 const demoLink =
   /\[([^\]\n]+)\]\((https:\/\/openpo\.st\/changelog-clips\/([a-z0-9]+(?:-[a-z0-9]+)*)\.mp4)\)$/;
 const titles = new Map([
@@ -67,36 +68,88 @@ export function announcement(release) {
       budget -= field.name.length + field.value.length;
     }
   }
+  const links = [
+    `[${abbreviated ? "All changes" : "Release notes"}](${release.url})`,
+    "[Open app](https://app.openpo.st)",
+    "[Self-host](https://openpo.st/docs/self-hosting)",
+  ].join(" · ");
   const embed = {
     title: "OpenPost " + release.tagName,
     url: release.url,
     color: 12012549,
     description:
-      "[" +
-      (abbreviated ? "All changes" : "Release notes") +
-      "](" +
-      release.url +
-      ") · [Open app](https://app.openpo.st) · [Self-host](https://openpo.st/docs/self-hosting)",
+      clips.size > maxHighlights
+        ? `**[Watch all ${clips.size} demos](https://openpo.st/changelog#${release.tagName})**\n${links}`
+        : links,
     fields,
     timestamp: release.publishedAt,
   };
   return { summary: { ...noMentions, embeds: [embed] }, clips };
 }
 
-function clipUpload(slug, description, bytes) {
-  if (!bytes.length || bytes.length > 500000) throw Error("Invalid demo size for " + slug);
-  const filename = slug + ".mp4";
+// Prefer the first demo from each topic (analytics-share, analytics-export, etc.)
+// in release order, then fill any remaining slots from the same topics.
+function highlights(clips) {
+  const topics = new Set();
+  const first = [];
+  const others = [];
+  for (const entry of clips) {
+    const topic = entry[0].split("-", 1)[0];
+    if (topics.has(topic)) others.push(entry);
+    else first.push(entry);
+    topics.add(topic);
+    if (first.length === maxHighlights) break;
+  }
+  return first.concat(others).slice(0, maxHighlights);
+}
+
+function highlightCaption(text) {
+  const line = text.trim().replace(/\r?\n+/g, " · ");
+  const chars = Array.from(line);
+  return chars.length <= 180 ? line : chars.slice(0, 179).join("").trimEnd() + "…";
+}
+
+function* clipGroups(clips, captions) {
+  const grouped = clips.size > 3;
+  const large = clips.size > maxHighlights;
+  let number = 0;
+  let group = [];
+  let length = 0;
+  for (const [slug, fallback] of large ? highlights(clips) : clips) {
+    number++;
+    const text = captions[slug] ?? fallback;
+    const description = large ? highlightCaption(text) : text.slice(0, 1000);
+    const caption = grouped ? `**${number}.** ${description}` : description;
+    const filename = grouped ? `${number}-${slug}.mp4` : `${slug}.mp4`;
+    if (group.length === (grouped ? maxHighlights : 1) || length + caption.length > 2000) {
+      yield group;
+      group = [];
+      length = 0;
+    }
+    group.push({ slug, caption, filename });
+    length += caption.length + 1; // Allow for the newline before the next caption.
+  }
+  if (group.length) yield group;
+}
+
+function clipUpload(group, readClip) {
   const form = new FormData();
+  const attachments = group.map(({ slug, filename }, id) => {
+    const bytes = readClip(slug);
+    if (!bytes.length || bytes.length > 500000) throw Error("Invalid demo size for " + slug);
+    form.set(`files[${id}]`, new Blob([bytes], { type: "video/mp4" }), filename);
+    return { id, filename };
+  });
   form.set(
     "payload_json",
     JSON.stringify({
       ...identity,
       ...noMentions,
-      content: description.slice(0, 1000),
-      attachments: [{ id: 0, filename }],
+      flags: 1 << 12, // SUPPRESS_NOTIFICATIONS
+      content: group.map(({ caption }) => caption).join("\n"),
+      attachments,
     }),
   );
-  form.set("files[0]", new Blob([bytes], { type: "video/mp4" }), filename);
   return form;
 }
 
@@ -169,16 +222,14 @@ export async function deliver(
     receipt("Announcement", result.id);
   }
   if (mode === "edit") return;
-  for (const [slug, fallback] of clips) {
-    if (mode === "clip" && slug !== clip) continue;
-    const result = await send(
-      "POST",
-      "",
-      clipUpload(slug, captions[slug] ?? fallback, readClip(slug)),
-    );
-    if (result.attachments?.[0]?.filename !== slug + ".mp4")
-      throw Error("Unconfirmed attachment for " + slug);
-    receipt(slug, result.id);
+  const selected = mode === "clip" ? new Map([[clip, clips.get(clip)]]) : clips;
+  for (const group of clipGroups(selected, captions)) {
+    const result = await send("POST", "", clipUpload(group, readClip));
+    for (const [id, { slug, filename }] of group.entries()) {
+      if (result.attachments?.[id]?.filename !== filename)
+        throw Error("Unconfirmed attachment for " + slug);
+    }
+    for (const { slug } of group) receipt(slug, result.id);
   }
 }
 
