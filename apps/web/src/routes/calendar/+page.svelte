@@ -1070,6 +1070,9 @@
 	}
 
 	async function onDrop(event: DragEvent, day: CalendarDay, hour?: number) {
+		// Teapot: a dropped file is not a post being moved; upstream's start-post-drop turns it
+		// into that day's new post.
+		if (!draggingKey && event.dataTransfer?.types.includes('Files')) return;
 		event.preventDefault();
 		if (
 			!draggingKey &&
@@ -1814,7 +1817,7 @@
 	{#each compact ? notes.slice(0, 1) : notes as note (note.id)}
 		{@const label = collection.title(note)}
 		<a
-			href={resolveAppPath('/ideate#scratch-' + encodeURIComponent(note.id))}
+			href={resolveAppPath('/ideas#scratch-' + encodeURIComponent(note.id))}
 			class={cn(
 				'flex min-w-0 items-center gap-1.5 rounded-md border border-dashed border-muted-foreground/50 text-start text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring',
 				compact ? 'h-6 px-1.5 text-xs' : 'my-2 min-h-11 px-3 py-2 text-sm'

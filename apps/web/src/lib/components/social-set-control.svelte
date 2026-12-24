@@ -32,7 +32,11 @@
 	import SocialAccountAvatar from './social-account-avatar.svelte';
 	import SocialAccountIdentity from './social-account-identity.svelte';
 	import AccountPickerRow from './account-picker/row.svelte';
-	import { destinationAccountLabel, destinationPlatformName } from './account-presentation';
+	import {
+		connectionPlatformName,
+		destinationAccountLabel,
+		destinationPlatformName
+	} from './account-presentation';
 	import AccountPickerList from './account-picker/list.svelte';
 	import { matchesAccountSearch } from './account-picker/search';
 	import AccountPickerSelectAll from './account-picker/select-all.svelte';
@@ -166,7 +170,7 @@
 		});
 	}
 	function accountSearchText(account: SocialAccount): string {
-		return `${accountLabel(account)} ${account.account_username} ${destinationPlatformName(account)}`;
+		return `${accountLabel(account)} ${account.account_username} ${pickerPlatformName(account)}`;
 	}
 	const visibleSets = $derived(
 		sets.filter(
@@ -205,7 +209,7 @@
 			id: account.id,
 			platform: account.platform,
 			label: accountLabel(account),
-			platformName: destinationPlatformName(account),
+			platformName: pickerPlatformName(account),
 			avatarUrl: account.account_avatar_url
 		};
 	}
@@ -278,7 +282,7 @@
 		if (selectedSet) return selectedSet.name;
 		if (selectedAccounts.length === 0) return m.social_set_select();
 		return selectedAccounts
-			.map((account) => `${accountLabel(account)}, ${destinationPlatformName(account)}`)
+			.map((account) => `${accountLabel(account)}, ${pickerPlatformName(account)}`)
 			.join('; ');
 	});
 
@@ -779,6 +783,16 @@
 			destinationPlatformName(account)
 		);
 	}
+	// Teapot, from upstream 9.31: the connection is named only when two accounts would otherwise read the same.
+	function pickerPlatformName(account: SocialAccount) {
+		const twin = accounts.some(
+			(other) =>
+				other.id !== account.id &&
+				other.platform === account.platform &&
+				accountLabel(other) === accountLabel(account)
+		);
+		return twin ? connectionPlatformName(account) : destinationPlatformName(account);
+	}
 
 	function handleManageOpenChange(next: boolean) {
 		manageOpen = next;
@@ -860,7 +874,7 @@
 	<AccountPickerRow
 		name={accountLabel(account)}
 		platform={account.platform}
-		platformLabel={destinationPlatformName(account)}
+		platformLabel={pickerPlatformName(account)}
 		avatarUrl={account.account_avatar_url}
 		detail={issues.length === 0
 			? ''
@@ -1276,7 +1290,7 @@
 						bounded={false}
 						columns="single"
 						searchText={(account) =>
-							`${accountLabel(account)} ${account.account_username} ${destinationPlatformName(account)}`}
+							`${accountLabel(account)} ${account.account_username} ${pickerPlatformName(account)}`}
 					>
 						{#snippet children(account)}
 							{@const selected = editorAccountIds.includes(account.id)}
@@ -1295,7 +1309,7 @@
 											class="min-w-0 flex-1"
 											name={accountLabel(account)}
 											platform={account.platform}
-											platformLabel={destinationPlatformName(account)}
+											platformLabel={pickerPlatformName(account)}
 											avatarUrl={account.account_avatar_url}
 										/>
 									</label>

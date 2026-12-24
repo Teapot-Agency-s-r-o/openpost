@@ -34,10 +34,12 @@ export function rememberStartTheme(
 	for (const { name, value } of root.attributes)
 		if (name.startsWith('data-theme-')) attributes[name] = value;
 	const variables: Record<string, string> = {};
+	// Teapot: the brand layer overrides theme tokens, so keep what the page shows, not the theme's own value.
+	const shown = getComputedStyle(root);
 	for (const name of root.style) {
 		// Artwork is not downloaded yet on the first frame.
 		if (!name.startsWith('--') || name.startsWith('--theme-asset-')) continue;
-		variables[name] = root.style.getPropertyValue(name);
+		variables[name] = shown.getPropertyValue(name).trim() || root.style.getPropertyValue(name);
 	}
 	try {
 		const kept = readStartTheme();

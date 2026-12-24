@@ -5103,7 +5103,14 @@
 		const latest = clientReviewsQuery.data?.[0];
 		return latest?.decision === reviewState ? latest : undefined;
 	});
+	// Teapot: a draft sends for approval from the action bar, so the answer's "Send to client"
+	// opens that review there; other posts keep it in Post settings.
+	let barReviewRequested = $state(false);
 	function openClientReview() {
+		if (autoSavesDraft) {
+			barReviewRequested = true;
+			return;
+		}
 		clientReviewRequested = true;
 		composerSettingsOpen = true;
 	}
@@ -6147,6 +6154,7 @@
 					prepare={prepareClientReview}
 					canUsePrepared={clientReviewPreparationIsCurrent}
 					onChanged={applyClientReview}
+					bind:openRequest={barReviewRequested}
 				/>
 			{/snippet}
 		</ComposerPublishActions>

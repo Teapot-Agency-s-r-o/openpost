@@ -347,7 +347,7 @@
 	<Dialog.Content class="flex flex-col gap-5 overflow-y-auto sm:max-w-md">
 		<Dialog.Header>
 			<Dialog.Title
-				>{sendIntent && showForm
+				>{sendIntent && (showForm || !post)
 					? m.compose_send_for_approval()
 					: m.common_client_review()}</Dialog.Title
 			>

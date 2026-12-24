@@ -1171,7 +1171,10 @@
 				? clearDestinationFilters
 				: searchTerm
 					? undefined
-					: () => ui.startNewPost()}
+					: () => {
+							// Teapot: since 9.31 the composer lives on its own page, as in upstream's Posts.
+							if (ui.startNewPost()) void goto(resolveAppPath('/'));
+						}}
 			variant="muted"
 		/>
 	{:else if draftChip && inventoryView === 'grid'}

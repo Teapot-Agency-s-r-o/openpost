@@ -632,7 +632,8 @@
 				{:else}
 					<div class="post-columns">
 						<div class="min-w-0 space-y-8">
-							{#if publication.renditions?.length}
+							<!-- Teapot: review-only clients see the post, not each channel's internal state. -->
+							{#if publication.renditions?.length && canReadWorkspace}
 								<PostDestinations
 									destinations={publication.renditions}
 									measured={results.data ?? []}

@@ -2902,7 +2902,7 @@
 	"compose_no_free_slot": "Nenašiel sa žiadny voľný termín na zverejnenie.",
 	"compose_next_free_slot_failed": "Najbližší voľný termín sa nepodarilo nájsť. Vyberte čas ručne alebo to skúste znova.",
 	"compose_workspace_default": "Predvolené pre pracovný priestor ({delay})",
-	"compose_schedule_input_placeholder": "Skúste „tomorrow 9“ alebo „Friday 14:30“",
+	"compose_schedule_input_placeholder": "Napíšte dátum a čas, napríklad 2026-12-24 09:00",
 	"compose_exact_time": "Presný čas",
 	"compose_random_delay_one_minute": "±1 minúta",
 	"compose_random_delay_one_hour": "±1 hodina",
