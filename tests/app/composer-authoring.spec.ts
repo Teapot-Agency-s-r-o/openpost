@@ -910,7 +910,8 @@ test.describe("polls", () => {
       await poll.getByRole("button", { name: "Remove poll", exact: true }).click();
       const unavailablePoll = page.getByRole("button", { name: "Add poll", exact: true });
       await expect(unavailablePoll).toBeDisabled();
-      await page.getByRole("button", { name: "Add media", exact: true }).focus();
+      // Teapot: the media step names its button "Add a photo or video"; the poll follows it.
+      await page.getByRole("button", { name: "Add a photo or video", exact: true }).focus();
       await page.keyboard.press("Tab");
       await expect(unavailablePoll.locator("xpath=..")).toBeFocused();
       await expect(
@@ -1234,7 +1235,9 @@ test.describe("activity recovery", () => {
       await dialog.getByLabel("Schedule time").fill("2099-07-21T09:00");
       await dialog.getByRole("button", { name: "Schedule", exact: true }).click();
 
-      await expect(page.getByText("Scheduled!", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: /^Scheduled for Tuesday, July 21, 2099 at 9:00 AM on / }),
+      ).toBeVisible();
       await expect.poll(() => scheduledAt).toBe(instant);
     });
 
@@ -1411,22 +1414,20 @@ test.describe("schedule dialog", () => {
     await dialog.getByLabel("Schedule time").fill("2099-07-21T09:00");
     await dialog.getByLabel("Schedule time").press("Enter");
     await expect(page.getByText(/^Planned for .* It stays a draft\.$/)).toBeVisible();
-    const planned = page.getByRole("button", { name: /^Planned · .*9:00/ });
-    await expect(planned).toHaveAccessibleDescription("Connect an account first.");
-    await planned.click();
+    // Teapot's action bar keeps "Schedule" (PROTECTED row 5); its summary names the planned date.
+    const summary = page.getByRole("group", { name: "Post actions" }).getByRole("status");
+    await expect(summary).toContainText("Jul 21 9:00 AM");
+    await clickComposerDeliveryAction(page, "Schedule");
     await expect(dialog.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "Clear date", exact: true }).click();
     await expect(dialog).toBeHidden();
-    await expect(planned).toHaveCount(0);
+    await expect(summary).not.toContainText("Jul 21");
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(page.getByText(/^Planned for .* It stays a draft\.$/)).toBeVisible();
-    await expect(planned).toBeVisible();
+    await expect(summary).toContainText("Jul 21 9:00 AM");
     await page.goto("/publications");
-    await expect(page.getByRole("tab", { name: "Drafts", exact: true })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    await page.getByRole("tab", { name: "Scheduled", exact: true }).click();
-    await expect(page.getByText("Nothing scheduled", { exact: true })).toBeVisible();
+    // Teapot's Posts list: the planned post stays a draft and nothing is scheduled.
+    await expect(page.getByRole("button", { name: "Draft 1", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Scheduled 0", exact: true })).toBeVisible();
   });
 });

@@ -131,7 +131,8 @@ test("Calendar puts an undated idea on a day and opens the same note in Ideas", 
   await expect(page.getByRole("button", { name: "Plan", exact: true })).toBeHidden();
   await cell.getByRole("button").first().click();
   await expect(
-    page.getByTestId("calendar-day-view").getByRole("link", { name: /Tentative/ }),
+    // Teapot keeps its own calendar (PROTECTED row 12): a day opens in a drawer.
+    page.getByTestId("calendar-day-drawer").getByRole("link", { name: /Tentative/ }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await link.click();

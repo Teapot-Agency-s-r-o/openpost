@@ -5,6 +5,10 @@ import { authenticatePage, createPublication, createWorkspace, registerUser } fr
 
 const NEEDS_IMAGE = "Instagram: Add an image.";
 
+// Teapot keeps its own calendar (automation/PROTECTED.md row 12), which has no week planner;
+// this upstream feature lives in upstream's rebuilt calendar page that Teapot does not ship.
+test.skip(true, "Teapot ships its own calendar without upstream's week planner (PROTECTED row 12)");
+
 // Monday morning, so the whole week is ahead whenever this runs.
 test("a week is planned, arranged, scheduled and taken back on the calendar", async ({
   page,

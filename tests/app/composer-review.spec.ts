@@ -57,10 +57,8 @@ test("saves and sends the latest composer draft to a client before scheduling", 
   expect(writes).toEqual(["/api/v1/publications"]);
   failCreate = false;
   await review.getByRole("button", { name: "Try again", exact: true }).click();
-  // The only client is already chosen.
-  await expect(review.getByRole("button", { name: "Choose a client", exact: true })).toContainText(
-    "Client 1",
-  );
+  // The only client is already chosen; upstream 9.31 names them instead of offering a select.
+  await expect(review).toContainText("Client 1");
   const detailPath = new URL(page.url()).pathname.replace(
     "/publications/",
     "/api/v1/publications/",
@@ -107,12 +105,10 @@ test("saves and sends the latest composer draft to a client before scheduling", 
   uploadGate.resolve();
   await saveStarted.promise;
   await reviewAction.click();
-  await expect(review.getByRole("button", { name: "Choose a client", exact: true })).toHaveCount(0);
+  await expect(review).not.toContainText("Client 1");
   saveGate.resolve();
 
-  await expect(review.getByRole("button", { name: "Choose a client", exact: true })).toContainText(
-    "Client 1",
-  );
+  await expect(review).toContainText("Client 1");
   await review.getByRole("button", { name: "Send for approval", exact: true }).click();
   await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();
   await expect(review).toBeHidden();
@@ -134,8 +130,8 @@ test("saves and sends the latest composer draft to a client before scheduling", 
   await authenticatePage(clientPage, client.token);
   await clientPage.goto(new URL(`/review?workspace_id=${workspace.id}`, page.url()).href);
   const item = clientPage.getByRole("listitem").filter({ hasText: "Review this new draft" });
-  await item.getByRole("button", { name: "Approve this version", exact: true }).click();
-  await expect(clientPage.getByText("Nothing is waiting for your review.")).toBeVisible();
+  await item.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(item).toContainText("Approved");
   await clientPage.close();
   const approved = await request.get(detailPath, { headers });
   expect(await approved.json()).toMatchObject({ status: "draft", review_state: "approved" });

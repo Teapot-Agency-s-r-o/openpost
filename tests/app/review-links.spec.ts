@@ -83,13 +83,19 @@ test("a client without an account answers every post through one link", async ({
   expect(client.leaks).toEqual([]);
 
   await page.goto(`/publications/${drafts[0].id}?workspace_id=${workspaceID}`);
-  await page.getByRole("button", { name: "Post settings", exact: true }).first().click();
-  await page.getByRole("button", { name: "Changes requested", exact: true }).click();
-  const review = page.getByRole("dialog", { name: "Client review" });
+  // Teapot: a draft shows the client's answer above its steps; sending again opens the review
+  // from the action bar.
+  const answer = page
+    .getByTestId("composer-form")
+    .getByRole("status")
+    .filter({ hasText: "Changes requested" });
+  await expect(answer).toContainText("<b>Warmer</b> photo");
+  await answer.getByRole("button", { name: "Send to client", exact: true }).click();
+  const review = page.getByRole("dialog");
   await expect(review.getByText("Marta asked for a change, through a link")).toBeVisible();
   await expect(review.getByText("<b>Warmer</b> photo")).toBeVisible();
   // The new version returns to the page the client already has.
-  await review.getByRole("button", { name: "Send to client", exact: true }).click();
+  await review.getByTestId("review-send-confirm").click();
   await expect(review.getByText("Waiting for an answer through a link")).toBeVisible();
   await client.page.goto(link);
   await expect(client.page.getByText("This is the new version.")).toBeVisible();

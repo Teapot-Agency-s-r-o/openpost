@@ -241,7 +241,8 @@ test.describe("auth onboarding", () => {
     await createWorkspace(request, auth.token, "Empty posts E2E");
     await authenticatePage(page, auth.token);
     await page.goto("/publications");
-    await expect(page.getByRole("heading", { name: "Your posts live here" })).toBeVisible();
+    // Teapot keeps its own Posts list (PROTECTED row 11): one list with status chips.
+    await expect(page.getByRole("heading", { name: "No posts to show" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Drafts" })).toHaveCount(0);
     await page.getByRole("main").getByRole("button", { name: "New post" }).click();
     await expect(page.getByRole("textbox", { name: "Post text" })).toBeVisible();

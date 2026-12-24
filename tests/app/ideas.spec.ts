@@ -177,9 +177,8 @@ test.describe("ideate", () => {
     await page.goto(`/publications/${post.id}?workspace_id=${workspace.id}`);
     await page.getByRole("button", { name: "Send for approval", exact: true }).click();
     const ownerReview = page.getByRole("dialog", { name: "Send for approval", exact: true });
-    await expect(
-      ownerReview.getByRole("button", { name: "Choose a client", exact: true }),
-    ).toContainText("Client 1");
+    // Upstream 9.31 names the only client instead of offering a select.
+    await expect(ownerReview).toContainText("Client 1");
     await ownerReview.getByRole("button", { name: "Send for approval", exact: true }).click();
     await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();
     await expect(ownerReview).toBeHidden();
@@ -415,6 +414,7 @@ test.describe("custom prompts", () => {
     // A real click fails when the dialog covers the list.
     const account = page.getByTestId("composer-account-row").filter({ hasText: "kiln-account" });
     await account.click();
-    await expect(dialog.getByTestId("composer-account-control")).toContainText("kiln-account");
+    // Teapot's client and channel picker sums up the choice as a channel count.
+    await expect(dialog.getByTestId("composer-account-control")).toContainText("1 channel");
   });
 });

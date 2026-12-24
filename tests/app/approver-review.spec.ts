@@ -100,7 +100,7 @@ test.describe("approver review", () => {
     await approver.goto(`/review?workspace_id=${fixture.workspaceID}`);
     const item = inboxItem(approver, "A post to reject");
     await expect(item.getByTestId("comm-hint")).toHaveCount(0);
-    const approveButton = item.getByRole("button", { name: "Approve this version" });
+    const approveButton = item.getByRole("button", { name: "Approve", exact: true });
     await expect(approveButton).toBeVisible();
     expect(await approveButton.evaluate((el) => getComputedStyle(el, "::before").opacity)).toBe(
       "0",
@@ -119,7 +119,10 @@ test.describe("approver review", () => {
       dialog.getByText("This post will not be published.", { exact: false }),
     ).toBeVisible();
     await dialog.getByRole("button", { name: "Reject post", exact: true }).click();
-    await expect(item).toHaveCount(0);
+    // The answered post stays in the inbox with its decision and no more actions.
+    await expect(item.getByRole("status")).toContainText("Post rejected");
+    await expect(item.getByRole("button", { name: "Reject post", exact: true })).toHaveCount(0);
+    await expect(item.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
     await approver.context().close();
 
     await authenticatePage(page, fixture.ownerToken);
@@ -237,10 +240,9 @@ test.describe("approver review", () => {
     // button is ready without choosing one.
     await page.getByRole("button", { name: "Send for approval", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Send for approval", exact: true });
-    // The select's name is always "Choose a client"; with the client chosen it shows the client.
-    await expect(dialog.getByRole("button", { name: "Choose a client" })).not.toHaveText(
-      "Choose a client",
-    );
+    // Upstream 9.31 names the only client instead of offering a select.
+    await expect(dialog).toContainText("Send to");
+    await expect(dialog).toContainText("Client 1");
     await expect(
       dialog.getByRole("button", { name: "Send for approval", exact: true }),
     ).toBeEnabled();
@@ -340,17 +342,24 @@ test.describe("approver review", () => {
     await approver
       .getByRole("button", { name: "View Post sent to the client", exact: true })
       .click();
+    // Upstream 9.31 heads the post page with its state; the post itself is in the preview.
     await expect(
-      approver.getByRole("heading", { name: "Post sent to the client", exact: true }),
+      approver
+        .getByRole("region", { name: "Preview" })
+        .getByText("Post sent to the client")
+        .first(),
     ).toBeVisible();
     await expect(approver.getByRole("heading", { name: "Version history" })).toHaveCount(0);
+    await expect(approver.getByText("Draft", { exact: true })).toHaveCount(0);
+    await expect(
+      approver.getByRole("button", { name: "Awaiting client approval", exact: true }),
+    ).toBeVisible();
 
-    await approver.getByRole("button", { name: "Awaiting client approval", exact: true }).click();
-    const reviewDialog = approver.getByRole("dialog", { name: "Client review" });
-    const approveButton = reviewDialog.getByRole("button", { name: "Approve this version" });
-    await expect(approveButton).toBeEnabled();
-    await approveButton.click();
-    await expect(reviewDialog.getByText("Client approved", { exact: true })).toBeVisible();
+    // Upstream 9.31: the client answers in the Review inbox.
+    await approver.goto(`/review?workspace_id=${fixture.workspaceID}`);
+    const item = inboxItem(approver, "Post sent to the client");
+    await item.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(item).toContainText("Approved");
     expect(forbidden.filter((path) => /\/(events|team|accounts)$/.test(path))).toEqual([]);
     await approver.context().close();
   });
@@ -361,12 +370,7 @@ test.describe("approver review", () => {
     browser,
   }, testInfo) => {
     const fixture = await reviewWorkspace(request, "Request changes E2E");
-    const post = await createPublication(
-      request,
-      fixture.ownerToken,
-      fixture.workspaceID,
-      "Holiday hours announcement",
-    );
+    const post = await draft(request, fixture, "Holiday hours announcement");
     await sendForReview(request, fixture, [post]);
     await setReviewOnly(request, fixture);
 
@@ -384,7 +388,11 @@ test.describe("approver review", () => {
     const change = item.getByLabel("What would you like to change?");
     await expect(change).toBeFocused();
     await change.fill("Please add the Sunday opening time.");
-    await item.getByRole("button", { name: "Send", exact: true }).click();
+    // Teapot: the item also holds the Komunikácia thread with its own Send.
+    await change
+      .locator("xpath=ancestor::form[1]")
+      .getByRole("button", { name: "Send", exact: true })
+      .click();
     await expect(item).toContainText("You asked for a change");
     await expect(item).toContainText("Please add the Sunday opening time.");
     await expect(approver.getByText(/^All done\./)).toBeVisible();
@@ -399,7 +407,10 @@ test.describe("approver review", () => {
       .getByRole("button", { name: "View Holiday hours announcement", exact: true })
       .click();
     await expect(
-      approver.getByRole("heading", { name: "Holiday hours announcement", exact: true }),
+      approver
+        .getByRole("region", { name: "Preview" })
+        .getByText("Holiday hours announcement")
+        .first(),
     ).toBeVisible();
     const state = approver.getByRole("button", { name: "Changes requested", exact: true });
     await expect(state).toBeVisible();

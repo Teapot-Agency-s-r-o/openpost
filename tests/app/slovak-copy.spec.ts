@@ -65,13 +65,10 @@ test("the approver review page speaks Slovak and names the account for people", 
   expect(sent.ok(), await sent.text()).toBe(true);
 
   await page.goto(`/review?workspace_id=${workspace.id}`);
-  await expect(
-    page.getByRole("button", { name: "Schváliť túto verziu", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByText("Schváľte každý príspevok tak, ako vám bol odoslaný", { exact: false }),
-  ).toBeVisible();
   const item = page.getByRole("listitem").filter({ hasText: "Jarná novinka" });
+  await expect(item.getByRole("button", { name: "Schváliť", exact: true })).toBeVisible();
+  await expect(item.getByRole("button", { name: "Vyžiadať zmeny", exact: true })).toBeVisible();
+  await expect(page.getByText("Schválením sa príspevky nezverejnia.")).toBeVisible();
   await expect(item).toContainText(/Od .+, /);
   // The account's own name, never the identifier it is stored under.
   await expect(item).toContainText("@agentura.teapot");

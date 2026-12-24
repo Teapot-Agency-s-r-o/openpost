@@ -110,7 +110,8 @@ test("the publish bar stays above the tabs, and a sideways phone keeps them", as
     Array.from({ length: 40 }, (_, line) => `Line ${line}`).join("\n"),
   );
   await page.goto(`/publications/${post.id}?workspace=${workspace.id}`);
-  const bar = page.getByTestId("mobile-composer-action-bar");
+  // Teapot: the composer keeps one action bar on every screen size (PROTECTED row 5).
+  const bar = page.getByTestId("composer-action-bar");
   const tabs = page.locator('[data-slot="mobile-bottom-nav"]');
   await expect(page.getByText("Line 39")).toBeAttached();
   for (const size of [

@@ -133,9 +133,8 @@ test.describe("send for approval", () => {
     const dialog = page.getByRole("dialog", { name: "Send for approval", exact: true });
     // No message to the client; the only client is already chosen.
     await expect(dialog.getByRole("textbox")).toHaveCount(0);
-    await expect(
-      dialog.getByRole("button", { name: "Choose a client", exact: true }),
-    ).toContainText("Client 1");
+    // Upstream 9.31 names the only client instead of offering a select.
+    await expect(dialog).toContainText("Client 1");
     await dialog.getByRole("button", { name: "Send for approval", exact: true }).click();
     await expect(dialog).toBeHidden();
     const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Sent for approval" });
@@ -283,10 +282,15 @@ test.describe("communication", () => {
     ).toHaveCount(1);
 
     // A change request with feedback becomes part of the same client thread.
-    await item
-      .getByRole("textbox", { name: "Feedback", exact: true })
-      .fill("Also add the opening hours.");
-    await item.getByRole("button", { name: "Request changes", exact: true }).click();
+    // Upstream 9.31: the client asks for a change in the Review inbox.
+    await item.getByRole("button", { name: "Ask for a change", exact: true }).click();
+    const change = item.getByLabel("What would you like to change?");
+    await change.fill("Also add the opening hours.");
+    await change
+      .locator("xpath=ancestor::form[1]")
+      .getByRole("button", { name: "Send", exact: true })
+      .click();
+    await expect(item).toContainText("You asked for a change");
     await clientPage.close();
     await page.reload();
     await page.getByTestId("composer-side-tab-comm").click();

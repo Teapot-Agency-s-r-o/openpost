@@ -131,7 +131,10 @@ test("the Schedule dialog lists every problem that blocks scheduling", async ({
   await expect(list).not.toContainText(/Fix \d+ issues/);
   const lines = (await list.locator("li").allInnerTexts()).map((line) => line.replace(/\s+/g, " "));
   expect(new Set(lines).size).toBe(lines.length);
-  await expect(dialog.getByRole("button", { name: "Schedule", exact: true })).toBeDisabled();
+  // Upstream 9.31: with blockers the dialog only plans the draft's date, and waits for one.
+  await expect(
+    dialog.getByRole("button", { name: "Save planned date", exact: true }),
+  ).toBeDisabled();
   // Picking a problem takes the author to it and keeps what they wrote.
   await list.getByRole("button").first().click();
   await expect(dialog).toBeHidden();
@@ -229,7 +232,9 @@ test.describe("Slovak", () => {
     ).toBeVisible();
     await dialog.getByRole("textbox").first().fill("blabla");
     await dialog.getByRole("textbox").first().press("Enter");
-    await expect(dialog.getByRole("alert")).toContainText("Čas sa nepodarilo rozpoznať.");
-    await expect(dialog.getByRole("alert")).not.toContainText("tomorrow");
+    // Upstream 9.31 reads the time back in a live region instead of an alert.
+    const readback = dialog.getByTestId("schedule-readback");
+    await expect(readback).toContainText("Čas sa nepodarilo rozpoznať.");
+    await expect(readback).not.toContainText("tomorrow");
   });
 });

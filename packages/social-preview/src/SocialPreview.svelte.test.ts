@@ -564,12 +564,12 @@ describe("SocialPreview host labels", () => {
     share: "Zdieľať",
     save: "Uložiť",
     addMediaHint: "Pridajte fotku alebo video.",
-    engagementFacebook: "0 komentárov · 0 zdieľaní",
   };
 
   it("keeps English names without labels", async () => {
     const screen = await render(SocialPreview, { model: previewModel("facebook", "post") });
-    await expect.element(screen.getByText("0 comments · 0 shares")).toBeVisible();
+    // Upstream 9.31 stopped inventing zero reactions, in any language.
+    await expect.element(screen.getByText("0 comments · 0 shares")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Comment", { exact: true })).toBeVisible();
   });
 
@@ -578,7 +578,6 @@ describe("SocialPreview host labels", () => {
       model: previewModel("facebook", "post"),
       labels,
     });
-    await expect.element(facebook.getByText("0 komentárov · 0 zdieľaní")).toBeVisible();
     await expect.element(facebook.getByText("Komentovať", { exact: true })).toBeVisible();
     await expect.element(facebook.getByText("Zdieľať", { exact: true })).toBeVisible();
     await facebook.unmount();

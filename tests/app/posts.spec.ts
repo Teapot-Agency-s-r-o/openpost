@@ -341,8 +341,9 @@ test.describe("post list and details", () => {
     const list = page.getByTestId("publication-list");
     await expect(list).toContainText("One account, two destinations");
     await list.locator("summary").click();
-    await expect(list.getByText("Target first-channel", { exact: true })).toBeVisible();
-    await expect(list.getByText("Target second-channel", { exact: true })).toBeVisible();
+    // Upstream 9.31 no longer prints the target key; each target keeps its own delivery card.
+    await expect(list.locator("details article")).toHaveCount(2);
+    await expect(list.locator("details article").filter({ hasText: "Telegram" })).toHaveCount(2);
     execute(
       `UPDATE publications SET status='scheduled',scheduled_at='2099-01-01 12:00:00+00:00' WHERE id='${publication.id}';`,
     );
@@ -350,8 +351,9 @@ test.describe("post list and details", () => {
     const grid = page.getByTestId("publication-grid");
     await expect(grid).toContainText("One account, two destinations");
     await grid.locator("summary").click();
-    await expect(grid.getByText("Target first-channel", { exact: true })).toBeVisible();
-    await expect(grid.getByText("Target second-channel", { exact: true })).toBeVisible();
+    // Upstream 9.31 no longer prints the target key; each target keeps its own delivery card.
+    await expect(grid.locator("details article")).toHaveCount(2);
+    await expect(grid.locator("details article").filter({ hasText: "Telegram" })).toHaveCount(2);
   });
 
   test("the copied delivery report identifies a failed carousel item without sharing its URL", async ({
@@ -661,7 +663,7 @@ test.describe("repost cycles", () => {
     });
 
     await page.goto("/workflows");
-    await page.getByRole("link", { name: "Launch cycle Automatic reposting Active" }).click();
+    await page.getByRole("link", { name: "Launch cycle", exact: true }).click();
     await expect(page).toHaveURL(/\/workflows\/reposts/);
     const settings = page.getByTestId("repost-automation-settings");
     await expect(settings).toBeVisible();
@@ -676,7 +678,7 @@ test.describe("repost cycles", () => {
       "/publications/existing-publication",
     );
     await page.getByRole("tab", { name: "Configure", exact: true }).click();
-    const freshness = settings.getByRole("checkbox", { name: "Skip time-sensitive posts" });
+    const freshness = settings.getByRole("switch", { name: "Skip time-sensitive posts" });
     await expect(freshness).not.toBeChecked();
     await freshness.focus();
     await freshness.press("Space");

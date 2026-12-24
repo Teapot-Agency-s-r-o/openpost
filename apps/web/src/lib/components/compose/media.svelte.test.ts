@@ -95,7 +95,8 @@ it('mentions a prepared image only when its quality changed', async () => {
 
 	const second = setup();
 	second.media.mediaMimeTypes = new Map([['big', 'image/png']]);
-	second.resolvedCapabilities.bsky.media = { max_image_size_bytes: 950 };
+	// Teapot fits only for formats that accept pictures, so keep the format's count and types.
+	second.resolvedCapabilities.bsky.media.max_image_size_bytes = 950;
 	await second.media.autoFitNext();
 	expect(second.host.getVariantMediaIds('bsky', 'p1')).toEqual(['smaller']);
 	expect(second.media.imagePreparationNotice).not.toBe('');

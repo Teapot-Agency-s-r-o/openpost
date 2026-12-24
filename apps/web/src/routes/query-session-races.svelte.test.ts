@@ -441,22 +441,10 @@ describe('route mutation sessions', () => {
 			`[data-calendar-day="${targetAt.slice(0, 10)}"]`
 		);
 		expect(target).not.toBeNull();
-		const from = source.getBoundingClientRect();
-		const to = target!.getBoundingClientRect();
-		const pointer = (type: string, clientX: number, clientY: number) =>
-			source.dispatchEvent(
-				new PointerEvent(type, {
-					bubbles: true,
-					isPrimary: true,
-					pointerId: 1,
-					pointerType: 'mouse',
-					clientX,
-					clientY
-				})
-			);
-		pointer('pointerdown', from.x + 5, from.y + 5);
-		pointer('pointermove', to.x + 20, to.y + 40);
-		pointer('pointerup', to.x + 20, to.y + 40);
+		// Teapot keeps its own calendar (PROTECTED row 12), which moves posts by drag and drop.
+		const transfer = new DataTransfer();
+		source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }));
+		target!.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
 		await vi.waitFor(() => expect(putMock).toHaveBeenCalledOnce());
 
 		workspaceCtx.currentWorkspace = workspaceB;

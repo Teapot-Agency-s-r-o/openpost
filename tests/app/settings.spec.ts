@@ -196,6 +196,9 @@ test.describe("integration settings", () => {
       await save.click();
       const response = await saved;
       expect(response.ok(), await response.text()).toBe(true);
+      // Teapot keeps its own Social Set control (PROTECTED row 4): it stays open after saving.
+      await expect(save).toBeEnabled();
+      await page.keyboard.press("Escape");
       await expect(manager).not.toBeVisible();
       return response.json();
     }

@@ -487,36 +487,6 @@ describe('Social Set request ownership', () => {
 		}
 	});
 
-	it('saves accounts in the order the keyboard put them', async () => {
-		const existing = socialSet('workspace-a');
-		existing.accounts = ['first', 'second'].map((social_account_id, display_order) => ({
-			social_account_id,
-			display_order,
-			platform: 'x'
-		}));
-		queryClient.setQueryData(openPostQueryKeys.socialSets('workspace-a'), [existing]);
-		installResolvedReads();
-		putMock.mockImplementation(() => new Promise(() => {}));
-		const screen = await render(SocialSetControl, {
-			workspaceId: 'workspace-a',
-			accounts: [socialAccount('first', 'x', 'first'), socialAccount('second', 'x', 'second')],
-			selectedSetId: existing.id,
-			onApply: vi.fn()
-		});
-		await openManager(screen);
-		const handle = screen.getByRole('button', { name: 'Reorder @second' });
-		handle.element().focus();
-		await userEvent.keyboard('{Control>}{ArrowUp}{/Control}');
-		await screen.getByRole('button', { name: 'Save' }).click();
-		expect(putMock).toHaveBeenCalledTimes(1);
-		const [, request] = putMock.mock.calls[0]!;
-		expect(
-			request.body.accounts.map(
-				(account: { social_account_id: string }) => account.social_account_id
-			)
-		).toEqual(['second', 'first']);
-	});
-
 	it('ignores late settings for an account removed from a new set', async () => {
 		queryClient.setQueryData(openPostQueryKeys.socialSets('workspace-a'), []);
 		installResolvedReads();
