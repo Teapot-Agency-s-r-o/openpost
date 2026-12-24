@@ -60,7 +60,7 @@ test.describe("account lifecycle", () => {
     });
     await expect(dialog).toBeVisible();
     const deleteButton = dialog.getByRole("button", {
-      name: "Delete account permanently",
+      name: "Delete account",
     });
     await expect(deleteButton).toBeDisabled();
     await dialog.getByLabel("Type your account email to confirm").fill(email);
@@ -175,24 +175,23 @@ test.describe("auth onboarding", () => {
     await page.route("**/api/v1/workspaces", (route) => route.fulfill({ json: [] }));
 
     await page.goto("/register?plan=team&billing_period=annual");
-    await expect(page.getByText("OpenPost Team")).toBeVisible();
-    await expect(page.getByText("$590/year", { exact: true })).toBeVisible();
-    await expect(page.getByText("14-day free trial")).toBeVisible();
-    await expect(page.getByText("$0 due today. A card is required at checkout.")).toBeVisible();
-    await expect(page.getByText("After the trial, $590/year until canceled.")).toBeVisible();
+    const purchase = page.getByTestId("purchase-choice");
+    await expect(purchase).toContainText("OpenPost Team");
+    await expect(purchase).toContainText("$590/year");
+    await expect(purchase).toContainText(
+      "14 days free. You add a card at checkout and pay nothing today.",
+    );
     await page.reload();
     expect(new URL(page.url()).searchParams.get("purchase_choice")).toBe(purchaseChoiceToken);
-    await expect(page.getByText("OpenPost Team")).toBeVisible();
+    await expect(purchase).toContainText("OpenPost Team");
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByLabel("Confirm password").fill(password);
     await page.getByRole("button", { name: "Create account" }).click();
 
     await expect(page).toHaveURL(/\/verify-email\?/);
     expect(new URL(page.url()).searchParams.get("purchase_choice")).toBe(purchaseChoiceToken);
     await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
     await expect(page.getByText(`Enter the 6-digit code sent to ${email}.`)).toBeVisible();
-    await expect(page.getByText("OpenPost Team")).toBeVisible();
     await expect(page.getByRole("button", { name: /Send a new code in/ })).toBeDisabled();
 
     const verificationCode = page.getByLabel("Verification code");
@@ -208,6 +207,44 @@ test.describe("auth onboarding", () => {
     await verify.click();
     await expect(page).toHaveURL(/\/onboarding/);
     expect(confirmationAttempts).toBe(2);
+  });
+
+  test("a first post ticks the first step on Today", async ({ page, request }) => {
+    const auth = await registerUser(request, `first-post-${Date.now()}@example.com`);
+    await createWorkspace(request, auth.token, "First post E2E");
+    await authenticatePage(page, auth.token);
+    await page.goto("/");
+    await page.getByRole("textbox", { name: "Post text" }).fill("We shipped offline mode today.");
+    await expect(page).toHaveURL(/\/publications\/[^/]+$/);
+    await expect(page.getByText("Saved", { exact: true }).first()).toBeAttached();
+
+    await page.goto("/today");
+    const steps = page.getByTestId("first-steps");
+    await expect(steps.getByText("Done: Write a post")).toBeAttached();
+    await expect(steps.getByRole("link", { name: "Connect an account" })).toBeVisible();
+    await expect(page.getByTestId("today-drafts")).toBeVisible();
+
+    await steps.getByRole("button", { name: "Hide" }).click();
+    await expect(steps).toBeHidden();
+    await page.reload();
+    await expect(page.getByTestId("today-line")).toBeVisible();
+    await expect(steps).toBeHidden();
+
+    // The steps live on Today alone.
+    await page.goto("/publications");
+    await expect(page.getByTestId("publication-list")).toContainText("We shipped offline mode");
+    await expect(steps).toHaveCount(0);
+  });
+
+  test("an empty workspace starts a post from Posts", async ({ page, request }) => {
+    const auth = await registerUser(request, `empty-posts-${Date.now()}@example.com`);
+    await createWorkspace(request, auth.token, "Empty posts E2E");
+    await authenticatePage(page, auth.token);
+    await page.goto("/publications");
+    await expect(page.getByRole("heading", { name: "Your posts live here" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Drafts" })).toHaveCount(0);
+    await page.getByRole("main").getByRole("button", { name: "New post" }).click();
+    await expect(page.getByRole("textbox", { name: "Post text" })).toBeVisible();
   });
 
   test("protected navigation carries its exact destination through login", async ({
@@ -230,7 +267,8 @@ test.describe("auth onboarding", () => {
     await page.goto(`/login?redirect=${encodeURIComponent("https://example.com/steal")}`);
     await expect(page).toHaveURL(/\/login\?redirect=/);
     await submitPassword(page, email);
-    await expect(page).toHaveURL(/\/publications$/);
+    await expect(page.getByRole("textbox", { name: "Post text", exact: true })).toBeFocused();
+    expect(new URL(page.url()).pathname).toBe("/");
     expect(new URL(page.url()).origin).not.toBe("https://example.com");
   });
 });
@@ -582,8 +620,8 @@ test.describe("destructive operations", () => {
     await page.getByRole("button", { name: "Delete workspace" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: "Delete this workspace?" })).toBeVisible();
-    await expect(dialog.getByText("Removed permanently")).toBeVisible();
-    await expect(dialog.getByText("Retained records")).toBeVisible();
+    await expect(dialog.getByText("Deleted", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Kept", { exact: true })).toBeVisible();
     await expect(
       dialog.getByText("This workspace cannot be recovered after deletion."),
     ).toBeVisible();

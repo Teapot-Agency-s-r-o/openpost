@@ -12,6 +12,7 @@
 	import { Label } from '@openpost/ui/components/label';
 	import AppSelect from '#lib/components/app-select.svelte';
 	import ProgressMeter from '#lib/components/progress-meter.svelte';
+	import { aFile } from '../../tools/_media-conversion-guides';
 	import { ObjectURLSlot } from './local-image';
 	import {
 		MEDIA_MAX_BYTES,
@@ -34,6 +35,13 @@
 	let { tool }: { tool: MediaConversionTool } = $props();
 	const audioOnly = $derived(tool.mode === 'audio' || tool.mode === 'extract');
 	const inspectOnly = $derived(tool.mode === 'inspect');
+	const readableFile = $derived(
+		tool.input
+			? `another ${tool.input.toUpperCase()} file`
+			: tool.mode === 'audio'
+				? 'an MP3, M4A, WAV, OGG or FLAC file'
+				: 'an MP4, MOV, WebM, MP3 or WAV file'
+	);
 	let picker = $state<HTMLInputElement | null>(null);
 	let dragging = $state(false);
 	let source: MediaInput | null = null;
@@ -115,14 +123,16 @@
 		let candidate: MediaInput | null = null;
 		try {
 			candidate = openLocalMedia(next);
-			const metadata = await inspectLocalMedia(candidate);
+			const metadata = await inspectLocalMedia(candidate).catch(() => {
+				throw new Error(`This file could not be read. Try ${readableFile}.`);
+			});
 			if (current !== version) {
 				candidate.dispose();
 				return;
 			}
 			if (tool.input && tool.input !== 'm4a' && metadata.format.toLowerCase() !== tool.input) {
 				throw new Error(
-					`Choose a ${tool.input.toUpperCase()} file for this tool. Use the general converter for other formats.`
+					`Choose ${aFile(tool.input)} for this tool. Use the general converter for other formats.`
 				);
 			}
 			if (
@@ -299,7 +309,7 @@
 			<FileUp size={28} aria-hidden="true" />
 			<span
 				>Drop or choose {tool.input
-					? `a ${tool.input.toUpperCase()} file`
+					? aFile(tool.input)
 					: audioOnly && tool.mode !== 'extract'
 						? 'an audio file'
 						: 'a video or audio file'}</span
@@ -471,7 +481,7 @@
 		>
 	{/if}
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
-	<p class="status" role="status">{phase}</p>
+	<p class="status" role="status">{error ? '' : phase}</p>
 </div>
 
 <style>

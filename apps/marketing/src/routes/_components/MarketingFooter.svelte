@@ -1,15 +1,14 @@
 <script lang="ts">
-	import { DitherFade } from '@openpost/ui/components/dither';
 	import { resolve } from '$app/paths';
 	import AsciiWordmark from './AsciiWordmark.svelte';
+	import FooterCoast from './FooterCoast.svelte';
 	import GitHubStarPill from './GitHubStarPill.svelte';
 	import HeroAccent from './HeroAccent.svelte';
 	import PlatformGlyph from './PlatformGlyph.svelte';
 	import ThemeImage from './ThemeImage.svelte';
-	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import TrialButton from './TrialButton.svelte';
 	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
 	import Github from '@lucide/svelte/icons/github';
-	import { Button } from '@openpost/ui/components/button';
 	import Volume2 from '@lucide/svelte/icons/volume-2';
 	import VolumeX from '@lucide/svelte/icons/volume-x';
 	import PlatformIcon from '#lib/components/platform-icon.svelte';
@@ -62,31 +61,31 @@
 </script>
 
 <footer class="marketing-footer">
-	<div class="footer-sendoff marketing-shell">
-		<div class="sendoff-copy">
-			<h2>Go make something<br /><HeroAccent>worth sharing.</HeroAccent></h2>
-			<Button href={managedSignupUrl} size="lg" class="marketing-cta"
-				>Start your free trial <ArrowRight data-icon="inline-end" /></Button
-			>
-			<p class="sendoff-proof">
-				<span>{managedTrialNote}</span>
-				<span class="dot" aria-hidden="true"></span>
-				<span class="sendoff-star"><GitHubStarPill label="Open source on GitHub" /></span>
-			</p>
+	<!-- The coast from the top of the home page. The plane flies over it, and its hills become the footer. -->
+	<div class="footer-air">
+		<FooterCoast />
+		<div class="footer-sendoff marketing-shell">
+			<div class="sendoff-copy">
+				<h2>Schedule your week,<br /><HeroAccent>then go outside.</HeroAccent></h2>
+				<TrialButton href={managedSignupUrl}>Start your free trial</TrialButton>
+				<p class="sendoff-proof">
+					<span>{managedTrialNote}</span>
+					<span class="dot" aria-hidden="true"></span>
+					<span class="sendoff-star"><GitHubStarPill label="Open source on GitHub" /></span>
+				</p>
+			</div>
+			<img
+				class="paper-plane"
+				src="/assets/marketing/paper-plane.webp"
+				alt=""
+				width="1000"
+				height="667"
+				loading="lazy"
+				use:paperPlane
+			/>
 		</div>
-		<img
-			class="paper-plane"
-			src="/assets/marketing/paper-plane.webp"
-			alt=""
-			width="1000"
-			height="667"
-			loading="lazy"
-			use:paperPlane
-		/>
 	</div>
 	<div class="footer-links">
-		<!-- The send-off section dissolves into the footer instead of meeting it at a hard edge. -->
-		<DitherFade side="top" size={64} color="--marketing-section" />
 		<div class="footer-wordmark marketing-shell"><AsciiWordmark /></div>
 		<div class="footer-main marketing-shell">
 			<div class="footer-brand">
@@ -173,40 +172,52 @@
 				{/each}
 			</ul>
 		</nav>
-	</div>
-	<div class="footer-bottom marketing-shell">
-		<p class="footer-legal-note">
-			<span>© 2026 OpenPost</span>
-			<span>Made in Porto. For your business.</span>
-		</p>
-		<div class="footer-legal">
-			<button
-				type="button"
-				class="focus-ring"
-				aria-pressed={soundPreferences.enabled}
-				onclick={() => soundPreferences.setEnabled(!soundPreferences.enabled)}
-			>
-				{#if soundPreferences.enabled}<Volume2 class="size-3.5" />{:else}<VolumeX
-						class="size-3.5"
-					/>{/if}
-				Sound
-			</button>
-			<button type="button" class="focus-ring" onclick={openTelemetryPreferences}>
-				Cookie preferences
-			</button>
-			<a class="focus-ring" href={resolve('privacy')}>Privacy</a>
-			<a class="focus-ring" href={resolve('terms')}>Terms</a>
-			<a class="focus-ring" href={resolve('refunds')}>Refunds</a>
-			<a class="focus-ring" href={resolve('trust')}>Your data</a>
+		<div class="footer-bottom marketing-shell">
+			<p class="footer-legal-note">
+				<span>© 2026 OpenPost</span>
+				<span>Made in Porto. For your business.</span>
+			</p>
+			<div class="footer-legal">
+				<button
+					type="button"
+					class="focus-ring"
+					aria-pressed={soundPreferences.enabled}
+					onclick={() => soundPreferences.setEnabled(!soundPreferences.enabled)}
+				>
+					{#if soundPreferences.enabled}<Volume2 class="size-3.5" />{:else}<VolumeX
+							class="size-3.5"
+						/>{/if}
+					Sound
+				</button>
+				<button type="button" class="focus-ring" onclick={openTelemetryPreferences}>
+					Cookie preferences
+				</button>
+				<a class="focus-ring" href={resolve('privacy')}>Privacy</a>
+				<a class="focus-ring" href={resolve('terms')}>Terms</a>
+				<a class="focus-ring" href={resolve('refunds')}>Refunds</a>
+				<a class="focus-ring" href={resolve('trust')}>Your data</a>
+			</div>
 		</div>
 	</div>
 </footer>
 
 <style>
 	.marketing-footer {
+		/* The green of the painted hills, so the artwork runs into the footer. */
+		--marketing-mint: oklch(0.83 0.052 113);
+		--marketing-mint-ink: oklch(0.25 0.035 135);
 		margin-top: 64px;
-		background: var(--marketing-section);
-		border-top: 1px solid var(--border);
+	}
+	.footer-air {
+		position: relative;
+		isolation: isolate;
+		overflow: clip;
+		/* Room for the hills under the words. */
+		padding-bottom: clamp(8rem, 15.5vw, 16rem);
+	}
+	:global(.dark) .marketing-footer {
+		--marketing-mint: oklch(0.25 0.022 110);
+		--marketing-mint-ink: oklch(0.91 0.035 110);
 	}
 	.footer-sendoff {
 		position: relative;
@@ -233,7 +244,12 @@
 		gap: 4px 12px;
 		margin-top: 14px;
 		font-size: 14px;
-		color: var(--muted-foreground);
+	}
+	/* The line wraps in the half-width column of a tablet, where a separator would dangle. */
+	@media (max-width: 960px) {
+		.sendoff-proof .dot {
+			display: none;
+		}
 	}
 	.dot {
 		width: 3px;
@@ -274,17 +290,16 @@
 			flex-direction: column;
 			align-items: flex-start;
 		}
-		.sendoff-proof .dot {
-			display: none;
-		}
-		.paper-plane {
+		/* The plane flies under the words, over the hills. */
+		.footer-sendoff .paper-plane {
 			position: relative;
-			right: auto;
-			bottom: auto;
+			inset: auto;
 			justify-self: end;
-			width: min(72%, 320px);
-			margin-top: -4px;
-			margin-bottom: -16px;
+			width: min(62%, 260px);
+			margin-top: -0.5rem;
+		}
+		.footer-air {
+			padding-bottom: 5rem;
 		}
 	}
 	.paper-plane {
@@ -292,7 +307,7 @@
 		width: min(50%, 600px);
 		height: auto;
 		right: -8px;
-		bottom: -56px;
+		bottom: 0;
 		z-index: 1;
 		pointer-events: none;
 		transition:
@@ -441,7 +456,8 @@
 		gap: 4px 24px;
 		padding-block: 10px;
 		font-size: 13px;
-		color: var(--muted-foreground);
+		color: color-mix(in oklch, var(--marketing-mint-ink) 80%, var(--marketing-mint));
+		border-top: 1px solid color-mix(in oklch, var(--marketing-mint-ink) 14%, transparent);
 	}
 	.footer-legal-note {
 		display: flex;
@@ -463,7 +479,7 @@
 		transition: color var(--theme-duration-normal, 160ms) var(--marketing-ease-out);
 	}
 	.footer-legal :is(a, button):hover {
-		color: var(--foreground);
+		color: var(--marketing-mint-ink);
 	}
 	/* Phones: the note on top, then the six controls as two rows of three aligned columns. */
 	@media (max-width: 767px) {

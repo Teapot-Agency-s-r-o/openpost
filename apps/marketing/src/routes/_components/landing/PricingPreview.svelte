@@ -6,12 +6,10 @@
 	import { reveal } from '../motion/reveal';
 </script>
 
-<section
-	class="pricing-preview marketing-shell section-pad"
-	aria-labelledby="pricing-preview-title"
->
+<section class="pricing-preview marketing-shell" aria-labelledby="pricing-preview-title">
 	<div class="section-head section-head--center" use:reveal>
-		<h2 id="pricing-preview-title" class="section-heading">Three plans. Every feature.</h2>
+		<h2 id="pricing-preview-title" class="landing-title">Every feature on every plan</h2>
+		<p class="section-lead">No fees per network, and no AI credits to buy.</p>
 	</div>
 
 	<PlanCards />
@@ -25,10 +23,6 @@
 </section>
 
 <style>
-	/* Shorter than section-pad: the whole section stays within one desktop screen. */
-	.pricing-preview {
-		padding-block: clamp(4rem, 6vw, 5.5rem) 0;
-	}
 	.preview-foot {
 		display: flex;
 		flex-wrap: wrap;

@@ -4,7 +4,7 @@
 	import { buildComposerPreview } from '#lib/compose-preview.ts';
 	import type { ComposerSettings, ComposerSettingValue } from './compose/modes';
 	import ComposerPreview from './composer-preview.svelte';
-	import { getPlatformName } from '#lib/utils.ts';
+	import { getPlatformKey, getPlatformName } from '#lib/utils.ts';
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { z } from 'zod';
@@ -14,21 +14,48 @@
 	import { settingLabel } from '#lib/setting-label.ts';
 	let {
 		publication,
-		accounts
-	}: { publication: components['schemas']['PublicationResponse']; accounts: SocialAccount[] } =
-		$props();
+		accounts,
+		only = '',
+		time: createdAtLabel,
+		link
+	}: {
+		publication: components['schemas']['PublicationResponse'];
+		accounts: SocialAccount[];
+		/** Shows one rendition, for pages that name the account and time themselves. */
+		only?: string;
+		/** Printed where the network prints its timestamp. */
+		time?: string;
+		/** What a review link supplies, so its holder needs no signed-in read. */
+		link?: Pick<components['schemas']['ReviewLinkItem'], 'media' | 'outputs'>;
+	} = $props();
+	const renditions = $derived(
+		(publication.renditions ?? []).filter((rendition) => !only || rendition.id === only)
+	);
+	/** Networks that print a title. Elsewhere it only names the post inside OpenPost. */
+	const titledNetworks = new Set(['youtube', 'peertube', 'pinterest', 'lemmy', 'piefed', 'reddit']);
 
 	const scalarSchema = z.union([z.string(), z.number(), z.boolean()]);
 	const jsonSchema = z.json();
-	const catalog = createQuery(() => capabilityCatalogQueryOptions(queryAPI));
+	const catalog = createQuery(() => ({
+		...capabilityCatalogQueryOptions(queryAPI),
+		enabled: !link
+	}));
 	function settingRows(
 		rendition: components['schemas']['RenditionResponse'],
 		values: components['schemas']['RenditionResponse']['settings']
 	) {
 		const definitions =
-			catalog.data?.capabilities?.find(
-				(item) =>
-					item.provider === rendition.platform && item.output_profile === rendition.output_profile
+			(link
+				? link.outputs?.find(
+						(item) =>
+							item.platform === rendition.platform &&
+							item.output_profile === rendition.output_profile
+					)
+				: catalog.data?.capabilities?.find(
+						(item) =>
+							item.provider === rendition.platform &&
+							item.output_profile === rendition.output_profile
+					)
 			)?.settings ?? [];
 		return Object.entries(values).flatMap(([key, value]) => {
 			// The preview above already shows a text card as the image it becomes.
@@ -37,6 +64,8 @@
 			if (!parsed.success || parsed.data == null || parsed.data === '') return [];
 			const scalar = scalarSchema.safeParse(parsed.data);
 			const definition = definitions.find((item) => item.key === key);
+			// Internal records, such as mention spans, mean nothing to a client.
+			if (link && !definition && key !== 'first_comment') return [];
 			return [
 				{
 					key,
@@ -91,41 +120,53 @@
 			account_avatar_url: identity.avatar_url ?? ''
 		};
 	}
-	function time(value: string) {
+	function scheduledTime(value: string) {
 		return new Intl.DateTimeFormat(getLocaleTag(), {
-			dateStyle: 'medium',
-			timeStyle: 'long'
+			weekday: 'short',
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric',
+			hour: 'numeric',
+			minute: '2-digit',
+			timeZoneName: 'short'
 		}).format(new Date(value));
 	}
 </script>
 
 <div class="grid min-w-0 gap-5">
-	{#each publication.renditions ?? [] as rendition (rendition.id)}
+	{#each renditions as rendition (rendition.id)}
 		{@const listed = accounts.find((item) => item.id === rendition.social_account_id)}
 		{@const account = listed ?? identityAccount(rendition.account)}
 		<section class="grid min-w-0 gap-2">
-			<h3 class="text-sm font-semibold">
-				{listed?.alias ||
-					listed?.account_username ||
-					rendition.account?.display_name ||
-					rendition.social_account_id} · {getPlatformName(rendition.platform)}
-			</h3>
-			{#if rendition.status !== 'published'}
+			{#if !only}
+				<h3 class="text-sm font-semibold">
+					{listed?.alias ||
+						listed?.account_username ||
+						rendition.account?.display_name ||
+						rendition.social_account_id} · {getPlatformName(rendition.platform)}
+				</h3>
+			{/if}
+			{#if !only && rendition.status !== 'published'}
 				<p class="text-xs text-muted-foreground">
 					{rendition.schedule_override || publication.scheduled_at
-						? time(rendition.schedule_override || publication.scheduled_at!)
+						? scheduledTime(rendition.schedule_override || publication.scheduled_at!)
 						: m.review_timing_later()}
 				</p>
 			{/if}
 			{#if account}
 				<ComposerPreview
+					guest={Boolean(link)}
 					model={buildComposerPreview({
 						account,
 						mode: (rendition.segments?.length ?? 0) > 1 ? 'thread' : 'post',
 						outputProfile: rendition.output_profile,
-						title: rendition.segments?.[0]?.title?.trim()
-							? rendition.segments[0].title
-							: rendition.title || publication.title,
+						createdAtLabel,
+						mediaURL: link && ((id) => link.media?.[id] ?? ''),
+						title: !titledNetworks.has(getPlatformKey(rendition.platform))
+							? undefined
+							: rendition.segments?.[0]?.title?.trim()
+								? rendition.segments[0].title
+								: rendition.title || publication.title,
 						subtitle: rendition.segments?.[0]?.description?.trim()
 							? rendition.segments[0].description
 							: rendition.description,
@@ -161,7 +202,9 @@
 					class="grid gap-2 text-sm"
 					aria-label={(rendition.segments?.length ?? 0) > 1 ? String(index + 1) : undefined}
 				>
-					{#if title}<div class="grid min-w-0 gap-1">
+					{#if title && !only && titledNetworks.has(getPlatformKey(rendition.platform))}<div
+							class="grid min-w-0 gap-1"
+						>
 							<dt class="font-medium">{m.workflows_sample_title()}</dt>
 							<dd class="break-words whitespace-pre-wrap">{title}</dd>
 						</div>{/if}

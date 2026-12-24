@@ -1,7 +1,5 @@
 <script lang="ts">
 	import type { ComponentProps, Snippet } from 'svelte';
-	import type { IconComponent } from '#lib/component-types.ts';
-	import type { ThemeIconRole } from '@openpost/ui/themes/index';
 	import PageHeader from '#lib/components/page-header.svelte';
 	import PageLoading from '#lib/components/page-loading.svelte';
 	import { createDelayedVisibility } from '#lib/query/presentation.svelte.ts';
@@ -11,14 +9,18 @@
 
 	interface Props {
 		title: string;
-		icon?: IconComponent;
-		themeIconRole?: ThemeIconRole;
 		description?: string;
 		actions?: Snippet;
 		/** Keep a single compact action beside the title at phone widths. */
 		headerActionLayout?: 'responsive' | 'inline';
-		/** Navigation and filters that remain usable while content loads. */
+		/** Switch between representations of the same data, on the title row. */
+		views?: Snippet;
+		/** Tabs. They remain usable while content loads. */
 		navigation?: Snippet;
+		/** Search and filters. They share the navigation row when it is wide enough. */
+		tools?: Snippet;
+		/** `narrow` for forms and reading, `wide` for grids and boards, `full` for canvases. */
+		width?: 'narrow' | 'default' | 'wide' | 'full';
 		loading?: boolean;
 		loadingMessage?: string;
 		loadingLayout?: PageLoadingProps['layout'];
@@ -35,12 +37,13 @@
 
 	let {
 		title,
-		icon: Icon,
-		themeIconRole,
 		description,
 		actions,
 		headerActionLayout = 'responsive',
+		views,
 		navigation,
+		tools,
+		width = 'default',
 		loading = false,
 		loadingMessage = m.common_loading(),
 		loadingLayout = 'list',
@@ -56,7 +59,19 @@
 </script>
 
 {#snippet pageBody()}
-	{#if navigation}
+	{#if tools}
+		<div
+			data-slot="page-bar"
+			data-theme-type="body"
+			class="page-bar"
+			class:page-bar-tabs={navigation}
+		>
+			{#if navigation}
+				<div data-slot="page-navigation" class="page-navigation">{@render navigation()}</div>
+			{/if}
+			<div data-slot="page-tools" class="page-tools">{@render tools()}</div>
+		</div>
+	{:else if navigation}
 		<div data-slot="page-navigation" data-theme-type="body" class="min-w-0 empty:hidden">
 			{@render navigation()}
 		</div>
@@ -87,17 +102,53 @@
 	<div
 		data-slot="page-container"
 		data-content-layout={contentLayout}
+		data-width={width}
 		data-theme-content
 		style="container-type: inline-size;"
 	>
-		<PageHeader
-			{title}
-			icon={Icon}
-			{themeIconRole}
-			{description}
-			{actions}
-			actionLayout={headerActionLayout}
-		/>
+		<PageHeader {title} {description} {views} {actions} actionLayout={headerActionLayout} />
 		{@render pageBody()}
 	</div>
 {/if}
+
+<style>
+	.page-bar {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
+	.page-tools {
+		display: flex;
+		min-width: 0;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.page-navigation {
+		min-width: 0;
+	}
+
+	/* One row once every tab fits beside the tools, which give way first. The tabs'
+	   hairline carries on under them. */
+	@container (min-width: 60rem) {
+		.page-bar-tabs {
+			flex-direction: row;
+			align-items: stretch;
+			gap: 0;
+		}
+		.page-bar-tabs .page-navigation {
+			flex: 1 0 auto;
+			max-width: 100%;
+		}
+		.page-bar-tabs .page-tools {
+			flex: 0 1 auto;
+			justify-content: flex-end;
+			padding-inline-start: 1rem;
+		}
+		:global([data-theme-tabs='underline']) .page-bar-tabs .page-tools {
+			box-shadow: inset 0 -1px 0 var(--border);
+			padding-block-end: 0.375rem;
+		}
+	}
+</style>

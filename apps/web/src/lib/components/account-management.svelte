@@ -1,28 +1,33 @@
 <script lang="ts">
-	import { Tip } from '@openpost/ui/components/tooltip';
+	import { isHostedEdition } from '#lib/edition.ts';
 	import { UserFacingError, toUserMessage } from '#lib/errors.ts';
 	import YouTubeBrand from './youtube-brand.svelte';
 	import XMessagingSettings from '#lib/components/x-messaging-settings.svelte';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { auth, type AuthIdentityToken } from '#lib/stores/auth.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { client, type SocialAccount, type ProviderInfo } from '#lib/api/client.ts';
 	import type { AccountManagementProps } from '#lib/account-management.ts';
-	import { Badge } from '@openpost/ui/components/badge';
 	import { Button } from '@openpost/ui/components/button';
-	import * as Dialog from '@openpost/ui/components/dialog';
-	import * as Sheet from '@openpost/ui/components/sheet';
+	import * as Panel from '@openpost/ui/components/panel';
 	import { Input } from '@openpost/ui/components/input';
 	import { Label } from '@openpost/ui/components/label';
-	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
+	import * as ContextMenu from '@openpost/ui/components/context-menu';
+	import ObjectActionsMenu from '#lib/components/object-actions-menu.svelte';
+	import ObjectMenuEntries, {
+		type ObjectMenuEntry
+	} from '#lib/components/object-menu-entries.svelte';
 	import PageContainer from '#lib/components/page-container.svelte';
 	import PageLoading from '#lib/components/page-loading.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import SectionHeader from '#lib/components/section-header.svelte';
+	import SocialAccountAvatar from '#lib/components/social-account-avatar.svelte';
 	import SocialAccountIdentity from '#lib/components/social-account-identity.svelte';
+	import SocialSetPanel from './social-set-panel.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import WorkspaceZernioSettings from '#lib/components/settings/WorkspaceZernioSettings.svelte';
+	import ConnectStage from '#lib/components/connect-stage.svelte';
 	import CredentialConnectDialog from '#lib/components/credential-connect-dialog.svelte';
 	import OAuthConfirmDialog from '#lib/components/oauth-confirm-dialog.svelte';
 	import AccountSlackDialog from './account-slack-dialog.svelte';
@@ -35,12 +40,8 @@
 	import Disclosure from '#lib/components/disclosure.svelte';
 	import type { DestructiveActionOutcome } from '#lib/destructive-action-outcome.ts';
 	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
-	import {
-		formatAccountPlatformLabel,
-		formatSocialAccountName,
-		getPlatformName,
-		getPlatformColor
-	} from '#lib/utils.ts';
+	import { formatSocialAccountName, getPlatformName, getPlatformColor } from '#lib/utils.ts';
+	import { accountCountLabel } from '#lib/calendar/account-count.ts';
 	import PlatformIcon from '#lib/components/platform-icon.svelte';
 	import { goto } from '$app/navigation';
 	import { resolveAppPath } from '#lib/app-path.ts';
@@ -55,14 +56,16 @@
 		isConnectorProvider,
 		providerHasNativeConnection,
 		providerCanConnect,
+		providerConnectionMethod,
 		providerDescription,
 		providerNeedsAdminSetup,
 		providerReadiness,
 		providerReadinessMessage,
-		providerStatusClass,
 		providerStatusLabel,
-		providerTitle
+		providerTitle,
+		splitPopularProviders
 	} from './account-presentation';
+	import { networkSetupGuide, openDocs } from '#lib/docs-links.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import AccountFeaturePresentation from '#lib/components/account-feature-presentation.svelte';
 	import PostImportSettings from '#lib/components/post-import-settings.svelte';
@@ -78,24 +81,29 @@
 	import {
 		accountFeaturesQueryOptions,
 		accountProvidersQueryOptions,
+		capabilityCatalogQueryOptions,
+		schedulingPublicationsQueryOptions,
 		publishingReadinessQueryOptions,
 		featureQueryKeys,
 		OpenPostQueryError,
 		openPostQueryKeys,
 		publicProfileQueryKeys,
-		workspaceAccountsQueryOptions
+		workspaceAccountsQueryOptions,
+		workspaceSocialSetsQueryOptions
 	} from '@openpost/query-catalog';
 	import {
 		accountCatalogQueryAPI,
 		invalidateAccountMutationDependencies
 	} from '#lib/query/accounts.ts';
 	import { featureQueryAPI } from '#lib/query/features.ts';
+	import { schedulingQueryAPI } from '#lib/query/scheduling.ts';
 	import { queryAPI } from '#lib/query/api.ts';
 	import { queryClient } from '#lib/query/client.ts';
 	import {
 		registerSettingsInitialLoad,
 		SETTINGS_INITIAL_LOAD_PARTICIPANT
 	} from '#lib/settings-initial-load.svelte.ts';
+	import SectionLoading from '#lib/components/section-loading.svelte';
 
 	type ProviderEntry = ProviderInfo;
 	let {
@@ -104,7 +112,6 @@
 		workspaces,
 		links,
 		loading = false,
-		showInstanceSettings = false,
 		feedback = null,
 		onFeedbackDismiss = () => undefined,
 		onContinue,
@@ -169,6 +176,84 @@
 		}),
 		() => queryClient
 	);
+	/** What the account list says about each account. Problems come first, and only known ones. */
+	function needsAttention(account: SocialAccount) {
+		if (!account.is_active) return true;
+		if (account.publishing_backend === 'zernio') return !account.capability_checked_at;
+		return publishingReadinessQuery.data?.has(account.id) ?? false;
+	}
+	const listedAccounts = $derived([
+		...accounts.filter(needsAttention),
+		...accounts.filter((account) => !needsAttention(account))
+	]);
+	const accountFeaturesQuery = createQuery(
+		() => ({
+			...accountFeaturesQueryOptions(
+				featureQueryAPI,
+				selectedWorkspaceId,
+				accounts.map((account) => account.id)
+			),
+			enabled: !connectOnly && !!selectedWorkspaceId && accounts.length > 0,
+			select: (features: components['schemas']['FeatureStateResponse'][]) =>
+				new Set(
+					features
+						.filter(
+							(feature) =>
+								feature.feature === 'analytics' &&
+								feature.availability === 'available' &&
+								!feature.effective_enabled
+						)
+						.map((feature) => feature.social_account_id)
+				)
+		}),
+		() => queryClient
+	);
+
+	// Accounts that appear while the page is open are pointed out once.
+	let arrivedAccountIds = $state<string[]>([]);
+	let knownAccounts: { workspaceID: string; ids: Set<string> } | null = null;
+	$effect(() => {
+		if (!accountsReady) return;
+		const ids = accounts.map((account) => account.id);
+		const known = knownAccounts?.workspaceID === selectedWorkspaceId ? knownAccounts.ids : null;
+		knownAccounts = { workspaceID: selectedWorkspaceId, ids: new Set(ids) };
+		const arrived = known ? ids.filter((id) => !known.has(id)) : [];
+		if (!arrived.length) return;
+		arrivedAccountIds = arrived;
+		void tick().then(() =>
+			document
+				.querySelector(`[data-testid="account-card-${CSS.escape(arrived[0] ?? '')}"]`)
+				?.scrollIntoView({ block: 'nearest' })
+		);
+	});
+	$effect(() => {
+		if (!arrivedAccountIds.length) return;
+		const timer = setTimeout(() => (arrivedAccountIds = []), 4000);
+		return () => clearTimeout(timer);
+	});
+
+	// A set needs something to group, so one account has none to offer.
+	const showSocialSets = $derived(!connectOnly && canEditWorkspace && accounts.length > 1);
+	const socialSetsQuery = createQuery(
+		() => ({
+			...workspaceSocialSetsQueryOptions(queryAPI, selectedWorkspaceId),
+			enabled: !!selectedWorkspaceId && showSocialSets
+		}),
+		() => queryClient
+	);
+	const socialSets = $derived(socialSetsQuery.data ?? []);
+	const setAccounts = $derived(accounts.filter((account) => account.platform !== 'whatsapp'));
+	let socialSetOpen = $state(false);
+	let socialSetId = $state('');
+	const capabilitiesQuery = createQuery(
+		() => ({ ...capabilityCatalogQueryOptions(queryAPI), enabled: socialSetOpen }),
+		() => queryClient
+	);
+	function openSocialSet(id: string) {
+		socialSetId = id;
+		socialSetOpen = true;
+	}
+
 	const accountsLoadError = $derived(
 		accountsMutationError ||
 			(accountsQuery.error ? toUserMessage(accountsQuery.error, m.accounts_load_failed()) : '')
@@ -217,7 +302,6 @@
 	let fediverseInstance = $state('');
 	let fediverseUsername = $state('');
 	let fediversePassword = $state('');
-	let fediverseChannel = $state('');
 	let fediverseLoading = $state(false);
 	let fediverseError = $state('');
 	let fediverseChannels = $state<{ id: string; display_name?: string | null }[]>([]);
@@ -232,7 +316,9 @@
 	let toastTone = $state<'neutral' | 'error'>('neutral');
 	let lastFailedProvider = $state.raw<ProviderEntry | null>(null);
 	let lastFailedMessage = $state('');
-	let setupRequiredOpen = $state(false);
+	let lastFailedNeedsPlan = $state(false);
+	/** Who can fix the last failure when trying again cannot. Null when it may pass by itself. */
+	let lastFailedSetup = $state.raw<{ platform: string; note?: string } | null>(null);
 	let connectingProviderKey = $state('');
 
 	let blueskyModalOpen = $state(false);
@@ -368,17 +454,41 @@
 		const organizationRole = workspaceCtx.currentWorkspace?.organization_role;
 		const canOpenPlan = organizationRole === 'owner' || organizationRole === 'admin';
 		lastFailedProvider = provider ?? lastFailedProvider;
+		clearToast();
+		lastFailedSetup = null;
+		lastFailedNeedsPlan = needsBilling && canOpenPlan;
 		lastFailedMessage = message;
-		showToast(
-			message,
-			needsBilling && canOpenPlan
-				? { href: links.billingHref, label: m.common_open_billing() }
-				: undefined
-		);
+	}
+
+	/** The server says when only the people who run it can make a network work. */
+	function setupProblem(problem: components['schemas']['ErrorModel']) {
+		return problem.code === 'provider_app_refused' || problem.code === 'provider_setup_required';
+	}
+
+	function unavailableMessage(platform: string) {
+		return m.accounts_network_unavailable({ network: getPlatformName(platform) });
+	}
+
+	function showSetupProblem(platform: string, problem: components['schemas']['ErrorModel']) {
+		clearToast();
+		lastFailedProvider = null;
+		lastFailedNeedsPlan = false;
+		lastFailedSetup = {
+			platform,
+			note: !canFixServer
+				? askServerOwner
+					? m.accounts_network_unavailable_ask()
+					: undefined
+				: problem.code === 'provider_app_refused'
+					? m.accounts_network_refused()
+					: m.accounts_network_not_set_up()
+		};
+		lastFailedMessage = unavailableMessage(platform);
 	}
 
 	function clearConnectionFailure() {
 		lastFailedProvider = null;
+		lastFailedSetup = null;
 		lastFailedMessage = '';
 	}
 
@@ -398,6 +508,7 @@
 	let directProviders = $derived(
 		connectionProviderEntries.filter((provider) => !providerNeedsAdminSetup(provider))
 	);
+	const offeredProviders = $derived(splitPopularProviders(directProviders));
 	let setupRequiredProviders = $derived(connectionProviderEntries.filter(providerNeedsAdminSetup));
 
 	let discordBotConfigured = $derived(
@@ -406,7 +517,9 @@
 			?.configured_connection_modes?.includes('bot') ?? false
 	);
 	let hasConnectionFailure = $derived(Boolean(lastFailedMessage || providersLoadError));
-	let viewerIsInstanceAdmin = $derived(showInstanceSettings);
+	const canFixServer = $derived(Boolean($auth.user?.is_admin));
+	// A Hosted customer has nobody to ask: we run the server.
+	const askServerOwner = !isHostedEdition();
 
 	function hasXMessaging(account: SocialAccount) {
 		return account.platform === 'x' && account.publishing_backend !== 'zernio';
@@ -414,10 +527,73 @@
 
 	function canRemoveAccount(account: SocialAccount) {
 		return (
-			canEditWorkspace &&
-			(account.publishing_backend !== 'zernio' ||
-				(account.zernio_managed ? workspace?.role === 'admin' : Boolean(zernioAdminProvider)))
+			canEditWorkspace && (account.publishing_backend !== 'zernio' || workspace?.role === 'admin')
 		);
+	}
+
+	let actionsOpenFor = $state('');
+	/** The same list behind "…" and a right-click. */
+	function accountEntries(account: SocialAccount): ObjectMenuEntry[] {
+		const open = () => openEditAccount(account);
+		return [
+			...(hasXMessaging(account)
+				? [
+						{
+							kind: 'item' as const,
+							id: 'messages',
+							label: m.x_messaging_manage(),
+							icon: 'mail' as const,
+							run: open
+						}
+					]
+				: []),
+			{
+				kind: 'item',
+				id: 'details',
+				label: m.accounts_details(),
+				icon: 'settings',
+				run: open
+			},
+			...(canRemoveAccount(account)
+				? [
+						{ kind: 'separator' as const, id: 'remove' },
+						...accountRemovalKinds(account).map((kind) => ({
+							kind: 'item' as const,
+							id: `remove-${kind}`,
+							label: accountRemovalActionLabel(account, kind),
+							icon: 'delete' as const,
+							destructive: true,
+							run: () => requestAccountRemoval(account, kind)
+						}))
+					]
+				: [])
+		];
+	}
+	const scheduledPostsQuery = createQuery(
+		() => ({
+			...schedulingPublicationsQueryOptions(schedulingQueryAPI, selectedWorkspaceId, {
+				status: 'scheduled',
+				allPages: true
+			}),
+			// Read when the actions open, so the number is there before the question is.
+			enabled:
+				!!selectedWorkspaceId &&
+				canEditWorkspace &&
+				(accountRemovalDialogOpen || actionsOpenFor !== '')
+		}),
+		() => queryClient
+	);
+
+	/** Known scheduled posts for the one account an action removes. Shared access has its own count. */
+	function scheduledPostsNote(action: AccountRemovalAction): string {
+		if (action.kind === 'remove-grant' && grantDestinationCount(action.account) > 1) return '';
+		const count = (scheduledPostsQuery.data ?? []).filter((publication) =>
+			publication.renditions?.some((rendition) => rendition.social_account_id === action.account.id)
+		).length;
+		if (!count) return '';
+		return count === 1
+			? m.accounts_disconnect_scheduled_one()
+			: m.accounts_disconnect_scheduled_other({ count });
 	}
 
 	function requestAccountRemoval(account: SocialAccount, kind: AccountRemovalKind) {
@@ -906,6 +1082,7 @@
 				}
 			});
 			if (!isCurrentConnectionRequest(request)) return;
+			if (err && setupProblem(err)) return showSetupProblem('x', err);
 			if (err) throw new Error(m.accounts_x_connection_start_failed(), { cause: err });
 			if (!data?.url) throw new UserFacingError(m.accounts_x_connection_start_failed());
 			clearConnectionFailure();
@@ -950,6 +1127,7 @@
 			}
 		});
 		if (!isCurrentConnectionRequest(request)) return;
+		if (err && setupProblem(err)) throw new UserFacingError(unavailableMessage(provider));
 		if (err) throw new Error(m.accounts_connect_failed(), { cause: err });
 		if (!data?.url) throw new UserFacingError(m.accounts_connect_failed());
 		onContinue({
@@ -987,7 +1165,6 @@
 		fediverseInstance = '';
 		fediverseUsername = '';
 		fediversePassword = '';
-		fediverseChannel = '';
 		fediverseError = '';
 		fediverseChannels = [];
 		fediverseConnectionID = '';
@@ -1024,8 +1201,7 @@
 				workspace_id: workspaceID,
 				instance_url: fediverseInstance.trim(),
 				username: fediverseUsername.trim(),
-				password: fediversePassword,
-				channel: fediverseChannel.trim() || undefined
+				password: fediversePassword
 			};
 			const loginResult =
 				fediverseProvider === 'peertube'
@@ -1247,6 +1423,7 @@
 				}
 			});
 			if (!isCurrentConnectionRequest(request)) return;
+			if (err && setupProblem(err)) return showSetupProblem(platform, err);
 			if (err) throw new Error(m.accounts_connect_failed(), { cause: err });
 			if (!data?.url) throw new UserFacingError(m.accounts_connect_failed());
 			clearConnectionFailure();
@@ -1274,20 +1451,11 @@
 		return provider.installation_id || provider.platform;
 	}
 
+	// Networks that need this server's setup are listed apart, so a tile connects or checks again.
 	function providerActionEnabled(provider: ProviderEntry): boolean {
-		if (
+		return (
 			connectingProviderKey !== providerKey(provider) &&
 			(providerCanConnect(provider) || providerReadiness(provider).action === 'retry')
-		) {
-			return true;
-		}
-		// Instance admins can set up gated providers themselves in instance
-		// settings, so keep the action reachable instead of disabled.
-		return (
-			viewerIsInstanceAdmin &&
-			provider.status !== 'planned' &&
-			(providerReadiness(provider).action === 'configure' ||
-				providerReadiness(provider).action === 'contact_admin')
 		);
 	}
 
@@ -1296,19 +1464,10 @@
 			return m.common_connecting();
 		}
 		if (providerCanConnect(provider)) return m.common_connect();
-		if (provider.status === 'planned') return m.accounts_provider_planned();
-		switch (providerReadiness(provider).action) {
-			case 'retry':
-				return m.accounts_provider_retry_readiness();
-			case 'reconnect':
-				return m.common_reconnect_account();
-			case 'configure':
-			case 'contact_admin':
-			default:
-				return viewerIsInstanceAdmin
-					? m.accounts_provider_admin_configure()
-					: m.accounts_provider_ask_admin();
-		}
+		const { action } = providerReadiness(provider);
+		if (action === 'retry') return m.accounts_provider_retry_readiness();
+		if (action === 'reconnect') return m.common_reconnect_account();
+		return m.accounts_provider_unavailable();
 	}
 
 	function handleProviderAction(provider: ProviderEntry) {
@@ -1316,15 +1475,9 @@
 			connectProvider(provider);
 			return;
 		}
-		const action = providerReadiness(provider).action;
-		if (viewerIsInstanceAdmin && (action === 'configure' || action === 'contact_admin')) {
-			void goto(resolveAppPath('/settings?tab=configuration'));
-			return;
-		}
-		if (action === 'retry') {
-			clearConnectionFailure();
-			void loadProviders();
-		}
+		if (providerReadiness(provider).action !== 'retry') return;
+		clearConnectionFailure();
+		void loadProviders();
 	}
 
 	function isCustomCompatProvider(provider: ProviderEntry): boolean {
@@ -1409,6 +1562,9 @@
 				params: { path: { platform: compatModalProvider }, query }
 			});
 			if (!isCurrentConnectionRequest(request)) return;
+			if (err && setupProblem(err)) {
+				throw new UserFacingError(unavailableMessage(compatModalProvider));
+			}
 			if (err) {
 				throw new Error(
 					compatModalProvider === 'pixelfed'
@@ -1446,15 +1602,27 @@
 			void connectZernio(provider);
 			return;
 		}
+		// Ask only when there is a choice or something to know first. The network shows its own
+		// consent page next, so a dialog with a single Continue button would only repeat it.
 		if (
 			!isConnectorProvider(provider) &&
-			(usesRedirectOAuth(provider) || provider.zernio_available)
+			(provider.zernio_available || ['instagram', 'snapchat'].includes(provider.platform))
 		) {
 			oauthConfirmProvider = provider;
 			oauthConfirmOpen = true;
 			return;
 		}
 		beginProviderConnection(provider);
+	}
+
+	function openSetupGuide() {
+		if (lastFailedSetup) openDocs(networkSetupGuide(lastFailedSetup.platform));
+	}
+
+	function retryConnection() {
+		const provider = lastFailedProvider;
+		if (provider && providerCanConnect(provider)) handleProviderAction(provider);
+		else void loadProviders();
 	}
 
 	function confirmOAuthConnection(connectionMode?: 'oauth' | 'instagram_login') {
@@ -1603,28 +1771,19 @@
 		message={toastMessage}
 		tone={toastTone}
 		onDismiss={clearToast}
-		dismissLabel={m.common_dismiss()}
 		actionHref={toastActionHref || undefined}
 		actionLabel={toastActionLabel || undefined}
 	/>
 {/if}
 
 {#if feedback}
-	<div class="mb-6">
-		<InlineNotice
-			tone={feedback.tone}
-			message={feedback.message}
-			class="[overflow-wrap:anywhere]"
-			dismissLabel={m.common_dismiss()}
-			onDismiss={onFeedbackDismiss}
-		>
-			{#snippet actions()}
-				{#if feedback?.retry}
-					<Button variant="outline" size="sm" onclick={feedback.retry}>{m.common_retry()}</Button>
-				{/if}
-			{/snippet}
-		</InlineNotice>
-	</div>
+	<AppToast
+		message={feedback.message}
+		tone={feedback.tone === 'info' ? 'neutral' : feedback.tone}
+		onDismiss={onFeedbackDismiss}
+		actionLabel={feedback.retry ? m.common_retry() : undefined}
+		onAction={feedback.retry}
+	/>
 {/if}
 
 {#if connectOnly}
@@ -1632,7 +1791,6 @@
 {:else}
 	<PageContainer
 		title={m.accounts_heading()}
-		themeIconRole="users"
 		{loading}
 		loadingLayout="sections"
 		loadingMessage={m.common_loading()}
@@ -1648,13 +1806,7 @@
 			/>
 		{:else}
 			{#if error}
-				<InlineNotice
-					tone="error"
-					message={error}
-					dismissLabel={m.common_dismiss()}
-					onDismiss={() => (error = '')}
-					class="mb-6"
-				/>
+				<AppToast message={error} tone="error" onDismiss={() => (error = '')} />
 			{/if}
 
 			{#if !accountsReady || accounts.length || accountsLoadError || !canConnectWorkspace}
@@ -1670,9 +1822,16 @@
 						class="mb-4"
 					/>
 
-					{#if accountsLoadError}
+					{#if accountsLoadError && accountsReady}
+						<AppToast
+							message={accountsLoadError}
+							tone="warning"
+							actionLabel={m.common_retry()}
+							onAction={() => void loadAccounts()}
+						/>
+					{:else if accountsLoadError}
 						<div data-testid="accounts-load-error">
-							<InlineNotice tone={accountsReady ? 'warning' : 'error'} message={accountsLoadError}>
+							<InlineNotice tone="error" message={accountsLoadError}>
 								{#snippet actions()}
 									<Button
 										variant="outline"
@@ -1690,135 +1849,190 @@
 						<PageLoading layout="grid" label={m.common_loading()} items={3} />
 					{:else if accounts.length}
 						{#if showAccountReadiness && publishingReadinessQuery.isError}
-							<InlineNotice tone="warning" message={m.accounts_access_failed()}>
-								{#snippet actions()}
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={publishingReadinessQuery.isFetching}
-										onclick={() => publishingReadinessQuery.refetch()}
-										>{m.accounts_provider_retry_readiness()}</Button
-									>
-								{/snippet}
-							</InlineNotice>
+							<AppToast
+								message={m.accounts_access_failed()}
+								tone="warning"
+								actionLabel={m.accounts_provider_retry_readiness()}
+								onAction={() => void publishingReadinessQuery.refetch()}
+							/>
 						{/if}
-						<div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-							{#each accounts as account (account.id)}
-								<article
-									data-testid={`account-card-${account.id}`}
-									class="flex flex-col gap-3 rounded-lg border bg-background p-4"
-								>
-									<div class="flex items-start gap-3">
-										<div class="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-1">
-											<h3 class="min-w-0 flex-1">
-												<SocialAccountIdentity
-													name={accountDisplayName(account)}
-													platform={account.platform}
-													platformLabel={accountPlatformName(account, providerEntries)}
-													avatarUrl={account.account_avatar_url}
-													size="lg"
-												/>
-											</h3>
-											<div class="flex shrink-0 items-center gap-2 pt-0.5">
-												{#if isConnectorAccount(account)}
-													<Badge
-														class="shrink-0 rounded-full border-border bg-muted text-xs whitespace-nowrap text-muted-foreground shadow-none"
-													>
-														{m.accounts_custom_connector()}
-													</Badge>
-												{/if}
-												{#if !account.is_active}
-													<Tip label={m.accounts_connection_paused()}>
-														{#snippet trigger(tipProps)}
-															<span
-																{...tipProps}
-																tabindex="-1"
-																role="img"
-																class="size-1.5 rounded-full bg-amber-500"
-																aria-label={m.accounts_connection_paused()}
-															></span>
-														{/snippet}
-													</Tip>
-												{/if}
-											</div>
-										</div>
-										{#if canEditWorkspace || (canConnectWorkspace && hasXMessaging(account))}<DropdownMenu.Root
-											>
-												<DropdownMenu.Trigger>
-													{#snippet child({ props })}
-														<Button
-															{...props}
-															variant="ghost"
-															size="icon-sm"
-															class="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9"
-															aria-label={m.accounts_actions_for({
-																account: accountContextLabel(account, providerEntries)
-															})}
+						<div class="-mx-3 grid gap-x-2 gap-y-1 sm:grid-cols-2 xl:grid-cols-3">
+							{#each listedAccounts as account (account.id)}
+								{@const canOpen =
+									canEditWorkspace || (canConnectWorkspace && hasXMessaging(account))}
+								{@const attention = needsAttention(account)}
+								{#snippet card(trigger: Record<string, unknown>)}
+									<article
+										{...trigger}
+										data-testid={`account-card-${account.id}`}
+										class={[
+											'relative flex min-w-0 flex-col gap-2 rounded-xl p-3',
+											arrivedAccountIds.includes(account.id)
+												? 'bg-primary/10'
+												: attention
+													? 'bg-warning/60'
+													: canOpen && 'hover:bg-foreground/4'
+										]}
+									>
+										<div class="flex items-center gap-3">
+											<SocialAccountAvatar
+												name={accountDisplayName(account)}
+												platform={account.platform}
+												avatarUrl={account.account_avatar_url}
+												size="lg"
+												class="size-12! shrink-0"
+											/>
+											<div class="min-w-0 flex-1">
+												<h3 class="min-w-0 text-sm font-medium">
+													{#if canOpen}
+														<button
+															type="button"
+															class="block min-h-0! max-w-full min-w-0! truncate text-ui-start outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+															dir="auto"
+															title={accountDisplayName(account)}
+															onclick={() => openEditAccount(account)}
 														>
-															<ThemeIcon role="more-horizontal" class="size-4" />
-														</Button>
-													{/snippet}
-												</DropdownMenu.Trigger>
-												<DropdownMenu.Content align="end" class="w-64">
-													{#if hasXMessaging(account)}
-														<DropdownMenu.Item onclick={() => openEditAccount(account)}
-															>{m.x_messaging_manage()}</DropdownMenu.Item
+															{accountDisplayName(account)}
+														</button>
+													{:else}
+														<span
+															class="block truncate text-ui-start"
+															dir="auto"
+															title={accountDisplayName(account)}
+															>{accountDisplayName(account)}</span
 														>
 													{/if}
-													<DropdownMenu.Item onclick={() => openEditAccount(account)}
-														>{m.accounts_details()}</DropdownMenu.Item
-													>
-													{#if canRemoveAccount(account)}<DropdownMenu.Separator />
-														{#each accountRemovalKinds(account) as kind (kind)}
-															<DropdownMenu.Item
-																variant="destructive"
-																onclick={() => requestAccountRemoval(account, kind)}
-															>
-																{accountRemovalActionLabel(account, kind)}
-															</DropdownMenu.Item>
-														{/each}{/if}
-												</DropdownMenu.Content>
-											</DropdownMenu.Root>{/if}
-									</div>
-									{#if account.is_active && account.publishing_backend === 'zernio' && !account.zernio_managed && !account.capability_checked_at}
-										{#if canConnectWorkspace && zernioAdminProvider}
-											<InlineNotice tone="warning" size="compact">
-												<p>{m.accounts_zernio_check_connection()}</p>
-												<Button
-													variant="link"
-													class="mt-1 h-auto min-h-9 px-0 text-current"
-													href="#zernio-settings"
-												>
-													{m.common_reconnect_account()}
-												</Button>
-											</InlineNotice>
-										{:else}
-											<InlineNotice
-												tone="warning"
-												size="compact"
-												message={m.accounts_zernio_ask_admin()}
-											/>
-										{/if}
-									{/if}
-									{#if accountServer(account) || !account.is_active}
-										<div
-											class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
-										>
-											{#if accountServer(account)}
-												<span class="truncate">{m.accounts_server()}: {accountServer(account)}</span
-												>
-											{/if}
-											{#if !account.is_active}
-												<span class="text-amber-700 dark:text-amber-300"
-													>{m.accounts_connection_paused()}</span
-												>
-											{/if}
+												</h3>
+												<p class="truncate text-xs text-muted-foreground">
+													{[
+														accountPlatformName(account, providerEntries),
+														accountServer(account),
+														isConnectorAccount(account) ? m.accounts_custom_connector() : '',
+														accountFeaturesQuery.data?.has(account.id)
+															? m.accounts_analytics_off()
+															: ''
+													]
+														.filter(Boolean)
+														.join(' · ')}
+												</p>
+												{#if !account.is_active}
+													<p class="text-xs text-warning-foreground">
+														{m.accounts_connection_paused()}
+													</p>
+												{/if}
+											</div>
+											{#if canOpen}<ObjectActionsMenu
+													bind:open={
+														() => actionsOpenFor === account.id,
+														(next) => (actionsOpenFor = next ? account.id : '')
+													}
+													class="relative z-10 min-h-11 min-w-11 text-muted-foreground sm:min-h-9 sm:min-w-9"
+													label={m.accounts_actions_for({
+														account: accountContextLabel(account, providerEntries)
+													})}
+													entries={accountEntries(account)}
+												/>{/if}
 										</div>
-									{/if}
-									{@render publishingIssue(account)}
-								</article>
+										{#if account.is_active && account.publishing_backend === 'zernio' && !account.zernio_managed && !account.capability_checked_at}
+											<div class="relative z-10 ps-15">
+												<p role="status" class="text-xs text-warning-foreground">
+													{canConnectWorkspace && zernioAdminProvider
+														? m.accounts_zernio_check_connection()
+														: m.accounts_zernio_ask_admin()}
+												</p>
+												{#if canConnectWorkspace && zernioAdminProvider}
+													<Button
+														variant="outline"
+														size="sm"
+														class="mt-2 min-h-11 sm:min-h-9"
+														href="#zernio-settings"
+													>
+														{m.common_reconnect_account()}
+													</Button>
+												{/if}
+											</div>
+										{/if}
+										<div class="relative z-10 ps-15 empty:hidden">
+											{@render publishingIssue(account)}
+										</div>
+									</article>
+								{/snippet}
+								{#if canOpen}
+									<ContextMenu.Root
+										onOpenChange={(next) => (actionsOpenFor = next ? `${account.id}:menu` : '')}
+									>
+										<ContextMenu.Trigger>
+											{#snippet child({ props })}{@render card(props)}{/snippet}
+										</ContextMenu.Trigger>
+										<ContextMenu.Content class="min-w-52">
+											<ObjectMenuEntries kind="context" entries={accountEntries(account)} />
+										</ContextMenu.Content>
+									</ContextMenu.Root>
+								{:else}
+									{@render card({})}
+								{/if}
 							{/each}
 						</div>
+					{/if}
+				</section>
+			{/if}
+
+			{#if showSocialSets && socialSetsQuery.data}
+				<section class="mb-10">
+					<SectionHeader
+						title={m.social_sets_title()}
+						description={m.social_sets_hint()}
+						class="mb-3"
+					>
+						{#snippet actions()}
+							<Button variant="outline" size="sm" onclick={() => openSocialSet('')}>
+								<ThemeIcon role="add" class="size-4" />
+								{m.social_set_new()}
+							</Button>
+						{/snippet}
+					</SectionHeader>
+					{#if socialSets.length}
+						<ul class="-mx-3">
+							{#each socialSets as set (set.id)}
+								{@const members = (set.accounts ?? []).flatMap(
+									(entry) => accounts.find((a) => a.id === entry.social_account_id) ?? []
+								)}
+								<li>
+									<button
+										type="button"
+										data-testid={`social-set-${set.id}`}
+										class="flex min-h-14 w-full min-w-0 items-center gap-4 rounded-lg px-3 text-start outline-none hover:bg-foreground/4 focus-visible:ring-2 focus-visible:ring-ring"
+										onclick={() => openSocialSet(set.id)}
+									>
+										<span class="flex min-w-0 flex-1 items-baseline gap-2">
+											<span class="truncate text-sm font-medium">{set.name}</span>
+											{#if set.is_default}<span class="shrink-0 text-xs text-muted-foreground"
+													>{m.social_set_default()}</span
+												>{/if}
+										</span>
+										<span class="sr-only">{accountCountLabel(members.length)}</span>
+										<span class="isolate flex shrink-0 items-center gap-1.5" aria-hidden="true">
+											{#each members.slice(0, 6) as account, index (account.id)}
+												<SocialAccountAvatar
+													name={accountDisplayName(account)}
+													platform={account.platform}
+													avatarUrl={account.account_avatar_url}
+													class={index > 2 ? 'max-sm:hidden' : ''}
+												/>
+											{/each}
+											{#if members.length > 3}<span
+													class="text-xs text-muted-foreground tabular-nums sm:hidden"
+													>+{members.length - 3}</span
+												>{/if}
+											{#if members.length > 6}<span
+													class="text-xs text-muted-foreground tabular-nums max-sm:hidden"
+													>+{members.length - 6}</span
+												>{/if}
+										</span>
+									</button>
+								</li>
+							{/each}
+						</ul>
 					{/if}
 				</section>
 			{/if}
@@ -1832,27 +2046,21 @@
 
 {#snippet connectSection()}
 	<div>
-		<SectionHeader title={m.accounts_add_channel()} class="mb-4">
-			{#snippet actions()}
-				{#if canEditWorkspace && selectedWorkspaceId}
-					{#key selectedWorkspaceId}
-						<AccountConnectionLinks
-							workspaceID={selectedWorkspaceId}
-							networks={connectionProviderEntries
-								.filter(
-									(p) =>
-										p.zernio_available && p.platform !== 'telegram' && p.platform !== 'whatsapp'
-								)
-								.map((p) => p.platform)}
-						/>
-					{/key}
-				{/if}
-			{/snippet}
-		</SectionHeader>
+		<!-- The connect dialog already carries this title. -->
+		{#if !connectOnly}
+			<SectionHeader title={m.accounts_add_channel()} class="mb-4" />
+		{/if}
 
-		{#if providersLoadError}
+		{#if providersLoadError && providersReady}
+			<AppToast
+				message={providersLoadError}
+				tone="warning"
+				actionLabel={m.common_retry()}
+				onAction={() => void loadProviders()}
+			/>
+		{:else if providersLoadError}
 			<div data-testid="providers-load-error" class="mb-4">
-				<InlineNotice tone={providersReady ? 'warning' : 'error'} message={providersLoadError}>
+				<InlineNotice tone="error" message={providersLoadError}>
 					{#snippet actions()}
 						<Button
 							variant="outline"
@@ -1867,163 +2075,111 @@
 			</div>
 		{/if}
 		{#if lastFailedMessage}
-			<div data-testid="provider-connection-error" class="mb-4">
-				<InlineNotice tone="error" message={lastFailedMessage}>
-					{#snippet actions()}
-						<div class="flex gap-2">
-							{#if lastFailedProvider && providerCanConnect(lastFailedProvider)}
-								<Button size="sm" onclick={() => handleProviderAction(lastFailedProvider!)}>
-									{m.common_retry()}
-								</Button>
-							{:else}
-								<Button
-									variant="outline"
-									size="sm"
-									onclick={() => void loadProviders()}
-									disabled={providersLoading}
-								>
-									{m.common_retry()}
-								</Button>
-							{/if}
-							<Button variant="ghost" size="sm" onclick={clearConnectionFailure}>
-								{m.common_dismiss()}
-							</Button>
-						</div>
-					{/snippet}
-				</InlineNotice>
-			</div>
+			<AppToast
+				message={lastFailedMessage}
+				description={lastFailedSetup?.note}
+				tone={lastFailedSetup ? 'warning' : 'error'}
+				onDismiss={() => (lastFailedMessage = '')}
+				actionLabel={lastFailedSetup
+					? canFixServer
+						? m.accounts_setup_guide()
+						: undefined
+					: lastFailedNeedsPlan
+						? m.common_open_billing()
+						: m.common_retry()}
+				actionHref={lastFailedNeedsPlan ? links.billingHref : undefined}
+				onAction={lastFailedSetup ? openSetupGuide : retryConnection}
+			/>
 		{/if}
 		{#if providersLoading && !providersReady}
 			<PageLoading layout="grid" label={m.common_loading()} items={4} />
 		{:else if providersReady && providerEntries.length > 0}
 			{#if directProviders.length > 0}
 				<div class="@container">
-					<ul class="grid grid-cols-1 gap-2 @2xl:grid-cols-2" data-testid="provider-list">
-						{#each directProviders as provider (providerKey(provider))}
-							<li
-								data-testid={`provider-card-${providerTestID(provider)}`}
-								class="flex min-h-16 items-center gap-2 rounded-lg border bg-card px-2 py-2 transition-colors hover:bg-navigation-hover sm:gap-3 sm:px-3 {providerCanConnect(
-									provider
-								) || provider.platform === 'youtube'
-									? ''
-									: 'opacity-75'}"
-							>
-								{@render providerIcon(provider.platform)}
-								<div class="min-w-0 flex-1">
-									<div class="flex flex-wrap items-center gap-2">
-										<h3 class="text-sm font-medium">
-											{providerTitle(provider)}
-										</h3>
-										{#if isConnectorProvider(provider) || (!provider.zernio_available && (provider.status === 'planned' || !providerReadiness(provider).quiet))}
-											<Badge
-												class="rounded-full px-2 py-0.5 text-xs shadow-none {providerStatusClass(
-													provider
-												)}"
-											>
-												{providerStatusLabel(provider)}
-											</Badge>
-										{/if}
-									</div>
-									{#if isConnectorProvider(provider)}
-										<p class="truncate text-sm text-muted-foreground">
-											{providerDescription(provider)}
-										</p>
-									{/if}
-									{#if !provider.zernio_available && provider.status !== 'planned' && !providerReadiness(provider).quiet}
-										<p
-											data-testid={`provider-readiness-${providerTestID(provider)}`}
-											class="mt-0.5 text-xs leading-5 text-muted-foreground"
-										>
-											{providerReadinessMessage(provider)}
-										</p>
-									{/if}
-								</div>
-								<Button
-									variant={providerCanConnect(provider) ? 'outline' : 'ghost'}
-									class="min-h-11 shrink-0 sm:min-h-9"
-									onclick={() => handleProviderAction(provider)}
-									size="sm"
-									disabled={!providerActionEnabled(provider)}
-								>
-									{#if connectingProviderKey === providerKey(provider)}
-										<ProtectedIcon
-											icon="loading"
-											class="size-4 animate-spin motion-reduce:animate-none"
-										/>
-									{/if}
-									{providerActionLabel(provider)}
-								</Button>
-							</li>
-						{/each}
-					</ul>
+					{#if offeredProviders.popular.length}
+						<ul
+							class="grid grid-cols-1 gap-2 @md:grid-cols-2 @3xl:grid-cols-3"
+							data-testid="provider-list"
+						>
+							{#each offeredProviders.popular as provider (providerKey(provider))}
+								{@render providerTile(provider, true)}
+							{/each}
+						</ul>
+					{/if}
+					{#if offeredProviders.more.length}
+						{#if offeredProviders.popular.length}
+							<h3 class="mt-6 mb-1 text-sm font-medium text-muted-foreground">
+								{m.accounts_more_networks()}
+							</h3>
+						{/if}
+						<ul
+							class="-mx-2 grid grid-cols-1 gap-x-2 @md:grid-cols-2 @3xl:grid-cols-3"
+							data-testid="more-provider-list"
+						>
+							{#each offeredProviders.more as provider (providerKey(provider))}
+								{@render providerTile(provider, false)}
+							{/each}
+						</ul>
+					{/if}
 				</div>
 			{/if}
 			{#if setupRequiredProviders.length > 0}
-				<Disclosure
-					summary={`${m.accounts_provider_admin_required()} · ${setupRequiredProviders.length}`}
-					bind:open={setupRequiredOpen}
-					boxed
-					class="mt-4 bg-muted/10"
+				<section
+					class="mt-6"
+					aria-labelledby="unavailable-networks"
+					data-testid="unavailable-networks"
 				>
-					{#snippet summaryEnd()}
-						<span class="text-xs font-normal text-muted-foreground"
-							>{setupRequiredOpen ? m.common_hide() : m.image_editor_show()}</span
-						>
-					{/snippet}
-					<div class="border-t px-3 py-3">
-						<p class="mb-3 text-xs text-muted-foreground">
-							{viewerIsInstanceAdmin
-								? m.accounts_provider_admin_enable_self()
-								: m.accounts_provider_admin_enable()}
-						</p>
-						<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-							{#each setupRequiredProviders as provider (providerKey(provider))}
-								<div
-									data-testid={`provider-card-${providerTestID(provider)}`}
-									class="flex h-full min-h-28 flex-col rounded-lg border bg-card p-4 {provider.platform ===
-									'youtube'
-										? ''
-										: 'opacity-75'}"
-								>
-									<div class="flex items-start gap-3">
-										{@render providerIcon(provider.platform)}
-										<div class="min-w-0 flex-1">
-											<div class="flex flex-wrap items-center gap-2">
-												<h3 class="text-sm font-medium">
-													{providerTitle(provider)}
-												</h3>
-												<span
-													class="inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium {providerStatusClass(
-														provider
-													)}"
-												>
-													{providerStatusLabel(provider)}
-												</span>
-											</div>
-											<p
-												data-testid={`provider-readiness-${providerTestID(provider)}`}
-												class="mt-1 text-xs leading-5 text-muted-foreground"
-											>
-												{providerReadinessMessage(provider)}
-											</p>
-										</div>
-									</div>
-									<Button
-										class="mt-3 min-h-11 self-end sm:min-h-9"
-										onclick={() => handleProviderAction(provider)}
-										size="sm"
-										disabled={!providerActionEnabled(provider)}
-									>
-										{providerActionLabel(provider)}
-									</Button>
-								</div>
-							{/each}
+					<div class="flex items-start justify-between gap-4">
+						<div class="min-w-0">
+							<h3 id="unavailable-networks" class="text-sm font-medium text-muted-foreground">
+								{m.accounts_unavailable_title()}
+							</h3>
+							{#if canFixServer || askServerOwner}
+								<p class="mt-0.5 text-sm text-muted-foreground">
+									{canFixServer ? m.accounts_unavailable_setup() : m.accounts_unavailable_ask()}
+								</p>
+							{/if}
 						</div>
+						{#if canFixServer}
+							<Button
+								href="/settings?tab=configuration"
+								variant="outline"
+								size="sm"
+								class="min-h-11 shrink-0 sm:min-h-9">{m.accounts_provider_admin_configure()}</Button
+							>
+						{/if}
 					</div>
-				</Disclosure>
+					<ul class="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+						{#each setupRequiredProviders as provider (providerKey(provider))}
+							<li
+								data-testid={`provider-card-${providerTestID(provider)}`}
+								class="flex min-w-0 items-baseline gap-1.5 text-sm"
+							>
+								<span class="min-w-0 break-words">{providerTitle(provider)}</span>
+								{#if provider.status === 'planned'}
+									<span class="text-xs text-muted-foreground">{m.accounts_provider_planned()}</span>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				</section>
 			{/if}
 		{/if}
-		{#if workspace && zernioAdminProvider}
+		{#if !connectOnly && canEditWorkspace && selectedWorkspaceId}
+			<div class="mt-4">
+				{#key selectedWorkspaceId}
+					<AccountConnectionLinks
+						workspaceID={selectedWorkspaceId}
+						networks={connectionProviderEntries
+							.filter(
+								(p) => p.zernio_available && p.platform !== 'telegram' && p.platform !== 'whatsapp'
+							)
+							.map((p) => p.platform)}
+					/>
+				{/key}
+			</div>
+		{/if}
+		{#if !connectOnly && workspace && zernioAdminProvider}
 			<div id="zernio-settings" class="mt-6 scroll-mt-20">
 				{#key workspace.id}
 					<WorkspaceZernioSettings {workspace} />
@@ -2031,6 +2187,70 @@
 			</div>
 		{/if}
 	</div>
+{/snippet}
+
+<!-- The whole tile connects. YouTube's own mark is a link, so the button covers the tile from inside. -->
+{#snippet providerTile(provider: ProviderEntry, popular: boolean)}
+	{@const enabled = providerActionEnabled(provider)}
+	{@const connects = providerCanConnect(provider)}
+	{@const connecting = connectingProviderKey === providerKey(provider)}
+	{@const problem =
+		!provider.zernio_available &&
+		(provider.status === 'planned' || !providerReadiness(provider).quiet)}
+	<li
+		data-testid={`provider-card-${providerTestID(provider)}`}
+		class={[
+			'group/tile relative flex min-w-0 items-center gap-1 rounded-lg pe-3',
+			popular ? 'min-h-16 border bg-card' : 'min-h-14',
+			enabled
+				? 'transition-colors hover:bg-navigation-hover has-[button:active]:bg-muted'
+				: !connecting && 'opacity-75'
+		]}
+	>
+		{@render providerIcon(provider.platform)}
+		<div class="min-w-0 flex-1 py-2">
+			<h3 class="text-sm font-medium">
+				<button
+					type="button"
+					class="block min-h-0! max-w-full min-w-0! truncate text-start outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring"
+					disabled={!enabled}
+					aria-label={connects
+						? m.accounts_oauth_confirm_title({ platform: providerTitle(provider) })
+						: `${providerTitle(provider)}: ${providerActionLabel(provider)}`}
+					onclick={() => handleProviderAction(provider)}
+				>
+					{providerTitle(provider)}
+				</button>
+			</h3>
+			<p
+				data-testid={problem ? `provider-readiness-${providerTestID(provider)}` : undefined}
+				class={['text-xs text-muted-foreground', !problem && 'truncate']}
+			>
+				{#if connecting}
+					{m.common_connecting()}
+				{:else if problem}
+					{provider.status === 'planned'
+						? providerStatusLabel(provider)
+						: providerReadinessMessage(provider)}
+				{:else if isConnectorProvider(provider)}
+					{providerDescription(provider)}
+				{:else}
+					{providerConnectionMethod(provider)}
+				{/if}
+			</p>
+		</div>
+		{#if connecting}
+			<ProtectedIcon
+				icon="loading"
+				class="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none"
+			/>
+		{:else if enabled}
+			<ThemeIcon
+				role={connects ? 'add' : 'refresh'}
+				class="size-4 shrink-0 text-muted-foreground/70 group-hover/tile:text-foreground"
+			/>
+		{/if}
+	</li>
 {/snippet}
 
 {#snippet publishingIssue(account: SocialAccount, details = false)}
@@ -2050,7 +2270,7 @@
 				>{m.common_reconnect_account()}</Button
 			>
 		{:else if providersReady && needsReconnect}
-			<InlineNotice tone="warning" size="compact" message={m.accounts_managed_ask_admin()} />
+			<p role="status" class="text-xs text-warning-foreground">{m.accounts_managed_ask_admin()}</p>
 		{/if}
 	{:else if canEditWorkspace && account.is_active && !isConnectorAccount(account) && account.publishing_backend !== 'zernio'}
 		{@const provider = providerEntries.find(
@@ -2072,7 +2292,8 @@
 
 {#snippet providerIcon(platform: string)}
 	<div class="flex w-14 shrink-0 items-center justify-center">
-		{#if platform === 'youtube'}<YouTubeBrand />{:else}<span
+		{#if platform === 'youtube'}<span class="relative z-10 inline-flex"><YouTubeBrand /></span
+			>{:else}<span
 				class={`flex size-9 items-center justify-center rounded-full ${getPlatformColor(platform)}`}
 				><PlatformIcon
 					{platform}
@@ -2087,10 +2308,23 @@
 <DestructiveConfirmDialog
 	bind:open={accountRemovalDialogOpen}
 	title={accountRemovalTitle()}
-	description={accountRemovalDescription()}
+	description={[
+		accountRemovalAction ? scheduledPostsNote(accountRemovalAction) : '',
+		accountRemovalDescription()
+	]
+		.filter(Boolean)
+		.join(' ')}
 	confirmLabel={accountRemovalConfirmLabel()}
 	onConfirm={confirmAccountRemoval}
-/>
+>
+	{#snippet stage({ armed, pending })}
+		<ConnectStage
+			platform={accountRemovalAction?.account.platform ?? ''}
+			progress={1}
+			broken={armed || pending}
+		/>
+	{/snippet}
+</DestructiveConfirmDialog>
 
 <OAuthConfirmDialog
 	bind:open={oauthConfirmOpen}
@@ -2108,7 +2342,7 @@
 		oauthConfirmOpen = false;
 		void loadProviders();
 	}}
-	canConfigure={viewerIsInstanceAdmin || Boolean($auth.user?.is_admin)}
+	canConfigure={canFixServer}
 />
 
 {#if slackRequest && canConnectWorkspace && $auth.user?.id === slackRequest.identity.userID}
@@ -2122,6 +2356,7 @@
 {/if}
 <CredentialConnectDialog
 	bind:open={compatModalOpen}
+	platform={compatModalProvider}
 	title={compatModalProvider === 'pixelfed'
 		? m.accounts_connect_pixelfed()
 		: m.accounts_connect_mastodon()}
@@ -2156,7 +2391,6 @@
 	bind:instance={fediverseInstance}
 	bind:username={fediverseUsername}
 	bind:password={fediversePassword}
-	bind:channel={fediverseChannel}
 	loading={fediverseLoading}
 	error={fediverseError}
 	channels={fediverseChannels}
@@ -2168,6 +2402,7 @@
 
 <CredentialConnectDialog
 	bind:open={blueskyModalOpen}
+	platform="bluesky"
 	title={m.accounts_connect_bluesky()}
 	description={m.accounts_bluesky_description()}
 	fields={[
@@ -2204,6 +2439,7 @@
 
 <CredentialConnectDialog
 	bind:open={devnullModalOpen}
+	platform="devnull"
 	title={m.accounts_connect_devnull()}
 	description={m.accounts_devnull_description()}
 	fields={[
@@ -2259,6 +2495,7 @@
 
 <CredentialConnectDialog
 	bind:open={discordModalOpen}
+	platform="discord"
 	wide
 	title={m.accounts_connect_discord()}
 	description={m.accounts_discord_description()}
@@ -2298,33 +2535,23 @@
 	{/snippet}
 </CredentialConnectDialog>
 
-<Sheet.Root open={editAccountDialogOpen} onOpenChange={handleEditAccountDialogOpen}>
-	<Sheet.Content
-		side="right"
-		class="w-full! gap-0 overflow-hidden p-0 sm:max-w-lg!"
-		data-testid="account-settings-drawer"
-	>
-		<Sheet.Header class="shrink-0 border-b px-4 py-4 pe-16 text-start sm:px-5">
-			<Sheet.Title>{m.accounts_details()}</Sheet.Title>
-			<Sheet.Description class="sr-only">
-				{m.accounts_details_description()}
-			</Sheet.Description>
-		</Sheet.Header>
+<Panel.Root
+	bind:open={() => editAccountDialogOpen, (next) => !next && resetAccountEditor()}
+	onBeforeClose={() =>
+		accountEditDirty && unsavedChanges ? unsavedChanges.confirmDiscard() : true}
+>
+	<Panel.Content data-testid="account-settings-drawer">
+		<Panel.Header title={m.accounts_details()} />
 		{#if editingAccount}
 			<form
-				class="flex min-h-0 flex-1 flex-col"
+				class="contents"
 				onsubmit={(e) => {
 					e.preventDefault();
 					updateAccountSlug();
 				}}
 			>
-				<div
-					class="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-5"
-					data-testid="account-settings-scroll"
-				>
-					<div
-						class="flex flex-col items-stretch gap-3 rounded-lg border bg-muted/20 p-3 sm:flex-row sm:items-center"
-					>
+				<Panel.Body class="content-start gap-5" data-testid="account-settings-scroll">
+					<div class="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
 						<div class="min-w-0 flex-1">
 							<SocialAccountIdentity
 								name={accountDisplayName(editingAccount)}
@@ -2398,9 +2625,7 @@
 						{/key}
 					{/if}
 					{#if editFeaturesLoading && !editFeaturesReady}
-						<div class="rounded-lg border p-3 text-sm text-muted-foreground">
-							{m.common_loading()}
-						</div>
+						<SectionLoading rows={3} />
 					{:else}
 						{#if editFeaturesError}
 							<InlineNotice
@@ -2460,7 +2685,6 @@
 								<Label for="account-slug">{m.accounts_shortcut()}</Label>
 								<Input
 									id="account-slug"
-									class="min-h-11 sm:min-h-9"
 									bind:value={editAccountSlug}
 									placeholder="main-x"
 									pattern={accountSlugPattern}
@@ -2482,27 +2706,35 @@
 							onDismiss={() => (editAccountError = '')}
 						/>
 					{/if}
-				</div>
-				<Sheet.Footer
-					class="shrink-0 border-t bg-background px-4 py-3 sm:flex-row sm:justify-end sm:px-5"
-					data-testid="account-settings-footer"
-				>
-					<Sheet.Close>
+				</Panel.Body>
+				<Panel.Footer data-testid="account-settings-footer">
+					<Panel.Close>
 						{#snippet child({ props })}
-							<Button {...props} class="min-h-11 sm:min-h-9" variant="outline" type="button">
+							<Button {...props} variant="outline" type="button">
 								{m.common_cancel()}
 							</Button>
 						{/snippet}
-					</Sheet.Close>
+					</Panel.Close>
 					<Button
-						class="min-h-11 sm:min-h-9"
 						type="submit"
 						disabled={editAccountLoading || accountMetadataRefreshing || !editAccountSlug.trim()}
 					>
 						{editAccountLoading ? m.common_saving() : m.accounts_save_details()}
 					</Button>
-				</Sheet.Footer>
+				</Panel.Footer>
 			</form>
 		{/if}
-	</Sheet.Content>
-</Sheet.Root>
+	</Panel.Content>
+</Panel.Root>
+
+{#if showSocialSets}
+	<SocialSetPanel
+		bind:open={socialSetOpen}
+		workspaceId={selectedWorkspaceId}
+		accounts={setAccounts}
+		capabilities={capabilitiesQuery.data?.capabilities ?? []}
+		sets={socialSets}
+		setId={socialSetId}
+		reload={async () => void (await socialSetsQuery.refetch())}
+	/>
+{/if}

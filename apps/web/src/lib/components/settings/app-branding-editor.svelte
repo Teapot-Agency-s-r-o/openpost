@@ -9,12 +9,17 @@
 
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { AppBrandingProfile, AppBrandingSettings } from '@openpost/query-catalog';
+	import {
+		defaultAppBranding,
+		type AppBrandingProfile,
+		type AppBrandingSettings
+	} from '@openpost/query-catalog';
+	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { getOptionalUnsavedChanges } from '#lib/unsaved-changes.svelte.ts';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { Button } from '@openpost/ui/components/button';
-	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import SettingSwitch from '#lib/components/setting-switch.svelte';
 	import { Input } from '@openpost/ui/components/input';
 	import { Label } from '@openpost/ui/components/label';
 	import FileUploadButton from '#lib/components/file-upload-button.svelte';
@@ -62,6 +67,12 @@
 	$effect(() => {
 		unsavedChanges?.set('app-branding', dirty || reading, m.settings_unsaved_changes());
 		return () => unsavedChanges?.clear('app-branding');
+	});
+
+	// The app around the form wears the change until it is saved or left.
+	$effect(() => {
+		appBranding.tryOn(dirty ? (enabled ? preview : defaultAppBranding) : null);
+		return () => appBranding.tryOn(null);
 	});
 
 	function readImage(file: File) {
@@ -134,20 +145,12 @@
 		}}
 	>
 		<fieldset disabled={saving} class="min-w-0 space-y-6">
-			<div class="flex items-start gap-3">
-				<Checkbox
-					id="app-branding-enabled"
-					class="mt-0.5"
-					bind:checked={enabled}
-					aria-describedby="app-branding-enabled-help"
-				/>
-				<div class="min-w-0 space-y-1">
-					<Label for="app-branding-enabled">{m.app_branding_enable()}</Label>
-					<p id="app-branding-enabled-help" class="text-sm text-muted-foreground">
-						{m.app_branding_enable_help()}
-					</p>
-				</div>
-			</div>
+			<SettingSwitch
+				id="app-branding-enabled"
+				label={m.app_branding_enable()}
+				description={m.app_branding_enable_help()}
+				bind:checked={enabled}
+			/>
 
 			<div class="grid gap-6 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-start">
 				<div class="space-y-2">

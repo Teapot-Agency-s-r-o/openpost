@@ -30,7 +30,7 @@ function aliasReferencePattern(fileAliases) {
 
 const imperativeReadAllowlist = [
   {
-    file: "apps/web/src/lib/components/analytics-export-dialog.svelte",
+    file: "apps/web/src/routes/analytics/export-menu.svelte",
     endpoint: "/analytics/export",
     count: 1,
     reason: "user-triggered analytics file download, not render-path state",
@@ -55,10 +55,28 @@ const imperativeReadAllowlist = [
       "event-driven handoff and draft-conflict reload consumed immediately by the editor session",
   },
   {
-    file: "apps/web/src/lib/components/compose-text-post.svelte",
-    endpoint: "/posting-schedules/next-slot",
+    file: "apps/web/src/lib/calendar/schedule-draft.ts",
+    endpoint: "/publications/{id}",
     count: 1,
-    reason: "user-triggered schedule-slot lookup consumed immediately by the composer",
+    reason: "current revision read immediately before Undo takes a post out of the queue",
+  },
+  {
+    file: "apps/web/src/lib/calendar/week-plan.svelte.ts",
+    endpoint: "/publications/{id}",
+    count: 1,
+    reason: "current revision read immediately before Undo takes a planned week back",
+  },
+  {
+    file: "apps/web/src/lib/calendar/slot-offers.svelte.ts",
+    endpoint: "/publications/{id}",
+    count: 1,
+    reason: "the draft just created from an idea, read once for the revision its new time needs",
+  },
+  {
+    file: "apps/web/src/lib/server-connection.svelte.ts",
+    endpoint: "/health",
+    count: 1,
+    reason: "uncached reachability probe that decides whether queries can run at all",
   },
   {
     file: "apps/web/src/lib/media-upload-client.ts",
@@ -77,12 +95,6 @@ const imperativeReadAllowlist = [
     endpoint: "/publication-builds/{id}",
     count: 1,
     reason: "bounded live build-status poll resumed from a persisted operation",
-  },
-  {
-    file: "apps/web/src/lib/post-builder/client.ts",
-    endpoint: "/publication-builds/angles/{id}",
-    count: 1,
-    reason: "bounded planning-run poll with caller-owned cancellation",
   },
   {
     file: "apps/web/src/lib/post-builder/client.ts",

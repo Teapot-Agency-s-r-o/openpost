@@ -20,24 +20,25 @@ export interface RenderExportResult extends ExportPathReport {
 
 export interface RenderedExportArtifact extends ExportPathReport {
 	fileName: string;
+	/** Path in the project's folder; absent when the export was not written there. */
+	relPath?: string;
 	blob: Blob;
+	/** Deletes the file behind `blob`, which cannot be read afterwards. */
+	discard(): Promise<void>;
 	sidecar?: { fileName: string; blob: Blob };
 }
 
-/** Save one completed in-memory artifact exactly once on the main thread. */
+/** Complete an export that was written into its project: captions go next to it. */
 export async function saveRenderedExportArtifact(
 	projectId: string,
-	rendered: RenderedExportArtifact
+	{ relPath, sidecar, discard, ...rendered }: RenderedExportArtifact
 ): Promise<RenderExportResult> {
-	const saved = await saveExportFile(projectId, rendered.fileName, rendered.blob);
-	if (rendered.sidecar) {
-		await saveExportFile(projectId, rendered.sidecar.fileName, rendered.sidecar.blob);
+	try {
+		if (relPath === undefined) throw new Error('The export was not written to its project.');
+		if (sidecar) await saveExportFile(projectId, sidecar.fileName, sidecar.blob);
+		return { ...rendered, relPath };
+	} catch (error) {
+		await discard();
+		throw error;
 	}
-	return {
-		...saved,
-		blob: rendered.blob,
-		renderPath: rendered.renderPath,
-		fallbackReason: rendered.fallbackReason,
-		reencodedSeconds: rendered.reencodedSeconds
-	};
 }

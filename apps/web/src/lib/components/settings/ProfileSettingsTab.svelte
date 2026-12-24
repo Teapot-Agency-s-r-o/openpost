@@ -10,6 +10,7 @@
 	import * as Avatar from '@openpost/ui/components/avatar';
 	import { Button } from '@openpost/ui/components/button';
 	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import SettingSwitch from '#lib/components/setting-switch.svelte';
 	import { Input } from '@openpost/ui/components/input';
 	import { Label } from '@openpost/ui/components/label';
 	import FormField from '#lib/components/form-field.svelte';
@@ -30,6 +31,7 @@
 	import { authQueryAPI } from '#lib/query/auth.ts';
 	import { queryClient } from '#lib/query/client.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
+	import SectionLoading from '#lib/components/section-loading.svelte';
 
 	const publicProfileFields = {
 		display_name: m.settings_display_name,
@@ -473,17 +475,13 @@
 	{:else if publicProfilesAvailable === true}
 		<section class="space-y-3 border-t pt-6">
 			<SectionHeader title={m.common_public_profile()} />
-			<div class="flex flex-wrap items-center justify-between gap-x-2">
-				<div class="flex items-center gap-3">
-					<Checkbox
-						id="profile-public"
-						bind:checked={profilePublic}
-						aria-describedby="profile-public-description"
-					/>
-					<Label for="profile-public" class="min-h-11 text-sm leading-5">
-						{m.settings_public_profile()}
-					</Label>
-				</div>
+			<div>
+				<SettingSwitch
+					id="profile-public"
+					label={m.settings_public_profile()}
+					control={{ 'aria-describedby': 'profile-public-description' }}
+					bind:checked={profilePublic}
+				/>
 				{#if authState.user?.public_profile_enabled && authState.user.username}
 					<a
 						href={resolveAppPath(`/u/${authState.user.username}`)}
@@ -554,9 +552,7 @@
 			{/if}
 		</section>
 	{:else if !publicProfilesError}
-		<p class="text-sm text-muted-foreground" aria-live="polite">
-			{m.common_loading()}
-		</p>
+		<SectionLoading rows={2} />
 	{/if}
 
 	{#if profileError}<InlineNotice tone="error" message={profileError} />{/if}

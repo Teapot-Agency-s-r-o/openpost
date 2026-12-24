@@ -179,7 +179,7 @@
       "category": "Drafts, schedules, publications, and automation",
       "owner": "Managed OpenPost service",
       "purpose": "Draft, adapt, schedule, publish, and automate the customer content and destinations selected by the user.",
-      "includes": "Scratchpad notes, saved links, excerpts and attribution, tentative dates, voice examples and corrections, post and thread text, segments, destination settings, schedules, renditions, prompts, social sets, repost rules, publication state, and provider identifiers for published results.",
+      "includes": "Ideas, saved links, excerpts and attribution, tentative dates, voice examples and corrections, post and thread text, segments, destination settings, schedules, renditions, prompts, social sets, repost rules, publication state, and provider identifiers for published results.",
       "duration": "Until the user deletes the item or its workspace or personal account is deleted. Published-result metadata and failed history have no general age-based purge.",
       "deletion_trigger": "Item deletion where offered, workspace deletion, or completed deletion of the owning personal account and workspace.",
       "exceptions": "Content already sent to a social network remains under that network's controls. Shared-workspace content can remain after the user leaves or transfers ownership.",
@@ -260,13 +260,14 @@
       "category": "Comments, engagement, inbox, messages, and notifications",
       "owner": "Managed OpenPost service",
       "purpose": "Provide opted-in engagement and inbox views, send authorized replies, and notify users about relevant workspace activity.",
-      "includes": "Normalized engagement items, attachments, opted-in conversations and direct messages, sync state, in-app notifications, actions, and delivery preferences.",
-      "duration": "Fetched YouTube comment data, including copied author names in notifications, expires after 22 days and is cleared on disconnect or revocation. Other communication data has no general age-based purge. User notifications remain until the user deletes them or the account is deleted. Normalized engagement, conversation, message, and sync records remain until the related social account, workspace, or account is deleted; provider-deleted engagement remains as a deletion-marked record.",
+      "includes": "Normalized engagement items, the text of replies sent to them, attachments, one-line notes workspace members write about a person who contacted them, opted-in conversations and direct messages, sync state, in-app notifications, actions, and delivery preferences.",
+      "duration": "Fetched YouTube comment data, including copied author names in notifications, expires after 22 days and is cleared on disconnect or revocation. Other communication data has no general age-based purge. User notifications remain until the user deletes them or the account is deleted. Normalized engagement, conversation, message, and sync records remain until the related social account, workspace, or account is deleted; notes about a person remain until a member clears them or the workspace is deleted; provider-deleted engagement remains as a deletion-marked record.",
       "deletion_trigger": "Notification deletion removes selected notifications. Social-account, workspace, or completed account deletion removes related communication records. Provider synchronization can mark an engagement item deleted without removing its stored row.",
       "exceptions": "Disabling inbox collection stops future reads but does not by itself delete records already stored. Page requests read stored data and do not call provider APIs. Provider copies of comments and messages remain under the provider's controls.",
       "evidence": [
         "apps/server/internal/services/engagement/service.go",
         "apps/server/internal/services/messaging/service.go",
+        "apps/server/internal/services/people/note.go",
         "apps/server/internal/services/notifications/service.go",
         "apps/server/internal/models/models.go"
       ]
@@ -308,7 +309,7 @@
       "category": "Support and in-app feedback",
       "owner": "Managed OpenPost service and the disclosed feedback recipient",
       "purpose": "Deliver a user-requested report with the exact optional evidence shown before submission and prevent feedback abuse.",
-      "includes": "User-written report text, optional approved screenshot, allowlisted diagnostics, recipient, delivery status, and a database rate-limit window.",
+      "includes": "User-written report text, the sender's name, email address and workspace name read at delivery, optional approved screenshot, allowlisted diagnostics, recipient, delivery status, and a database rate-limit window.",
       "duration": "The feedback rate-limit window is removed after it is more than 24 hours behind a later accepted submission. Delivered or failed feedback job payloads have no general age-based purge and can remain until account deletion or operator maintenance.",
       "deletion_trigger": "Account deletion removes jobs that contain the user reference when detectable. The operator can delete retained delivery history after support, security, and legal needs end.",
       "exceptions": "The configured feedback recipient receives a separate copy and controls that copy under its own policy. Sensitive-looking values and private paths are sanitized before queueing.",
@@ -352,7 +353,7 @@
       "category": "Product, marketing, documentation, and service telemetry",
       "owner": "Managed OpenPost service and PostHog",
       "purpose": "Measure public-site use, understand product workflows, diagnose failures, and improve the managed service without advertising profiles, cross-site tracking, or session replay.",
-      "includes": "For visitors who allow analytics cookies: first-party identifiers and sessions shared across OpenPost sibling subdomains, country derived before raw IP discard, referrer and approved campaign facts, page views, Web Vitals, selected interactions, and sanitized browser failures. For visitors who continue without analytics cookies: limited personless events with daily server-hashed identity and no geography. Managed product and service telemetry can include opaque user, workspace, publication, rendition, and job identifiers plus release, route-template, status, error type, and sanitized exception context. OpenPost does not send email addresses, names, usernames, post text, media, request bodies, credentials, query strings, raw URLs, or raw IP addresses as telemetry properties. Native app analytics after separate per-server permission includes opaque signed-in identity, known screen templates, selected actions, device and app versions, and sanitized JavaScript stack locations.",
+      "includes": "For visitors who allow analytics cookies: first-party identifiers and sessions shared across OpenPost sibling subdomains, country derived before raw IP discard, referrer and approved campaign facts, page views, Web Vitals, selected interactions, and sanitized browser failures. For visitors who continue without analytics cookies: limited personless events with daily server-hashed identity and no geography. Managed product and service telemetry can include opaque user, workspace, publication, rendition, and job identifiers plus release, route-template, status, error type, chosen plan and billing period, subscription status changes, and sanitized exception context. OpenPost does not send email addresses, names, usernames, post text, media, request bodies, credentials, query strings, raw URLs, or raw IP addresses as telemetry properties. Native app analytics after separate per-server permission includes opaque signed-in identity, known screen templates, selected actions, device and app versions, and sanitized JavaScript stack locations.",
       "duration": "Managed PostHog event data is configured for a maximum 12-month retention window. OpenPost does not keep a separate telemetry copy after PostHog deletes or expires the event data.",
       "deletion_trigger": "Expiry under the managed PostHog retention window, operator deletion of an event or person, a supported account-deletion request for linked identified data, or retirement of the analytics project.",
       "exceptions": "No optional browser telemetry is sent before a choice or after full opt-out. Do Not Track or Global Privacy Control forces full browser opt-out. Persistent analytics is limited to visitors who allow first-party analytics cookies; cookieless mode remains personless and cannot provide reliable multi-day identity, country, or server-side IP bot enrichment. Backend service telemetry is separately disclosed and is not controlled by the browser choice. Autocapture, session replay, heatmaps, surveys, console capture, network timing and bodies, advertising profiles, and cross-site tracking are disabled. Native analytics stays off until allowed on that device and server. It uses a bounded memory queue and clears identity and pending events when consent, server, or actor changes. It excludes location, touch histories, recordings, authored content, and native crash dumps.",
@@ -393,6 +394,81 @@
     }
   ],
   "browser_storage": [
+    {
+      "id": "voice-note-recordings",
+      "technology": "IndexedDB",
+      "owner": "OpenPost dictation",
+      "identifier_kind": "exact",
+      "identifier": "openpost-voice-notes",
+      "purpose": "Keeps a recording you made with Say it until its text is saved, so a reload, a crash or a failed download does not lose it. The sound never leaves the browser.",
+      "scope": "Application origin and browser profile; each recording is kept for one signed-in user and Workspace.",
+      "duration": "Each recording is removed once its text is saved or you discard it, on sign-out, or when site data is cleared.",
+      "necessity": "strictly_necessary",
+      "source_refs": [
+        "apps/web/src/lib/voice-note/recordings.ts",
+        "apps/web/src/lib/voice-note/device-data.ts"
+      ]
+    },
+    {
+      "id": "voice-note-recordings-store",
+      "technology": "IndexedDB",
+      "owner": "OpenPost dictation",
+      "identifier_kind": "exact",
+      "identifier": "recordings",
+      "purpose": "Holds the start time, length and unsaved text of each waiting recording inside the openpost-voice-notes database.",
+      "scope": "Application origin and browser profile; each recording is kept for one signed-in user and Workspace.",
+      "duration": "Removed with the recording.",
+      "necessity": "strictly_necessary",
+      "source_refs": ["apps/web/src/lib/voice-note/recordings.ts"]
+    },
+    {
+      "id": "voice-note-chunks-store",
+      "technology": "IndexedDB",
+      "owner": "OpenPost dictation",
+      "identifier_kind": "exact",
+      "identifier": "chunks",
+      "purpose": "Holds the sound of each waiting recording inside the openpost-voice-notes database.",
+      "scope": "Application origin and browser profile.",
+      "duration": "Removed with the recording.",
+      "necessity": "strictly_necessary",
+      "source_refs": ["apps/web/src/lib/voice-note/recordings.ts"]
+    },
+    {
+      "id": "local-voice-notes-waiting",
+      "technology": "localStorage",
+      "owner": "OpenPost dictation",
+      "identifier_kind": "exact",
+      "identifier": "openpost:voice-notes",
+      "purpose": "Marks that a recording is waiting to become text. It holds no sound or text.",
+      "scope": "Application origin and browser profile.",
+      "duration": "Until no recording waits, on sign-out, or when site data is cleared.",
+      "necessity": "strictly_necessary",
+      "source_refs": ["apps/web/src/lib/voice-note/device-data.ts"]
+    },
+    {
+      "id": "session-search-recent",
+      "technology": "sessionStorage",
+      "owner": "OpenPost search",
+      "identifier_kind": "prefix",
+      "identifier": "openpost:search:",
+      "purpose": "Keeps the last six results you opened from a search, so they are offered again.",
+      "scope": "Application origin and browser tab, separated by signed-in user and Workspace.",
+      "duration": "Until the tab closes or site data is cleared.",
+      "necessity": "strictly_necessary",
+      "source_refs": ["apps/web/src/lib/search/recent-findings.svelte.ts"]
+    },
+    {
+      "id": "session-inbox-unsent",
+      "technology": "sessionStorage",
+      "owner": "OpenPost Inbox",
+      "identifier_kind": "prefix",
+      "identifier": "openpost:inbox:",
+      "purpose": "Keeps replies and notes about a person that you have not sent or saved, so a reload does not lose them.",
+      "scope": "Application origin and browser tab, separated by signed-in user and Workspace.",
+      "duration": "Until they are sent, saved or erased, or the tab closes.",
+      "necessity": "strictly_necessary",
+      "source_refs": ["apps/web/src/routes/inbox/kept-map.svelte.ts"]
+    },
     {
       "id": "local-video-project-outbox",
       "technology": "IndexedDB",
@@ -595,6 +671,33 @@
       "source_refs": ["apps/web/src/lib/stores/sidebar-preferences.svelte.ts"]
     },
     {
+      "id": "local-start-page",
+      "technology": "localStorage",
+      "owner": "OpenPost sidebar preferences",
+      "identifier_kind": "exact",
+      "identifier": "openpost-landing",
+      "purpose": "Keeps the page someone chose to open OpenPost on: a new post, Today or Posts.",
+      "scope": "Application origin and current browser profile.",
+      "duration": "Until the preference is changed or site data is cleared.",
+      "necessity": "functional",
+      "source_refs": [
+        "apps/web/src/app.html",
+        "apps/web/src/lib/stores/sidebar-preferences.svelte.ts"
+      ]
+    },
+    {
+      "id": "local-start-editor-place",
+      "technology": "localStorage",
+      "owner": "OpenPost composer",
+      "identifier_kind": "exact",
+      "identifier": "openpost-start-editor",
+      "purpose": "Remembers where the post editor sits, its text style and its hint, so the text box shown while OpenPost loads is in the same place. It never stores words someone writes.",
+      "scope": "Application origin and current browser profile.",
+      "duration": "Until the next start replaces it or site data is cleared.",
+      "necessity": "functional",
+      "source_refs": ["apps/web/src/app.html", "apps/web/src/lib/start-writing.ts"]
+    },
+    {
       "id": "local-composer-side-preview",
       "technology": "localStorage",
       "owner": "OpenPost composer",
@@ -704,6 +807,30 @@
       "duration": "Removed on confirmation or cancellation. Otherwise replaced at the next sign-in from a link or cleared when the tab closes.",
       "necessity": "strictly_necessary",
       "source_refs": ["apps/web/src/routes/connect/+page.svelte"]
+    },
+    {
+      "id": "session-review-link",
+      "technology": "sessionStorage",
+      "owner": "OpenPost review links",
+      "identifier_kind": "exact",
+      "identifier": "openpost:review-link",
+      "purpose": "Keeps the opened review link and unsent words in the tab, so a reload shows the same posts. The link itself is removed from the address.",
+      "scope": "Application origin in the current browser tab.",
+      "duration": "Removed when the link ends. Otherwise cleared when the tab closes.",
+      "necessity": "strictly_necessary",
+      "source_refs": ["apps/web/src/routes/approve/review-link.ts"]
+    },
+    {
+      "id": "local-review-name",
+      "technology": "localStorage",
+      "owner": "OpenPost review links",
+      "identifier_kind": "exact",
+      "identifier": "openpost:review-name",
+      "purpose": "Remembers the name someone typed when answering through a review link, so they type it once.",
+      "scope": "Application origin.",
+      "duration": "Until site data is cleared or the name is changed.",
+      "necessity": "functional",
+      "source_refs": ["apps/web/src/routes/approve/review-link.ts"]
     },
     {
       "id": "local-oauth-workspace",
@@ -1379,11 +1506,11 @@
       "owner": "OpenPost Video Editor export pipeline",
       "identifier_kind": "exact",
       "identifier": "openpost-export-scratch",
-      "purpose": "Holds a completed or partial local export when the browser cannot keep the encoded result in memory.",
-      "scope": "Application origin and current browser profile; one randomly named file per OPFS-backed export.",
-      "duration": "Aborted outputs are removed when possible. Completed files older than 24 hours are pruned when another export starts; browser eviction or site-data clearing can remove them sooner.",
+      "purpose": "Copies of local exports kept by earlier versions. Exports are now written straight into the project folder.",
+      "scope": "Application origin and current browser profile; no new files are added.",
+      "duration": "Removed when the next export starts; browser eviction or site-data clearing can remove them sooner.",
       "necessity": "strictly_necessary",
-      "source_refs": ["apps/web/src/lib/video-editor/media/render-export.ts"]
+      "source_refs": ["apps/web/src/lib/video-editor/media/export-target.ts"]
     },
     {
       "id": "opfs-video-recorder-scratch",
@@ -1512,6 +1639,54 @@
       "source_refs": ["apps/web/src/lib/components/command-palette/palette-store.svelte.ts"]
     },
     {
+      "id": "local-start-theme",
+      "technology": "localStorage",
+      "owner": "OpenPost app theme",
+      "identifier_kind": "exact",
+      "identifier": "openpost-start-theme",
+      "purpose": "Keeps the workspace's theme colors so a reload opens in them.",
+      "scope": "Application origin for the current browser profile.",
+      "duration": "Until the workspace theme changes or site data is cleared.",
+      "necessity": "functional",
+      "source_refs": ["apps/web/src/lib/themes/start-theme.ts", "apps/web/src/app.html"]
+    },
+    {
+      "id": "session-startup-tries",
+      "technology": "sessionStorage",
+      "owner": "OpenPost app",
+      "identifier_kind": "exact",
+      "identifier": "openpost:startup-tries",
+      "purpose": "Counts the automatic reloads after the app failed to download, so they stop after two.",
+      "scope": "The current browser tab.",
+      "duration": "Until the app starts, or the tab closes.",
+      "necessity": "strictly_necessary",
+      "source_refs": ["apps/web/src/app.html"]
+    },
+    {
+      "id": "local-create-accounts",
+      "technology": "localStorage",
+      "owner": "OpenPost Create",
+      "identifier_kind": "prefix",
+      "identifier": "openpost:create:accounts:",
+      "purpose": "Remembers the accounts you last wrote for in Create.",
+      "scope": "Application origin, separated by signed-in user and workspace.",
+      "duration": "Until you choose other accounts or clear site data.",
+      "necessity": "functional",
+      "source_refs": ["apps/web/src/lib/scratchpad/writer.svelte"]
+    },
+    {
+      "id": "local-workflow-step-panes",
+      "technology": "localStorage",
+      "owner": "OpenPost Automations",
+      "identifier_kind": "exact",
+      "identifier": "openpost-workflow-step-panes",
+      "purpose": "Remembers how wide the input and output of an automation step are.",
+      "scope": "Application origin for the current browser profile.",
+      "duration": "Until you resize them again, or clear site data.",
+      "necessity": "functional",
+      "source_refs": ["apps/web/src/lib/workflows/view-storage.ts"]
+    },
+    {
       "id": "local-publication-view",
       "technology": "localStorage",
       "owner": "OpenPost application navigation",
@@ -1557,7 +1732,7 @@
       "scope": "Application origin, separated by signed-in user and workspace.",
       "duration": "Until you change your preferences or clear site data.",
       "necessity": "functional",
-      "source_refs": ["apps/web/src/lib/scratchpad/week.svelte"]
+      "source_refs": ["apps/web/src/lib/calendar/week-plan.svelte.ts"]
     },
     {
       "id": "session-create-writing",
@@ -1635,16 +1810,16 @@
       ]
     },
     {
-      "id": "session-batch-schedule-recovery",
+      "id": "session-plan-week",
       "technology": "sessionStorage",
-      "owner": "OpenPost draft scheduling",
+      "owner": "OpenPost calendar",
       "identifier_kind": "prefix",
-      "identifier": "openpost:batch-schedule:",
-      "purpose": "Retains reviewed post dates, deselection and confirmation outcomes so partial scheduling can retry the same plan.",
-      "scope": "Application origin and browser tab, separated by signed-in actor, Workspace and selected post IDs.",
-      "duration": "Until the tab closes, the plan is replaced, or site data is cleared.",
+      "identifier": "openpost:plan-week:",
+      "purpose": "Keeps an unfinished Plan my week arrangement while a post in it is opened and fixed.",
+      "scope": "Application origin and browser tab, separated by signed-in actor and Workspace.",
+      "duration": "Until the plan is scheduled or cancelled, the tab closes, or site data is cleared.",
       "necessity": "functional",
-      "source_refs": ["apps/web/src/lib/components/batch-schedule-dialog.svelte"]
+      "source_refs": ["apps/web/src/lib/calendar/week-plan.svelte.ts"]
     },
     {
       "id": "session-x-messaging-authorization",

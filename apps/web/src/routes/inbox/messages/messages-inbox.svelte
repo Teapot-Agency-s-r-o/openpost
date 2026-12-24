@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { appBranding } from '#lib/app-branding.svelte.ts';
-	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import {
 		conversationsQueryOptions,
 		inboxQueryKeys,
@@ -12,7 +11,9 @@
 	import { createInfiniteQuery, type InfiniteData } from '@tanstack/svelte-query';
 	import { tick } from 'svelte';
 	import type { Attachment as SvelteAttachment } from 'svelte/attachments';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page as appPage } from '$app/state';
 	import { inboxSendOperation } from '#lib/inbox-send-operation.ts';
 	import { auth } from '#lib/stores/auth.ts';
 	import { client } from '#lib/api/client.ts';
@@ -25,28 +26,52 @@
 	import { notificationInbox } from '#lib/stores/notifications.svelte.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { getLocaleTag } from '#lib/i18n.ts';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { getPlatformName } from '#lib/utils.ts';
+	import { triageCommand } from '#lib/inbox-triage.ts';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+	import CommunicationsNavigation from '../communications-navigation.svelte';
+	import ConversationHeader from '../conversation-header.svelte';
+	import InboxActions from '../inbox-actions.svelte';
+	import InboxPanes from '../inbox-panes.svelte';
+	import InboxRow from '../inbox-row.svelte';
+	import { KeptMap, keptText } from '../kept-map.svelte.ts';
+	import InboxShortcuts from '../inbox-shortcuts.svelte';
 	import InboxToolbar from '../inbox-toolbar.svelte';
+	import ReplyBar from '../reply-bar.svelte';
+	import ThreadBubble from '../thread-bubble.svelte';
+	import UndoNotice from '../undo-notice.svelte';
 	import InboxUpdates from '#lib/components/inbox-updates.svelte';
 	import PageContainer from '#lib/components/page-container.svelte';
-	import SocialAccountAvatar from '#lib/components/social-account-avatar.svelte';
+	import EmptyPicture from '#lib/components/empty-picture.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import InboxCollectionIssues, {
-		type CollectionIssue
-	} from '#lib/components/inbox-collection-issues.svelte';
-	import { dismissToast, showToast as notify } from '#lib/toast.ts';
+	import type { CollectionIssue } from '#lib/components/inbox-collection-issues.svelte';
+	import { showToast as notify } from '#lib/toast.ts';
 	import { Button } from '@openpost/ui/components/button';
-	import { Textarea } from '@openpost/ui/components/textarea';
-	import { allFeatureEffectiveDisabled, collectiveDisabledReason } from '#lib/feature-disabled.ts';
 	import {
+		accountToReconnect,
+		allFeatureEffectiveDisabled,
+		collectiveDisabledReason
+	} from '#lib/feature-disabled.ts';
+	import {
+		adjustUnread,
 		captureScrollAnchor,
 		fetchKeepingScroll,
+		focusReply,
+		focusReturningRow,
+		focusIsInInbox,
+		focusRow,
+		hasTimestamp,
 		inboxAccounts,
 		accountName,
+		reconnectToReply,
 		inboxRefresh,
+		inboxSelection,
+		inboxUndo,
+		neighbour,
 		initialInboxFilters,
 		type InboxFilters,
 		inboxViewGuard,
@@ -57,8 +82,15 @@
 		type InboxView,
 		type ScrollAnchor
 	} from '../inbox-shared.svelte.ts';
+	import { inboxPerson } from '../people/inbox-person.svelte.ts';
+	import { remembersPeople } from '../people/person-text.ts';
+	import PersonAside from '../people/person-aside.svelte';
+	import PersonDrawer from '../people/person-drawer.svelte';
+	import { personNotes } from '../people/person-notes.svelte.ts';
+	import PersonStrip from '../people/person-strip.svelte';
 	import InboxFeatureDisabled from '../inbox-feature-disabled.svelte';
 	import InboxRetryNotice from '../inbox-retry-notice.svelte';
+	import { formatDateTime } from '#lib/relative-time.ts';
 
 	type Conversation = components['schemas']['Conversation'];
 	type DirectMessage = components['schemas']['DirectMessage'];
@@ -79,22 +111,36 @@
 		return value as { [key: string]: AttachmentJSONValue };
 	}
 
-	let selectedId = $state('');
-	let selectedFallback = $state.raw<Conversation | undefined>();
 	// The page remounts this view for each Workspace, so its state starts clean.
 	const loadedWorkspace = workspaceCtx.currentWorkspace?.id ?? '';
+	// The follow-up view lives in the address, so it survives a reload, like in Public.
+	const FOLLOW_UP_VIEW = 'follow-up';
+	const followUpOnly = $derived(appPage.url.searchParams.get('view') === FOLLOW_UP_VIEW);
 	let appliedMessageScope = '';
 	let appliedMessageData: InfiniteData<MessagePage> | undefined;
 	let messageViewport = $state<HTMLElement>();
-	let conversationCard = $state<HTMLElement>();
 	let atLatestMessage = $state(true);
 	let hasNewMessages = $state(false);
 	let appliedLatestMessageId = '';
 	let updateAnchor: ScrollAnchor | null = null;
-	let sending = $state(false);
-	let sendSequence = 0;
-	let replyBody = $state('');
-	let filters = $state.raw(initialInboxFilters);
+	/** Per conversation, so a slow send never holds up the next one. */
+	const sending = new SvelteSet<string>();
+	const drafts = new KeptMap(loadedWorkspace, 'messages:drafts', keptText, (text) =>
+		Boolean(text.trim())
+	);
+	const sendErrors = new KeptMap(loadedWorkspace, 'messages:not-sent', keptText);
+	/** What was just sent, shown in the thread until the server answers. */
+	const outgoing = new SvelteMap<string, { body: string; at: string }>();
+	const uncertain = new SvelteSet<string>();
+	/** Conversations finished here. They leave the list once they no longer fit the view. */
+	const touched = new SvelteSet<string>();
+	/** Changes on their way to the server. They win over a list that was read before they landed. */
+	const saving = new SvelteMap<string, Partial<Conversation>>();
+	let cleared = $state(0);
+	let shortcutsOpen = $state(false);
+	let mainFilters = $state.raw(initialInboxFilters);
+	// Follow-ups include what was read already.
+	const filters = $derived(followUpOnly ? { ...mainFilters, unreadOnly: false } : mainFilters);
 	const {
 		platform: platformFilter,
 		accountId: accountFilter,
@@ -102,16 +148,15 @@
 		unreadOnly,
 		search
 	} = $derived(filters);
-	let sendUncertain = $state(false);
 	let retryingMessageId = $state('');
 	let collectingHistory = $state(false);
-	let toastId: string | number | undefined;
 	const clock = relativeClock();
 
 	const workspaceId = $derived(workspaceCtx.currentWorkspace?.id ?? '');
-	const querySelectedID = $derived(loadedWorkspace === workspaceId ? selectedId : '');
+	const canEdit = $derived(Boolean(workspaceCtx.currentWorkspace?.can_edit));
 	const conversationFilters = $derived({
 		...(loadedWorkspace === workspaceId ? filters : { ...initialInboxFilters, unreadOnly: false }),
+		followUpOnly,
 		limit: 100
 	});
 	const conversationsQuery = createInfiniteQuery(() =>
@@ -123,10 +168,18 @@
 	const messagingFeatures = $derived(inboxAccountState.features);
 	const viewGuard = inboxViewGuard(() => workspaceId, conversationViewKey);
 	const refreshState = inboxRefresh('messages', viewGuard, showToast);
+	const conversations = $derived(
+		combineConversations(conversationsQuery.data?.pages ?? [])
+			.map((item) => (saving.has(item.id) ? { ...item, ...saving.get(item.id) } : item))
+			.filter((conversation) => !touched.has(conversation.id) || fitsView(conversation))
+	);
+	const selection = inboxSelection('conversation', () => conversations);
+	const selectedId = $derived(selection.id);
+	const querySelectedID = $derived(loadedWorkspace === workspaceId ? selectedId : '');
+	const undo = inboxUndo();
 	const messageQuery = createInfiniteQuery(() =>
 		messagesQueryOptions(inboxQueryAPI, workspaceId, querySelectedID, { limit: 200 })
 	);
-	const conversations = $derived(combineConversations(conversationsQuery.data?.pages ?? []));
 	const messages = $derived(combineMessagePages(messageQuery.data?.pages ?? []));
 	const syncStates = $derived(conversationsQuery.data?.pages[0]?.sync_states ?? []);
 	const platformOptions = $derived(knownPlatforms(conversations, accounts));
@@ -181,16 +234,34 @@
 	const messageNextCursor = $derived(messageQuery.data?.pages.at(-1)?.next_cursor ?? '');
 	const messagePage = $derived(messageQuery.data?.pages[0]);
 	const selected = $derived(
-		messagePage?.conversation ??
-			conversations.find((conversation) => conversation.id === querySelectedID) ??
-			(selectedFallback?.id === querySelectedID ? selectedFallback : undefined)
+		selection.item ??
+			(messagePage?.conversation?.id === querySelectedID ? messagePage?.conversation : undefined)
+	);
+	const people = inboxPerson({
+		workspaceId: () => workspaceId,
+		source: () =>
+			selected?.counterpart_remote_id && remembersPeople(selected.platform)
+				? { conversationId: selected.id }
+				: undefined,
+		open: (moment) => {
+			if (!moment.conversation_id) return false;
+			selection.open(moment.conversation_id);
+			return true;
+		}
+	});
+	const notes = personNotes(loadedWorkspace);
+	const noteLabel = $derived(
+		canEdit && people.person
+			? people.person.note
+				? m.scratchpad_edit()
+				: m.people_note_add()
+			: undefined
+	);
+	const replyWindowEnds = $derived(
+		messagePage?.conversation?.messaging_window_expires_at ?? selected?.messaging_window_expires_at
 	);
 	const replyWindowClosed = $derived(
-		isReplyWindowClosed(
-			messagePage?.reply_window_required,
-			selected?.messaging_window_expires_at,
-			clock.ms
-		)
+		isReplyWindowClosed(messagePage?.reply_window_required, replyWindowEnds, clock.ms)
 	);
 	const collectionIssues = $derived<CollectionIssue[]>(
 		syncStates
@@ -199,17 +270,22 @@
 				const account = inboxAccountState.find(state.social_account_id);
 				return {
 					key: state.id,
+					accountId: state.social_account_id,
 					name: account ? accountName(account) : getPlatformName(state.platform),
 					platform: state.platform,
 					avatarUrl: account?.account_avatar_url,
 					title: state.error_message || m.messages_sync_attention(),
 					action:
 						state.status === 'permission_required'
-							? { label: m.feature_disabled_open_details(), href: '/settings?tab=accounts' }
+							? {
+									label: m.common_reconnect_account(),
+									href: `/settings?tab=accounts&account_id=${encodeURIComponent(state.social_account_id)}`
+								}
 							: { label: m.messaging_refresh(), onclick: refresh, disabled: refreshState.busy }
 				};
 			})
 	);
+	const noAccounts = $derived(Boolean(accountsQuery.data) && accounts.length === 0);
 	const initialLoading = $derived(
 		Boolean(workspaceId) &&
 			((conversationsQuery.isPending && !conversationsQuery.data) ||
@@ -221,8 +297,12 @@
 		accounts.length > 0 && allFeatureEffectiveDisabled(messagingFeatures, 'messaging')
 	);
 	const hasConversationFilters = $derived(
-		Boolean(platformFilter || accountFilter || archived || unreadOnly || search)
+		Boolean(platformFilter || accountFilter || archived || unreadOnly || search || followUpOnly)
 	);
+	const messagingReconnect = $derived.by(() => {
+		const account = accountToReconnect(accounts, messagingFeatures, 'messaging');
+		return account && { id: account.id, message: reconnectToReply(account) };
+	});
 	const messagingReason = $derived(
 		collectiveDisabledReason(messagingFeatures, 'messaging', {
 			includeGeneric: false
@@ -233,8 +313,12 @@
 	);
 	const showMessagingDisabledNotice = $derived(messagingAllDisabled && conversations.length > 0);
 
-	$effect(() => () => {
-		if (toastId !== undefined) dismissToast(toastId);
+	// Keep the queue topped up while it is being cleared.
+	$effect(() => {
+		if (!nextCursor || loadingMore || conversationsQuery.isError) return;
+		const index = conversations.findIndex((conversation) => conversation.id === selectedId);
+		if (conversations.length === 0 || (index >= 0 && index >= conversations.length - 5))
+			void conversationsQuery.fetchNextPage();
 	});
 
 	$effect.pre(() => {
@@ -290,31 +374,27 @@
 		});
 	}
 
-	async function selectConversation(conversation: Conversation) {
-		selectedId = conversation.id;
-		selectedFallback = conversation;
-		replyBody = '';
-		sendUncertain = false;
-		void revealConversationOnPhone();
-		await markConversationRead(conversation);
-	}
-
-	// Phones scroll the document. An open conversation takes one screen below the top bar,
-	// so bring all of it into view, reply box included.
-	async function revealConversationOnPhone() {
-		if (!window.matchMedia('(max-width: 47.999rem)').matches) return;
-		await tick();
-		conversationCard?.scrollIntoView({ block: 'end' });
-	}
-
-	function clearSelectedConversation() {
-		selectedId = '';
-		selectedFallback = undefined;
+	function fitsView(conversation: Conversation) {
+		if (hasTimestamp(conversation.archived_at) !== archived) return false;
+		if (followUpOnly) return hasTimestamp(conversation.follow_up_at);
+		return !unreadOnly || conversation.unread_count > 0;
 	}
 
 	function changeFilters(next: InboxFilters) {
-		filters = next;
-		clearSelectedConversation();
+		mainFilters = followUpOnly ? { ...next, unreadOnly: mainFilters.unreadOnly } : next;
+		touched.clear();
+		selection.close();
+	}
+
+	function selectView(view: 'unread' | 'all' | 'follow-up') {
+		if (view !== 'follow-up') mainFilters = { ...mainFilters, unreadOnly: view === 'unread' };
+		touched.clear();
+		if (followUpOnly === (view === 'follow-up')) return selection.close();
+		const url = new URL(appPage.url.href);
+		if (view === 'follow-up') url.searchParams.set('view', FOLLOW_UP_VIEW);
+		else url.searchParams.delete('view');
+		url.searchParams.delete('conversation');
+		void goto(url, { replace: true, reset: false }).then(() => selection.reset());
 	}
 
 	async function loadOlderMessages() {
@@ -354,98 +434,250 @@
 		return () => observer.disconnect();
 	};
 
-	async function markConversationRead(conversation: Conversation) {
-		if (!workspaceId || !workspaceCtx.currentWorkspace?.can_edit) return;
-		// Read state is shared, but another team member cannot clear this actor's bell.
-		if (
-			!conversation.unread_count &&
-			!notificationInbox.mayHaveUnreadMessage(workspaceId, conversation.id)
-		)
-			return;
-		const view = captureConversationMutationView(conversation.id);
-		const { error: apiError, response } = await client.POST('/messages/{conversation_id}/state', {
-			params: { path: { conversation_id: conversation.id } },
-			body: { workspace_id: view.workspaceID, read: true }
-		});
-		if (!settleQueryMutationSession(view.session, response)) return;
-		if (apiError) {
-			if (conversationMutationTargetIsCurrent(view)) {
-				showToast(m.messages_mark_read_failed(), 'error');
-			}
-			return;
-		}
-		void notificationInbox.reconcileInboxRead(view);
-		const reconciled = await reconcileQueryMutation(queryClient, view.session, {
-			cancel: [{ queryKey: inboxQueryKeys.conversationsRoot(view.workspaceID) }],
-			reconcile: () =>
-				updateConversations(view.queryKey, (items) =>
-					items.map((item) =>
-						item.id === view.conversationID ? { ...item, unread_count: 0 } : item
-					)
-				),
-			invalidate: [
-				{
-					queryKey: inboxQueryKeys.conversationsRoot(view.workspaceID),
-					refetchType: 'none'
-				}
-			]
-		});
-		if (!reconciled || !viewGuard.isCurrent(view)) return;
-		if (selectedFallback?.id === view.conversationID) {
-			selectedFallback = { ...selectedFallback, unread_count: 0 };
-		}
+	type StateChange = { read?: boolean; archived?: boolean; follow_up?: boolean };
+	/** Requests for one conversation run in order, so an undo never overtakes what it undoes. */
+	const requests = new Map<string, Promise<unknown>>();
+
+	function patchFor(conversation: Conversation, state: StateChange): Partial<Conversation> {
+		const patch: Partial<Conversation> = {};
+		if (state.read !== undefined)
+			patch.unread_count = state.read ? 0 : Math.max(1, conversation.unread_count);
+		if (state.archived !== undefined)
+			patch.archived_at = state.archived ? new Date().toISOString() : undefined;
+		if (state.follow_up !== undefined)
+			patch.follow_up_at = state.follow_up
+				? conversation.follow_up_at || new Date().toISOString()
+				: undefined;
+		return patch;
 	}
 
-	async function setArchived(conversation: Conversation) {
-		if (!workspaceId) return;
+	const waits = (conversation: Pick<Conversation, 'unread_count' | 'archived_at'>) =>
+		conversation.unread_count > 0 && !hasTimestamp(conversation.archived_at);
+
+	/** Applies at once, then tells the server. A refusal puts the conversation back as it was. */
+	async function setState(conversation: Conversation, state: StateChange): Promise<boolean> {
+		if (!workspaceId || !canEdit) return false;
 		const view = captureConversationMutationView(conversation.id);
-		const { error: apiError, response } = await client.POST('/messages/{conversation_id}/state', {
-			params: { path: { conversation_id: conversation.id } },
-			body: { workspace_id: view.workspaceID, archived: !conversation.archived_at }
+		const before = {
+			unread_count: conversation.unread_count,
+			archived_at: conversation.archived_at,
+			follow_up_at: conversation.follow_up_at
+		};
+		const patch = patchFor(conversation, state);
+		const counted = Number(waits({ ...before, ...patch })) - Number(waits(before));
+		const patchList = (values: Partial<Conversation>) =>
+			updateConversations(view.queryKey, (items) =>
+				items.map((item) => (item.id === conversation.id ? { ...item, ...values } : item))
+			);
+		const apply = (values: Partial<Conversation>) => {
+			patchList(values);
+			if (selection.id === conversation.id) selection.hold({ ...conversation, ...values });
+		};
+		saving.set(conversation.id, { ...saving.get(conversation.id), ...patch });
+		apply(patch);
+		adjustUnread(view.workspaceID, 'unread_conversations', counted);
+		const affected = { queryKey: inboxQueryKeys.conversationsRoot(view.workspaceID) };
+		const previous = requests.get(conversation.id);
+		const request = (async () => {
+			await previous;
+			await queryClient.cancelQueries(affected);
+			const result = await client
+				.POST('/messages/{conversation_id}/state', {
+					params: { path: { conversation_id: conversation.id } },
+					body: { workspace_id: view.workspaceID, ...state }
+				})
+				.catch(() => undefined);
+			if (result && !settleQueryMutationSession(view.session, result.response)) return false;
+			if (!result || result.error) {
+				if (!viewGuard.isCurrent(view)) return false;
+				apply(before);
+				adjustUnread(view.workspaceID, 'unread_conversations', -counted);
+				showToast(m.engagement_action_failed(), 'error');
+				return false;
+			}
+			if (state.read) void notificationInbox.reconcileInboxRead(view);
+			return reconcileQueryMutation(queryClient, view.session, {
+				reconcile: () => patchList(patch),
+				invalidate: [
+					{ ...affected, refetchType: 'none' },
+					{ queryKey: inboxQueryKeys.summary(view.workspaceID) }
+				]
+			});
+		})();
+		requests.set(conversation.id, request);
+		const done = await request.catch(() => false);
+		if (requests.get(conversation.id) === request) {
+			requests.delete(conversation.id);
+			saving.delete(conversation.id);
+		}
+		return done;
+	}
+
+	/** Changes a conversation, moves on when it is finished with, and offers the way back. */
+	function change(conversation: Conversation, state: StateChange, message: string) {
+		if (!canEdit) return;
+		const reverse: StateChange = {};
+		if (state.read !== undefined) reverse.read = conversation.unread_count === 0;
+		if (state.archived !== undefined) reverse.archived = hasTimestamp(conversation.archived_at);
+		if (state.follow_up !== undefined) reverse.follow_up = hasTimestamp(conversation.follow_up_at);
+		const finished = Boolean(state.read) || state.archived !== undefined;
+		const list = conversations;
+		const changed = { ...conversation, ...patchFor(conversation, state) };
+		touched.add(conversation.id);
+		void setState(conversation, state).then((done) => {
+			if (!done && finished) cleared -= 1;
 		});
-		if (!settleQueryMutationSession(view.session, response)) return;
-		if (apiError) {
-			if (conversationMutationTargetIsCurrent(view)) showToast(m.messages_send_failed(), 'error');
+		if (finished) {
+			cleared += 1;
+			advanceFrom(conversation, list);
+		}
+		undo.offer(message, () => {
+			if (finished) cleared -= 1;
+			const returned = setState(changed, reverse).then(async (done) => {
+				if (done && !conversations.some((entry) => entry.id === conversation.id))
+					await conversationsQuery.refetch();
+			});
+			if (selection.wide || selection.id)
+				selection.open(conversation.id, { ...changed, ...patchFor(changed, reverse) });
+			void focusReturningRow(conversation.id, returned);
+		});
+	}
+
+	function finish(conversation: Conversation) {
+		// Answered already: it only has to leave.
+		if (!conversation.unread_count && !followUpOnly) {
+			touched.add(conversation.id);
+			advanceFrom(conversation, conversations);
 			return;
 		}
-		const reconciled = await reconcileQueryMutation(queryClient, view.session, {
-			cancel: [{ queryKey: inboxQueryKeys.conversationsRoot(view.workspaceID) }],
-			reconcile: () =>
-				updateConversations(view.queryKey, (items) =>
-					items.filter((item) => item.id !== view.conversationID)
-				),
-			invalidate: [
-				{
-					queryKey: inboxQueryKeys.conversationsRoot(view.workspaceID),
-					refetchType: 'none'
-				}
-			]
-		});
-		if (!reconciled || !viewGuard.isCurrent(view)) return;
-		if (selectedId === view.conversationID) {
-			selectedId = '';
-			selectedFallback = undefined;
+		change(
+			conversation,
+			followUpOnly ? { read: true, follow_up: false } : { read: true },
+			m.inbox_done_notice({ name: counterpartLabel(conversation) })
+		);
+	}
+
+	function toggleFollowUp(conversation: Conversation) {
+		const flagged = hasTimestamp(conversation.follow_up_at);
+		change(
+			conversation,
+			{ follow_up: !flagged },
+			flagged ? m.engagement_follow_up_cleared() : m.engagement_follow_up_flagged()
+		);
+	}
+
+	/** The next conversation that still waits, from the list as it was before the change. */
+	function advanceFrom(conversation: Conversation, list: Conversation[]) {
+		if (selection.id !== conversation.id) return;
+		const mixed = !unreadOnly && !archived && !followUpOnly;
+		const next = neighbour(list, conversation.id, (entry) => !mixed || entry.unread_count > 0);
+		const keepFocus = focusIsInInbox();
+		if (next) selection.open(next.id, next);
+		else if (!mixed) selection.close();
+		if (selection.wide && next && keepFocus) void tick().then(() => focusRow(next.id));
+		else if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.blur();
+	}
+
+	function openConversation(id: string, keyboard: boolean) {
+		selection.open(id);
+		// Enter goes into the conversation; Escape comes back to the row.
+		if (keyboard) void tick().then(focusReply);
+	}
+
+	function leaveConversation(id: string) {
+		if (!selection.wide) selection.close();
+		void tick().then(() => focusRow(id));
+	}
+
+	function focusedRow() {
+		return (
+			document.activeElement?.closest('[data-inbox-row]')?.getAttribute('data-inbox-row') ?? ''
+		);
+	}
+
+	function handleTriageKey(event: KeyboardEvent) {
+		const target = event.target;
+		const command = triageCommand(
+			event,
+			(selector) => target instanceof Element && Boolean(target.closest(selector))
+		);
+		if (!command || shortcutsOpen) return;
+		if (command === 'help' || command === 'undo') {
+			event.preventDefault();
+			if (command === 'help') shortcutsOpen = true;
+			else undo.run();
+			return;
 		}
+		if (command === 'next' || command === 'previous') {
+			event.preventDefault();
+			// Beside the list a move opens the conversation; over it, only focus moves.
+			const current = selection.wide || selection.id ? selection.id : focusedRow();
+			const index = conversations.findIndex((entry) => entry.id === current);
+			const step = command === 'next' ? 1 : -1;
+			const next =
+				conversations[
+					index < 0 ? 0 : Math.min(conversations.length - 1, Math.max(0, index + step))
+				];
+			if (!next) return;
+			if (selection.wide || selection.id) selection.open(next.id, next);
+			void tick().then(() => focusRow(next.id));
+			return;
+		}
+		const conversation = selection.id
+			? selected
+			: conversations.find((entry) => entry.id === focusedRow());
+		if (!conversation) return;
+		if (command === 'back') {
+			if (!selection.id) return;
+			event.preventDefault();
+			leaveConversation(conversation.id);
+			return;
+		}
+		event.preventDefault();
+		if (command === 'history') people.toggle();
+		else if (command === 'reply') {
+			selection.open(conversation.id, conversation);
+			void tick().then(focusReply);
+		} else if (command === 'follow-up') toggleFollowUp(conversation);
+		else finish(conversation);
+	}
+
+	/** Why this conversation cannot be answered, or nothing when it can. */
+	function replyBlocked(conversation: Conversation) {
+		if (!canEdit) return m.inbox_reply_role();
+		const accountId = conversation.social_account_id;
+		const features = messagingFeatures.filter((feature) => feature.social_account_id === accountId);
+		if (allFeatureEffectiveDisabled(features, 'messaging')) {
+			const account = inboxAccountState.find(accountId);
+			const reconnect = account && accountToReconnect([account], features, 'messaging');
+			return reconnect ? reconnectToReply(reconnect) : m.messages_feature_disabled_notice();
+		}
+		return replyWindowClosed ? m.messages_window_closed() : undefined;
 	}
 
 	async function sendMessage() {
+		const conversation = selected;
+		const submittedDraft = drafts.get(selectedId) ?? '';
 		if (
-			sending ||
 			!workspaceId ||
-			!selected ||
-			!replyBody.trim() ||
-			replyWindowClosed ||
-			messagingAllDisabled
+			!conversation ||
+			sending.has(conversation.id) ||
+			!submittedDraft.trim() ||
+			replyBlocked(conversation)
 		)
 			return;
 		const identity = auth.captureIdentity();
 		if (!identity) return;
-		const view = captureConversationMutationView(selected.id);
-		const sequence = ++sendSequence;
-		sending = true;
-		sendUncertain = false;
-		const submittedDraft = replyBody;
+		const view = captureConversationMutationView(conversation.id);
+		sending.add(conversation.id);
+		sendErrors.delete(conversation.id);
+		uncertain.delete(conversation.id);
 		const body = submittedDraft.trim();
+		// It moves from the field into the thread at once, and comes back if it did not go out.
+		outgoing.set(conversation.id, { body, at: new Date().toISOString() });
+		drafts.delete(conversation.id);
+		let sent = false;
+		void scrollToLatestMessage(`${workspaceId}:${conversation.id}`);
 		try {
 			const operation = await inboxSendOperation(
 				identity.userID,
@@ -453,10 +685,11 @@
 				view.conversationID,
 				body
 			);
-			if (!conversationMutationTargetIsCurrent(view)) return;
-			const pendingOlderPage = messageQuery.isFetchingNextPage
-				? messageQuery.fetchNextPage({ cancelRefetch: false })
-				: null;
+			if (!viewGuard.isCurrent(view)) return;
+			const pendingOlderPage =
+				selectedId === view.conversationID && messageQuery.isFetchingNextPage
+					? messageQuery.fetchNextPage({ cancelRefetch: false })
+					: null;
 			const {
 				data,
 				error: problem,
@@ -466,14 +699,16 @@
 				body: { workspace_id: view.workspaceID, message: body, client_operation_id: operation.id }
 			});
 			if (!settleQueryMutationSession(view.session, response)) return;
+			sent = !problem && Boolean(data);
 			if (problem || !data) {
-				if (conversationMutationTargetIsCurrent(view)) {
-					sendUncertain = response.status >= 500 || response.status === 408;
-					showToast(
-						sendUncertain
+				if (viewGuard.isCurrent(view)) {
+					const unsure = response.status >= 500 || response.status === 408;
+					if (unsure) uncertain.add(conversation.id);
+					sendErrors.set(
+						conversation.id,
+						unsure
 							? m.messages_send_uncertain()
-							: toUserMessage({ ...problem, status: response.status }, m.messages_send_failed()),
-						'error'
+							: toUserMessage({ ...problem, status: response.status }, m.messages_send_failed())
 					);
 				}
 				return;
@@ -483,26 +718,30 @@
 			const queryKey = inboxQueryKeys.messages(view.workspaceID, view.conversationID, {
 				limit: 200
 			});
-			if (!(await reconcileSentMessage(view, queryKey, data, pendingOlderPage))) return;
+			const listed = await reconcileSentMessage(view, queryKey, data, pendingOlderPage);
+			outgoing.delete(conversation.id);
+			if (!listed) return;
 			await reconcileQueryMutation(queryClient, view.session, {
 				invalidate: [
 					{ queryKey: inboxQueryKeys.conversationsRoot(view.workspaceID), refetchType: 'none' }
 				]
 			});
-			if (conversationMutationTargetIsCurrent(view)) {
-				if (replyBody === submittedDraft) replyBody = '';
-				showToast(
-					data.send_status === 'sent' ? m.messages_sent_status() : m.messages_queued(),
-					'success'
-				);
+			if (!viewGuard.isCurrent(view)) return;
+			// The conversation stays open: a chat often takes more than one message.
+			const current = conversations.find((entry) => entry.id === conversation.id) ?? conversation;
+			if (current.unread_count > 0 && canEdit) {
+				cleared += 1;
+				void setState(current, { read: true });
 			}
 		} catch {
-			if (conversationMutationTargetIsCurrent(view)) {
-				sendUncertain = true;
-				showToast(m.messages_send_uncertain(), 'error');
+			if (viewGuard.isCurrent(view)) {
+				uncertain.add(conversation.id);
+				if (!sent) sendErrors.set(conversation.id, m.messages_send_uncertain());
 			}
 		} finally {
-			if (sequence === sendSequence) sending = false;
+			if (!sent) drafts.set(conversation.id, submittedDraft);
+			outgoing.delete(conversation.id);
+			sending.delete(conversation.id);
 		}
 	}
 
@@ -657,13 +896,8 @@
 		return toUserMessage(cause, m.messages_load_failed());
 	}
 
-	/** One toast at a time, replaced by the next; errors stay until dismissed. */
 	function showToast(message: string, tone: 'success' | 'error') {
-		if (toastId !== undefined) dismissToast(toastId);
-		toastId = notify(message, tone, {
-			closeButton: true,
-			duration: tone === 'error' ? Infinity : undefined
-		});
+		notify(message, tone, { position: 'top-center' });
 	}
 
 	function counterpartLabel(conversation: Conversation) {
@@ -674,15 +908,21 @@
 		);
 	}
 
-	function dateLabel(value: string) {
-		const date = new Date(value);
-		if (Number.isNaN(date.getTime())) return '';
-		return new Intl.DateTimeFormat(getLocaleTag(), {
-			month: 'short',
-			day: 'numeric',
-			hour: 'numeric',
-			minute: '2-digit'
-		}).format(date);
+	function sendStatus(message: DirectMessage, platform: string) {
+		switch (message.send_status) {
+			case 'queued':
+				return m.common_queued();
+			case 'sending':
+				return m.messages_sending_status();
+			case 'sent':
+				return m.messages_sent_status();
+			case 'failed':
+				return m.messages_not_sent();
+			case 'ambiguous':
+				return m.messages_not_confirmed({ platform: getPlatformName(platform) });
+			default:
+				return undefined;
+		}
 	}
 
 	function attachments(message: DirectMessage): Attachment[] {
@@ -723,46 +963,48 @@
 	<title>{m.common_inbox()} · {appBranding.profile.display_name}</title>
 </svelte:head>
 
+<svelte:window onkeydown={handleTriageKey} />
+
+{#snippet navigation()}
+	<CommunicationsNavigation active="messages" />
+{/snippet}
+
+{#snippet tools()}
+	<InboxToolbar
+		searchLabel={m.messages_search()}
+		{accounts}
+		{platformOptions}
+		{filters}
+		onchange={changeFilters}
+		followUp={{ active: followUpOnly, onchange: selectView }}
+	/>
+{/snippet}
+
 <PageContainer
 	title={m.common_inbox()}
-	themeIconRole="communications"
+	{navigation}
+	{tools}
 	loading={initialLoading}
 	loadingLayout="list"
 	loadingItems={6}
+	width="wide"
 	contentLayout="fill"
 	headerActionLayout="inline"
 >
 	{#snippet actions()}
-		<InboxCollectionIssues
+		<InboxActions
 			issues={collectionIssues}
-			description={m.messages_collection_issues_description()}
-		/>
-		<Button
-			variant="outline"
-			size="icon-sm"
-			aria-label={m.messaging_refresh()}
-			onclick={refresh}
-			disabled={refreshState.busy || !workspaceId || messagingAllDisabled}
-			data-testid="messages-refresh"
-		>
-			<ThemeIcon
-				role="refresh"
-				class={refreshState.busy ? 'size-4 animate-spin motion-reduce:animate-none' : 'size-4'}
-			/>
-		</Button>
-	{/snippet}
-
-	{#snippet navigation()}
-		<InboxToolbar
-			active="messages"
-			{accounts}
-			{platformOptions}
-			{filters}
-			onchange={changeFilters}
+			issuesDescription={m.messages_collection_issues_description()}
+			refreshLabel={m.messaging_refresh()}
+			refreshTestId="messages-refresh"
+			refreshing={refreshState.busy}
+			refreshDisabled={!workspaceId || messagingAllDisabled}
+			onrefresh={() => void refresh()}
+			onshortcuts={() => (shortcutsOpen = true)}
 		/>
 	{/snippet}
 
-	<div class="flex min-h-0 flex-1 flex-col gap-5">
+	<div class="flex min-h-0 flex-1 flex-col gap-3">
 		<InboxUpdates
 			{workspaceId}
 			view={querySelectedID ? 'conversation' : 'chats'}
@@ -777,355 +1019,446 @@
 			<InboxFeatureDisabled
 				testId="messages"
 				reason={messagingReason}
+				reconnect={messagingReconnect}
 				notice={m.messages_feature_disabled_notice()}
 			/>
 		{/if}
 
 		{#if error && !messagingAllDisabled}
 			<InboxRetryNotice message={error} onretry={() => void conversationsQuery.refetch()} />
-		{:else if messagingEmptyIsFeatureDisabled}
+		{:else if messagingEmptyIsFeatureDisabled && !selected}
 			<InboxFeatureDisabled
 				testId="messages"
 				reason={messagingReason}
+				reconnect={messagingReconnect}
 				empty={{ title: m.messages_feature_disabled_title(), iconRole: 'inbox' }}
 			/>
-		{:else if conversationsQuery.data && conversations.length === 0 && unreadOnly && !platformFilter && !accountFilter && !archived && !search && accounts.length > 0}
-			<EmptyState
-				themeIconRole="inbox"
-				title={m.common_you_re_all_caught_up()}
-				actionLabel={m.messages_empty_show_all()}
-				onAction={() => changeFilters({ ...filters, unreadOnly: false })}
-				variant="muted"
-			/>
-		{:else if conversationsQuery.data && conversations.length === 0 && hasConversationFilters && accounts.length > 0}
-			<EmptyState
-				themeIconRole="inbox"
-				title={archived ? m.messages_archived_empty_title() : m.messages_filtered_empty_title()}
-				actionLabel={m.common_clear_filters()}
-				onAction={() => changeFilters({ ...initialInboxFilters, unreadOnly: false })}
-				variant="muted"
-			/>
-		{:else if conversationsQuery.data && conversations.length === 0}
-			<EmptyState
-				themeIconRole="inbox"
-				title={m.messages_empty_title()}
-				actionLabel={accounts.length === 0
-					? m.common_connect_an_account()
-					: messagingAllDisabled
-						? undefined
-						: m.messaging_refresh()}
-				actionHref={accounts.length === 0 ? '/settings?tab=accounts' : undefined}
-				onAction={accounts.length === 0 || messagingAllDisabled ? undefined : () => void refresh()}
-				variant="muted"
-			/>
-		{:else}
-			<div
-				bind:this={conversationCard}
-				class={[
-					'min-h-0 flex-1 overflow-hidden rounded-lg border bg-card lg:grid lg:grid-cols-[20rem_minmax(0,1fr)]',
-					selectedId &&
-						'max-md:h-[calc(100dvh-3rem-env(safe-area-inset-top)-var(--mobile-bottom-nav-clearance)-1rem)] max-md:min-h-80 max-md:flex-none max-md:scroll-mb-[calc(var(--mobile-bottom-nav-clearance)+0.5rem)]'
-				]}
-				aria-busy={loading || loadingMore}
+		{:else if conversationsQuery.data && conversations.length === 0 && nextCursor && !pageError}
+			<p class="py-10 text-center text-sm text-muted-foreground" role="status">
+				{m.common_loading()}
+			</p>
+		{:else if conversationsQuery.data && (conversations.length > 0 || selected || (selectedId && !selection.wide))}
+			<InboxPanes
+				wide={selection.wide}
+				open={Boolean(selectedId)}
+				label={m.common_messages()}
+				conversationLabel={selected
+					? m.inbox_conversation_with({ name: counterpartLabel(selected) })
+					: m.common_loading()}
+				busy={loading || loadingMore}
+				aside={people.aside ? personAside : undefined}
 			>
-				<section
-					class={['border-e', selectedId ? 'hidden lg:block' : 'block']}
-					aria-label={m.common_messages()}
-				>
-					<div class="h-full divide-y overflow-y-auto">
+				{#snippet list()}
+					<ul class="md:space-y-0.5 max-md:divide-y">
 						{#each conversations as conversation (conversation.id)}
-							<button
-								type="button"
-								data-unread={conversation.unread_count > 0}
-								class={[
-									'flex min-h-20 w-full gap-3 p-3 text-start transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-									selectedId === conversation.id && 'bg-muted/60'
-								]}
-								onclick={() => void selectConversation(conversation)}
-							>
-								<div class="relative shrink-0">
-									<!-- The counterpart is a person, not a connected account. The platform
-										badge marks the destination of the conversation. -->
-									<SocialAccountAvatar
-										name={counterpartLabel(conversation)}
-										platform={conversation.platform}
-										avatarUrl={conversation.counterpart_avatar_url}
-										size="lg"
-									/>
-								</div>
-								<span class="min-w-0 flex-1">
-									<span class="flex items-center gap-2">
-										<span class="truncate text-sm font-medium"
-											>{counterpartLabel(conversation)}</span
-										>
-										{#if conversation.unread_count > 0}
-											<span
-												class="ms-auto size-2 shrink-0 rounded-full bg-primary"
-												aria-hidden="true"
-											></span>
-										{/if}
-									</span>
-									<span class="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
-										{conversation.last_message_preview}
-									</span>
-								</span>
-							</button>
+							<InboxRow
+								id={conversation.id}
+								name={counterpartLabel(conversation)}
+								platform={conversation.platform}
+								avatarUrl={conversation.counterpart_avatar_url}
+								preview={conversation.last_message_preview || m.messages_no_content()}
+								time={conversation.last_message_at || conversation.created_at}
+								now={clock.ms}
+								unread={conversation.unread_count > 0}
+								mixed={!filters.unreadOnly}
+								followUp={hasTimestamp(conversation.follow_up_at)}
+								notSent={sendErrors.has(conversation.id)}
+								selected={selection.wide && selectedId === conversation.id}
+								onopen={(keyboard) => openConversation(conversation.id, keyboard)}
+								ondone={canEdit && conversation.unread_count > 0
+									? () => finish(conversation)
+									: undefined}
+								onfollowup={canEdit ? () => toggleFollowUp(conversation) : undefined}
+							/>
 						{/each}
-					</div>
-				</section>
-
-				<section
-					class={selectedId
-						? 'flex h-full min-h-0 flex-col'
-						: 'hidden lg:flex lg:items-center lg:justify-center'}
-				>
-					{#if selected}
-						<header class="flex min-h-16 items-center gap-3 border-b px-3 sm:px-4">
+					</ul>
+					{#if pageError}
+						<InboxRetryNotice
+							message={pageError}
+							onretry={() => void conversationsQuery.fetchNextPage()}
+						/>
+					{:else if nextCursor}
+						<div class="flex justify-center py-3">
 							<Button
-								variant="ghost"
-								size="icon"
-								class="lg:hidden"
-								aria-label={m.messages_back()}
-								onclick={() => (selectedId = '')}
+								variant="outline"
+								disabled={loadingMore}
+								onclick={() => void conversationsQuery.fetchNextPage()}
 							>
-								<ThemeIcon role="arrow-left" class="size-4" />
+								{loadingMore ? m.common_loading() : m.messages_load_older_conversations()}
 							</Button>
-							<div class="min-w-0 flex-1">
-								<h2 class="truncate text-sm font-semibold">{counterpartLabel(selected)}</h2>
-								<p class="truncate text-xs text-muted-foreground">{selected.counterpart_handle}</p>
-							</div>
-							<Button
-								variant="ghost"
-								size="icon"
-								aria-label={selected.archived_at ? m.messages_restore() : m.messages_archive()}
-								onclick={() => void setArchived(selected)}
-							>
-								<ThemeIcon role="archive" class="size-4" />
-							</Button>
-						</header>
-
-						<div
-							class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-muted/15 p-3 sm:p-5"
-							aria-busy={loadingMessages || loadingOlderMessages}
-							bind:this={messageViewport}
-							onscroll={trackMessageScroll}
-							data-testid="message-history"
-						>
-							{#if messageError}
-								<InlineNotice tone="error" message={messageError}>
-									{#if messageErrorReference}
-										<p class="mt-1 font-mono text-xs">
-											{m.messages_error_reference({ id: messageErrorReference })}
-										</p>
-									{/if}
-									{#snippet actions()}
-										<Button variant="outline" size="sm" onclick={() => void messageQuery.refetch()}>
-											<ThemeIcon role="refresh" class="me-1.5 size-3.5" />
-											{m.common_retry()}
-										</Button>
-									{/snippet}
-								</InlineNotice>
-							{:else if loadingMessages}
-								<p class="text-sm text-muted-foreground">{m.common_loading()}</p>
-							{:else}
-								{#if messageBackgroundError}
-									<InboxRetryNotice
-										message={messageBackgroundError}
-										onretry={() => void messageQuery.refetch()}
-									/>
-								{/if}
-								{#if messageNextCursor || olderMessageError}
-									<div class="flex flex-col items-center gap-2" {@attach observeOlderMessages}>
-										{#if olderMessageError}
-											<InboxRetryNotice message={olderMessageError} onretry={loadOlderMessages} />
-										{:else}
-											<Button
-												variant="outline"
-												size="sm"
-												disabled={loadingOlderMessages}
-												onclick={loadOlderMessages}
-											>
-												{loadingOlderMessages
-													? m.common_loading()
-													: m.messages_load_older_messages()}
-											</Button>
-										{/if}
-									</div>
-								{/if}
-								{#if !messageNextCursor && messageQuery.data?.pages[0]?.history_available}
-									<div class="flex justify-center">
-										<Button
-											variant="outline"
-											size="sm"
-											onclick={collectHistory}
-											disabled={collectingHistory}
-											>{collectingHistory
-												? m.common_loading()
-												: m.messages_load_older_messages()}</Button
-										>
-									</div>
-								{/if}
-								{#each messages as message (message.id)}
-									{@const messageAttachments = attachments(message)}
-									<div
-										data-message-id={message.id}
-										class={[
-											'flex',
-											message.direction === 'outbound' ? 'justify-end' : 'justify-start'
-										]}
-									>
-										<div
-											class={[
-												'max-w-[85%] rounded-xl px-3 py-2 text-sm shadow-xs sm:max-w-[72%]',
-												message.direction === 'outbound'
-													? 'rounded-ee-sm bg-primary text-primary-foreground'
-													: 'rounded-es-sm border bg-background'
-											]}
-										>
-											{#if message.deleted_at && !message.deleted_at.startsWith('0001-')}<p
-													class="text-sm italic"
-												>
-													{m.engagement_deleted_item()}
-												</p>{:else if message.body}<p class="leading-5 whitespace-pre-wrap">
-													{message.body}
-												</p>{:else if messageAttachments.length === 0}<p class="text-sm italic">
-													{m.messages_no_content()}
-												</p>{/if}
-											{#each messageAttachments as attachment (attachment.url)}
-												<a
-													class="mt-2 block break-all underline"
-													href={attachment.url}
-													target="_blank"
-													rel="noreferrer"
-												>
-													{attachment.name || attachment.type}
-												</a>
-											{/each}
-											<p
-												class={[
-													'mt-1 text-xs',
-													message.direction === 'outbound'
-														? 'text-primary-foreground'
-														: 'text-muted-foreground'
-												]}
-											>
-												{dateLabel(message.remote_created_at || message.created_at)}
-												{#if message.send_status === 'queued'}
-													· {m.common_queued()}{/if}
-												{#if message.send_status === 'failed'}
-													· {m.activity_status_failed()}{/if}
-												{#if message.send_status === 'sent'}· {m.messages_sent_status()}{/if}
-												{#if message.send_status === 'sending'}· {m.messages_sending_status()}{/if}
-											</p>
-											{#if message.send_status === 'failed' && message.error_message}<p
-													class="mt-2 text-sm"
-												>
-													{message.error_message}
-												</p>{/if}
-											{#if message.send_status === 'failed' && !replyWindowClosed}<Button
-													variant="outline"
-													size="sm"
-													onclick={() => void retryMessage(message)}
-													disabled={Boolean(retryingMessageId)}>{m.common_retry()}</Button
-												>{/if}
-										</div>
-									</div>
-								{/each}
-							{/if}
 						</div>
-
-						{#if hasNewMessages}
-							<div class="flex justify-center border-t px-3 py-2">
-								<Button
-									variant="outline"
-									size="sm"
-									onclick={() => void scrollToLatestMessage(`${workspaceId}:${selectedId}`)}
-									>{m.messages_new_messages()}</Button
-								>
-							</div>
-						{/if}
-						{#if !loadingMessages && !messageError}
-							<div class="border-t p-3 sm:p-4" data-testid="conversation-reply-composer">
-								{#if sendUncertain}<InlineNotice
-										tone="warning"
-										message={m.messages_send_uncertain()}
-									/>{/if}
-								{#if sending}<p role="status" class="mb-2 text-xs text-muted-foreground">
-										{m.messages_sending()}
-									</p>{/if}
-								{#if replyWindowClosed}
-									<InlineNotice tone="warning" message={m.messages_window_closed()} />
-								{:else}
-									{#if selected.messaging_window_expires_at}
-										<p class="mb-2 text-xs text-muted-foreground">
-											{m.messages_window_until({
-												date: dateLabel(selected.messaging_window_expires_at)
-											})}
-										</p>
-									{/if}
-									<form
-										class="flex items-end gap-2"
-										onsubmit={(event) => {
-											event.preventDefault();
-											void sendMessage();
-										}}
-									>
-										<Textarea
-											class="min-h-11 resize-none"
-											bind:value={replyBody}
-											placeholder={m.messages_reply_placeholder()}
-											aria-label={m.messages_reply_placeholder()}
-											rows={2}
-											required
-											disabled={messagingAllDisabled}
-											onkeydown={(event) => {
-												if (
-													event.key === 'Enter' &&
-													!event.shiftKey &&
-													!event.isComposing &&
-													!sending &&
-													replyBody.trim() &&
-													!messagingAllDisabled
-												) {
-													event.preventDefault();
-													void sendMessage();
-												}
-											}}
-										/>
-										<Button
-											type="submit"
-											size="icon"
-											class="mb-0.5 shrink-0"
-											disabled={sending || !replyBody.trim() || messagingAllDisabled}
-											aria-label={sendUncertain ? m.common_retry() : m.messages_send()}
-										>
-											<ThemeIcon role="send" class="size-4" />
-										</Button>
-									</form>
-								{/if}
-							</div>
-						{/if}
-					{:else}
-						<EmptyState themeIconRole="inbox" title={m.messages_select_title()} variant="muted" />
 					{/if}
-				</section>
-			</div>
-			{#if pageError}
-				<InboxRetryNotice
-					message={pageError}
-					onretry={() => void conversationsQuery.fetchNextPage()}
+				{/snippet}
+				{#snippet notice()}
+					<UndoNotice message={undo.message} onundo={undo.run} />
+				{/snippet}
+				{#snippet conversation()}
+					{#if selected}
+						{@render thread(selected)}
+					{:else if messageError}
+						<div class="p-4">
+							<InboxRetryNotice
+								message={messageError}
+								onretry={() => void messageQuery.refetch()}
+							/>
+						</div>
+					{/if}
+				{/snippet}
+			</InboxPanes>
+		{:else if conversationsQuery.data}
+			{#if accounts.length > 0 && unreadOnly && !platformFilter && !accountFilter && !archived && !search}
+				<EmptyState
+					themeIconRole="check"
+					title={m.common_you_re_all_caught_up()}
+					description={cleared === 1
+						? m.inbox_cleared_one()
+						: cleared > 1
+							? m.inbox_cleared({ count: cleared })
+							: undefined}
+					actionLabel={m.messages_empty_show_all()}
+					onAction={() => changeFilters({ ...filters, unreadOnly: false })}
+					size="lg"
 				/>
-			{:else if nextCursor}
-				<div class="flex justify-center pt-2">
-					<Button
-						variant="outline"
-						disabled={loadingMore}
-						onclick={() => void conversationsQuery.fetchNextPage()}
-					>
-						{loadingMore ? m.common_loading() : m.messages_load_older_conversations()}
-					</Button>
-				</div>
+			{:else if accounts.length > 0 && followUpOnly && !platformFilter && !accountFilter && !archived && !search}
+				<EmptyState
+					themeIconRole="time"
+					title={m.engagement_follow_up_empty_title()}
+					description={m.messages_follow_up_empty_description()}
+					actionLabel={m.messages_empty_show_all()}
+					onAction={() => selectView('all')}
+					size="lg"
+				/>
+			{:else if accounts.length > 0 && hasConversationFilters}
+				<EmptyState
+					themeIconRole="inbox"
+					title={archived ? m.messages_archived_empty_title() : m.messages_filtered_empty_title()}
+					actionLabel={m.common_clear_filters()}
+					onAction={() => changeFilters({ ...initialInboxFilters, unreadOnly: false })}
+					size="lg"
+				/>
+			{:else if noAccounts}
+				<EmptyState
+					themeIconRole="inbox"
+					title={m.messages_empty_title()}
+					description={m.messages_empty_body()}
+					actionLabel={m.common_connect_an_account()}
+					actionHref="/settings?tab=accounts"
+					size="lg"
+				>
+					{#snippet picture()}<EmptyPicture of="inbox" />{/snippet}
+				</EmptyState>
+			{:else}
+				<EmptyState
+					themeIconRole="inbox"
+					title={m.messages_empty_title()}
+					actionLabel={accounts.length === 0
+						? m.common_connect_an_account()
+						: messagingAllDisabled
+							? undefined
+							: m.messaging_refresh()}
+					actionHref={accounts.length === 0 ? '/settings?tab=accounts' : undefined}
+					onAction={accounts.length === 0 || messagingAllDisabled
+						? undefined
+						: () => void refresh()}
+					size="lg"
+				/>
 			{/if}
+			<div
+				class="fixed inset-x-3 bottom-[calc(var(--mobile-bottom-nav-clearance,0px)+0.75rem)] z-30 mx-auto max-w-sm"
+			>
+				<UndoNotice message={undo.message} onundo={undo.run} />
+			</div>
 		{/if}
 	</div>
 </PageContainer>
+
+{#snippet thread(conversation: Conversation)}
+	{@const issue = collectionIssues.find(
+		(candidate) => candidate.accountId === conversation.social_account_id
+	)}
+	{@const draft = drafts.get(conversation.id) ?? ''}
+	<ConversationHeader
+		name={counterpartLabel(conversation)}
+		handle={conversation.counterpart_handle}
+		platform={conversation.platform}
+		avatarUrl={conversation.counterpart_avatar_url}
+		waiting={conversation.unread_count > 0 ||
+			((unreadOnly || followUpOnly) && !touched.has(conversation.id))}
+		disabled={!canEdit}
+		onback={selection.wide ? undefined : () => leaveConversation(conversation.id)}
+		ondone={() => finish(conversation)}
+		onreopen={() => change(conversation, { read: false }, m.engagement_unread_success())}
+	>
+		{#snippet actions()}
+			{@const flagged = hasTimestamp(conversation.follow_up_at)}
+			{@const followUpLabel = flagged
+				? m.engagement_follow_up_clear()
+				: m.engagement_follow_up_flag()}
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				class="max-md:hidden"
+				aria-label={followUpLabel}
+				aria-keyshortcuts="f"
+				aria-pressed={flagged}
+				title={followUpLabel}
+				disabled={!canEdit}
+				onclick={() => toggleFollowUp(conversation)}
+			>
+				<ThemeIcon role="time" class={flagged ? 'size-4 text-primary' : 'size-4'} />
+			</Button>
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<Button
+							{...props}
+							variant="ghost"
+							size="icon-sm"
+							class="max-md:size-11"
+							aria-label={m.engagement_more_item_actions({
+								author: counterpartLabel(conversation)
+							})}
+						>
+							<ThemeIcon role="more-horizontal" class="size-4" />
+						</Button>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="end" class="w-56">
+					<!-- On a phone the name needs the room; a swipe on the row does this too. -->
+					<DropdownMenu.Item
+						class="md:hidden"
+						disabled={!canEdit}
+						onSelect={() => toggleFollowUp(conversation)}
+					>
+						<ThemeIcon role="time" class="size-4" />{followUpLabel}
+					</DropdownMenu.Item>
+					<DropdownMenu.Item
+						disabled={!canEdit}
+						onSelect={() => {
+							const restoring = hasTimestamp(conversation.archived_at);
+							change(
+								conversation,
+								{ archived: !restoring },
+								restoring ? m.engagement_restored_success() : m.engagement_archived_success()
+							);
+						}}
+					>
+						<ThemeIcon
+							role={hasTimestamp(conversation.archived_at) ? 'inbox' : 'archive'}
+							class="size-4"
+						/>
+						{hasTimestamp(conversation.archived_at) ? m.messages_restore() : m.messages_archive()}
+					</DropdownMenu.Item>
+					{#if noteLabel}
+						<DropdownMenu.Item onSelect={() => people.person && notes.begin(people.person)}>
+							<ThemeIcon role="edit" class="size-4" />{noteLabel}
+						</DropdownMenu.Item>
+					{/if}
+					{#if conversation.unread_count === 0}
+						<DropdownMenu.Item
+							disabled={!canEdit}
+							onSelect={() => change(conversation, { read: false }, m.engagement_unread_success())}
+						>
+							<ThemeIcon role="mail" class="size-4" />{m.engagement_mark_unread()}
+						</DropdownMenu.Item>
+					{/if}
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+		{/snippet}
+	</ConversationHeader>
+	{@render personStrip()}
+
+	<div
+		class="relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3 py-4 md:px-4"
+		aria-busy={loadingMessages || loadingOlderMessages}
+		bind:this={messageViewport}
+		onscroll={trackMessageScroll}
+		data-testid="message-history"
+	>
+		{#if messageError}
+			<InlineNotice tone="error" message={messageError}>
+				{#if messageErrorReference}
+					<p class="mt-1 font-mono text-xs">
+						{m.messages_error_reference({ id: messageErrorReference })}
+					</p>
+				{/if}
+				{#snippet actions()}
+					<Button variant="outline" size="sm" onclick={() => void messageQuery.refetch()}>
+						{m.common_retry()}
+					</Button>
+				{/snippet}
+			</InlineNotice>
+		{:else if !loadingMessages}
+			{#if messageBackgroundError}
+				<InboxRetryNotice
+					message={messageBackgroundError}
+					onretry={() => void messageQuery.refetch()}
+				/>
+			{/if}
+			{#if issue}
+				<InlineNotice tone="warning" size="compact" message={issue.title}>
+					{#snippet actions()}
+						{#if issue.action}
+							<Button
+								href={issue.action.href}
+								onclick={issue.action.onclick}
+								disabled={issue.action.disabled}
+								variant="outline"
+								size="sm">{issue.action.label}</Button
+							>
+						{/if}
+					{/snippet}
+				</InlineNotice>
+			{/if}
+			{#if messageNextCursor || olderMessageError}
+				<div class="flex flex-col items-center gap-2" {@attach observeOlderMessages}>
+					{#if olderMessageError}
+						<InboxRetryNotice message={olderMessageError} onretry={loadOlderMessages} />
+					{:else}
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={loadingOlderMessages}
+							onclick={loadOlderMessages}
+						>
+							{loadingOlderMessages ? m.common_loading() : m.messages_load_older_messages()}
+						</Button>
+					{/if}
+				</div>
+			{:else if messagePage?.history_available}
+				<div class="flex justify-center">
+					<Button variant="ghost" size="sm" onclick={collectHistory} disabled={collectingHistory}
+						>{collectingHistory ? m.common_loading() : m.messages_load_older_messages()}</Button
+					>
+				</div>
+			{/if}
+			<!-- A short chat rests on the reply field, where the eye already is. -->
+			<div class="mt-auto space-y-3">
+				{#each messages as message, index (message.id)}
+					{@const deleted = hasTimestamp(message.deleted_at)}
+					<div data-message-id={message.id}>
+						<ThreadBubble
+							ours={message.direction === 'outbound'}
+							body={deleted ? '' : message.body}
+							placeholder={deleted ? m.engagement_deleted_item() : m.messages_no_content()}
+							attachments={deleted ? [] : attachments(message)}
+							time={message.remote_created_at || message.created_at}
+							now={clock.ms}
+							status={message.send_status === 'sent' && index < messages.length - 1
+								? undefined
+								: sendStatus(message, conversation.platform)}
+							failed={message.send_status === 'failed' || message.send_status === 'ambiguous'}
+							unconfirmed={message.send_status === 'ambiguous'}
+						>
+							{#if message.send_status === 'failed'}
+								<div class="flex max-w-[88%] flex-wrap items-center justify-end gap-2">
+									{#if message.error_message}
+										<p class="text-xs text-destructive">{message.error_message}</p>
+									{/if}
+									{#if !replyWindowClosed}
+										<Button
+											variant="outline"
+											size="sm"
+											onclick={() => void retryMessage(message)}
+											disabled={Boolean(retryingMessageId)}>{m.common_retry()}</Button
+										>
+									{/if}
+								</div>
+							{/if}
+						</ThreadBubble>
+					</div>
+				{/each}
+				{#if outgoing.has(conversation.id)}
+					{@const waiting = outgoing.get(conversation.id)!}
+					<ThreadBubble
+						ours
+						body={waiting.body}
+						time={waiting.at}
+						now={clock.ms}
+						status={m.messages_sending_status()}
+						unconfirmed
+					/>
+				{/if}
+			</div>
+		{:else}
+			<!-- Most threads arrive before this is worth reading. -->
+			<p
+				class="m-auto animate-in text-sm text-muted-foreground fill-mode-backwards [animation-delay:400ms] fade-in"
+				role="status"
+			>
+				{m.common_loading()}
+			</p>
+		{/if}
+	</div>
+
+	<ReplyBar
+		bind:value={() => draft, (value) => drafts.set(conversation.id, value)}
+		placeholder={m.messages_reply_placeholder()}
+		sendLabel={uncertain.has(conversation.id) ? m.common_retry() : m.messages_send()}
+		note={replyWindowEnds
+			? m.messages_window_until({ date: formatDateTime(replyWindowEnds) })
+			: undefined}
+		canSend={Boolean(draft.trim())}
+		sending={sending.has(conversation.id)}
+		error={sendErrors.get(conversation.id)}
+		blocked={replyBlocked(conversation)}
+		enterSends
+		onsend={() => void sendMessage()}
+		onescape={() => leaveConversation(conversation.id)}
+	>
+		{#snippet notice()}
+			{#if hasNewMessages}
+				<div class="absolute inset-x-0 bottom-full mb-3 flex justify-center">
+					<Button
+						variant="outline"
+						size="sm"
+						class="shadow-md"
+						onclick={() => void scrollToLatestMessage(`${workspaceId}:${selectedId}`)}
+						>{m.messages_new_messages()}</Button
+					>
+				</div>
+			{:else if !selection.wide}
+				<div class="absolute inset-x-3 bottom-full mx-auto mb-3 max-w-sm">
+					<UndoNotice message={undo.message} onundo={undo.run} />
+				</div>
+			{/if}
+		{/snippet}
+	</ReplyBar>
+{/snippet}
+
+{#snippet personStrip()}
+	<PersonStrip
+		person={people.person}
+		pending={people.pending}
+		{notes}
+		{canEdit}
+		now={clock.ms}
+		shown={people.shown}
+		onhistory={people.toggle}
+	/>
+{/snippet}
+
+{#snippet personAside()}
+	{#if people.aside}
+		<PersonAside
+			{workspaceId}
+			person={people.aside}
+			current={people.current}
+			leaving={people.leaving}
+			now={clock.ms}
+			onopen={people.openMoment}
+			onclose={people.close}
+		/>
+	{/if}
+{/snippet}
+
+<PersonDrawer
+	{workspaceId}
+	person={people.drawer}
+	current={people.current}
+	now={clock.ms}
+	onopen={people.openMoment}
+	onclose={people.close}
+/>
+
+<InboxShortcuts bind:open={shortcutsOpen} followUp />

@@ -37,6 +37,11 @@ func TestTextLengthBoundariesMatchProviderLimits(t *testing.T) {
 		issues = Validate(ProviderBluesky, models.ContentProfileShortText, overLimit, "", "", nil, nil)
 		require.NotEmpty(t, issues)
 		require.Equal(t, "text_too_long", issues[0].Code)
+		require.Equal(t, "Text is 1 character over the limit of 300", issues[0].Message)
+
+		issues = Validate(ProviderBluesky, models.ContentProfileShortText, strings.Repeat("a", 1500), "", "", nil, nil)
+		require.NotEmpty(t, issues)
+		require.Equal(t, "Text is 1,200 characters over the limit of 300", issues[0].Message)
 	})
 
 	t.Run("Mastodon URL validation", func(t *testing.T) {
@@ -76,8 +81,17 @@ func TestTextLengthBoundariesMatchProviderLimits(t *testing.T) {
 	})
 }
 
+func TestMastodonCountsTheContentWarningWithTheText(t *testing.T) {
+	t.Parallel()
+	settings := map[string]any{"spoiler_text": "spoilers 👨‍👩‍👧‍👦"}
+	issues := Validate(ProviderMastodon, models.ContentProfileShortText, strings.Repeat("a", 490), "", "", nil, settings)
+	requireNoIssueCode(t, issues, "text_too_long")
+	issues = Validate(ProviderMastodon, models.ContentProfileShortText, strings.Repeat("a", 491), "", "", nil, settings)
+	requireIssueCode(t, issues, "text_too_long")
+}
+
 func TestTextLengthKeepsOtherProvidersAtCodePoints(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, 3, providerlimits.TextLength(ProviderMastodon, "日本語"))
-	require.Equal(t, 5, providerlimits.TextLength(ProviderMastodon, "cafe\u0301"))
+	require.Equal(t, 3, providerlimits.TextLength(ProviderLinkedIn, "日本語"))
+	require.Equal(t, 5, providerlimits.TextLength(ProviderLinkedIn, "cafe\u0301"))
 }

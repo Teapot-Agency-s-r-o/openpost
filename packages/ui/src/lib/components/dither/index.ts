@@ -27,9 +27,10 @@ export {
   Sparkline,
   StatCard,
 };
+export { themeFill } from "./dither-context.svelte.js";
 export type { DonutSlice } from "./donut-chart.svelte";
 export type { HeatmapDatum } from "./heatmap.svelte";
 export type { LineSeries } from "./line-chart.svelte";
 export type { RadarSeries } from "./radar-chart.svelte";
 export type { StatDirection } from "./stat-card.svelte";
-export type { Accessor, ChartSeries, ValueFormat } from "./cartesian.js";
+export type { Accessor, ChartContext, ChartSeries, ValueFormat } from "./cartesian.js";

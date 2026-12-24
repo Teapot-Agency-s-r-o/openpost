@@ -152,6 +152,8 @@ export interface CreatePostInput {
   source_url?: string;
   goal?: string;
   audience?: string;
+  /** The failed post this draft corrects. `renditions` may only name destinations that refused it. */
+  corrects_publication_id?: string;
   scheduled_at?: string;
   random_delay_minutes?: number;
   metadata?: Record<string, unknown>;
@@ -351,6 +353,10 @@ export interface Post {
   review_id?: string;
   review_epoch?: number;
   failure_dismissed_at?: string;
+  /** The failed post this one corrects. It never sends to a destination that post already reached. */
+  corrects_publication_id?: string;
+  /** The best result a network has reported, on signed-in list reads. Engagements stand in when there are no views. */
+  headline_metric?: { kind: "views" | "engagements"; value: number };
   scheduled_at?: string;
   actual_run_at?: string;
   created_at: string;
@@ -651,6 +657,8 @@ export interface Workspace {
   can_approve?: boolean;
   review_only_access?: boolean;
   client_reviews_enabled?: boolean;
+  /** True while a Hosted workspace has no plan, so it can be read but not used. */
+  plan_required?: boolean;
   sso_required?: boolean;
   sso_authenticated?: boolean;
   sso_identity_linked?: boolean;
@@ -772,6 +780,19 @@ export interface EngagementPage {
 export interface EngagementDetail {
   item: EngagementItem;
   parents: EngagementItem[] | null;
+  /** Direct answers to the item, oldest first. */
+  replies: EngagementItem[] | null;
+  /** The latest reply that did not go out. Only people who may reply see it. */
+  unresolved_reply?: UnresolvedReply;
+}
+/** A reply the network refused, never received, or never confirmed. */
+export interface UnresolvedReply {
+  job_id: string;
+  body: string;
+  /** An `unconfirmed` reply may already be public. Check there before sending it again. */
+  state: "not_sent" | "unconfirmed";
+  reason: "not_started" | "sign_in" | "rate_limited" | "rejected" | "unknown";
+  attempted_at: string;
 }
 /** Collection state for an Inbox source. */
 export interface EngagementSyncState {

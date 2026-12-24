@@ -307,8 +307,8 @@
 	const displayDays = $derived(viewMode === 'week' ? weekDays : days);
 	const visibleRange = $derived(
 		calendarRequestRange(
-			displayDays[0].date,
-			displayDays[displayDays.length - 1].date,
+			calendarDate(displayDays[0].date),
+			calendarDate(displayDays[displayDays.length - 1].date),
 			viewerTimeZone
 		)
 	);
@@ -1969,12 +1969,7 @@
 			{/if}
 		</span>
 	{/snippet}
-	<PageContainer
-		contentLayout="fill"
-		headerActionLayout="inline"
-		themeIconRole="publications"
-		title={m.common_posts()}
-	>
+	<PageContainer contentLayout="fill" headerActionLayout="inline" title={m.common_posts()}>
 		{#snippet navigation()}
 			<div class="space-y-3">
 				<ClientMemoryBanner
@@ -2658,15 +2653,20 @@
 												{/if}
 											</div>
 
-											<div class={cn('space-y-1', previewsShown ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0')}>
+											<div
+												class={cn(
+													'space-y-1',
+													previewsShown ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0'
+												)}
+											>
 												{#each dayItems.slice(0, visibleLimit) as item (item.key)}
 													{#if previewsShown}
 														<button
 															type="button"
 															draggable={item.movable}
 															data-calendar-item
-																data-calendar-tentative={item.tentative ? '' : undefined}
-																title={item.tentative ? tentativeTitle(item) : undefined}
+															data-calendar-tentative={item.tentative ? '' : undefined}
+															title={item.tentative ? tentativeTitle(item) : undefined}
 															data-status={item.overview}
 															data-testid="calendar-card"
 															data-highlighted={highlightId === item.id ? item.id : undefined}
@@ -2684,15 +2684,20 @@
 															onclick={() => openItem(item)}
 														>
 															<!-- A drag starts from a child: a press on the bare button padding or gap never does. -->
-<span class="relative flex w-full min-w-0 flex-col gap-1 select-none">{@render previewCard(item)}<span class="absolute inset-0" aria-hidden="true"></span></span>
+															<span class="relative flex w-full min-w-0 flex-col gap-1 select-none"
+																>{@render previewCard(item)}<span
+																	class="absolute inset-0"
+																	aria-hidden="true"
+																></span></span
+															>
 														</button>
 													{:else}
 														<button
 															type="button"
 															draggable={item.movable}
 															data-calendar-item
-																data-calendar-tentative={item.tentative ? '' : undefined}
-																title={item.tentative ? tentativeTitle(item) : undefined}
+															data-calendar-tentative={item.tentative ? '' : undefined}
+															title={item.tentative ? tentativeTitle(item) : undefined}
 															data-status={item.overview}
 															data-testid="calendar-row"
 															data-highlighted={highlightId === item.id ? item.id : undefined}
@@ -2740,7 +2745,9 @@
 														date: formatAgendaDate(day.date)
 													})}
 													onclick={() => openMonthDay(day)}
-													>{m.scratchpad_more_day({ count: dayItems.length - visibleLimit })}</button
+													>{m.scratchpad_more_day({
+														count: dayItems.length - visibleLimit
+													})}</button
 												>
 											{/if}
 										</div>
@@ -2794,8 +2801,8 @@
 													type="button"
 													draggable={item.movable}
 													data-calendar-item
-																data-calendar-tentative={item.tentative ? '' : undefined}
-																title={item.tentative ? tentativeTitle(item) : undefined}
+													data-calendar-tentative={item.tentative ? '' : undefined}
+													title={item.tentative ? tentativeTitle(item) : undefined}
 													data-status={item.overview}
 													data-testid="calendar-card"
 													data-highlighted={highlightId === item.id ? item.id : undefined}
@@ -2813,7 +2820,12 @@
 													onclick={() => openItem(item)}
 												>
 													<!-- A drag starts from a child: a press on the bare button padding or gap never does. -->
-<span class="relative flex w-full min-w-0 flex-col gap-1.5 select-none">{@render previewCard(item, true)}<span class="absolute inset-0" aria-hidden="true"></span></span>
+													<span class="relative flex w-full min-w-0 flex-col gap-1.5 select-none"
+														>{@render previewCard(item, true)}<span
+															class="absolute inset-0"
+															aria-hidden="true"
+														></span></span
+													>
 												</button>
 											{/each}
 										</div>
@@ -2933,7 +2945,9 @@
 																	reschedulingKey === item.key && 'pointer-events-none opacity-60'
 																)}
 																style:top={`calc(${hourItems.length > 1 ? index * 50 : Math.min(50, (timeParts(item.occursAt).minute / 60) * 100)}% + 0.125rem)`}
-																style:height={hourItems.length > 1 ? 'calc(50% - 0.25rem)' : undefined}
+																style:height={hourItems.length > 1
+																	? 'calc(50% - 0.25rem)'
+																	: undefined}
 																style:min-height={hourItems.length > 1 ? '0' : '2.25rem'}
 																title={`${formatTime(item.occursAt)} · ${itemCardLabel(item)}`}
 																aria-label={itemCardLabel(item)}

@@ -28,16 +28,44 @@ type ConversationQuery struct {
 	AccountID   string
 	Search      string
 	UnreadOnly  bool
-	Archived    bool
-	Limit       int
-	Offset      int
-	Cursor      *ConversationCursor
+	// FollowUpOnly keeps conversations set aside for later; Archived still applies.
+	FollowUpOnly bool
+	Archived     bool
+	Limit        int
+	Offset       int
+	Cursor       *ConversationCursor
 }
 
 type ConversationPage struct {
 	Items      []models.Conversation
 	Total      int
 	NextCursor *ConversationCursor
+}
+
+// filter keeps the conversations the query asks for.
+func (q ConversationQuery) filter(query *bun.SelectQuery) *bun.SelectQuery {
+	query = query.Where("workspace_id = ?", q.WorkspaceID)
+	if q.Platform != "" {
+		query = query.Where("platform = ?", q.Platform)
+	}
+	if q.AccountID != "" {
+		query = query.Where("social_account_id = ?", q.AccountID)
+	}
+	if search := strings.TrimSpace(q.Search); search != "" {
+		matches, args := textsearch.Person(textsearch.ConversationText, search, "counterpart_name", "counterpart_handle")
+		query = query.Where("("+matches+" OR EXISTS (SELECT 1 FROM direct_messages AS searched WHERE searched.conversation_id = conversation.id AND searched.deleted_at IS NULL AND "+textsearch.Matches("searched.body")+"))",
+			append(args, search)...)
+	}
+	if q.UnreadOnly {
+		query = query.Where("unread_count > 0")
+	}
+	if q.FollowUpOnly {
+		query = query.Where("follow_up_at IS NOT NULL")
+	}
+	if q.Archived {
+		return query.Where("archived_at IS NOT NULL")
+	}
+	return query.Where("archived_at IS NULL")
 }
 
 func (s *Service) ListConversations(ctx context.Context, actor Actor, input ConversationQuery) (ConversationPage, error) {
@@ -48,34 +76,12 @@ func (s *Service) ListConversations(ctx context.Context, actor Actor, input Conv
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	base := func(query *bun.SelectQuery) *bun.SelectQuery {
-		query = query.Where("workspace_id = ?", input.WorkspaceID)
-		if input.Platform != "" {
-			query = query.Where("platform = ?", input.Platform)
-		}
-		if input.AccountID != "" {
-			query = query.Where("social_account_id = ?", input.AccountID)
-		}
-		if search := strings.TrimSpace(input.Search); search != "" {
-			pattern := textsearch.ContainsPattern(search)
-			query = query.Where("("+textsearch.Contains("counterpart_name")+" OR "+textsearch.Contains("counterpart_handle")+" OR "+textsearch.Matches("last_message_preview")+
-				" OR EXISTS (SELECT 1 FROM direct_messages AS searched WHERE searched.conversation_id = conversation.id AND searched.deleted_at IS NULL AND "+textsearch.Matches("searched.body")+"))",
-				pattern, pattern, search, search)
-		}
-		if input.UnreadOnly {
-			query = query.Where("unread_count > 0")
-		}
-		if input.Archived {
-			return query.Where("archived_at IS NOT NULL")
-		}
-		return query.Where("archived_at IS NULL")
-	}
-	total, err := base(s.db.NewSelect().Model((*models.Conversation)(nil))).Count(ctx)
+	total, err := input.filter(s.db.NewSelect().Model((*models.Conversation)(nil))).Count(ctx)
 	if err != nil {
 		return ConversationPage{}, err
 	}
 	items := []models.Conversation{}
-	query := base(s.db.NewSelect().Model(&items))
+	query := input.filter(s.db.NewSelect().Model(&items))
 	if input.Cursor != nil {
 		query = query.Where(
 			"(COALESCE(last_message_at, created_at) < ? OR (COALESCE(last_message_at, created_at) = ? AND id < ?))",
@@ -193,7 +199,37 @@ func (s *Service) ListSyncStates(ctx context.Context, actor Actor, workspaceID s
 	return s.states.list(ctx, workspaceID)
 }
 
-func (s *Service) SetConversationState(ctx context.Context, actor Actor, workspaceID, conversationID string, read, archived *bool) error {
+// ConversationState changes only the fields that are set.
+type ConversationState struct {
+	Read, Archived, FollowUp *bool
+}
+
+func (change ConversationState) apply(query *bun.UpdateQuery, now time.Time) *bun.UpdateQuery {
+	if change.Read != nil {
+		if *change.Read {
+			query = query.Set("read_at=?", now).Set("unread_count=0")
+		} else {
+			query = query.Set("read_at=NULL").Set("unread_count=CASE WHEN unread_count=0 THEN 1 ELSE unread_count END")
+		}
+	}
+	if change.Archived != nil {
+		if *change.Archived {
+			query = query.Set("archived_at=?", now)
+		} else {
+			query = query.Set("archived_at=NULL")
+		}
+	}
+	if change.FollowUp != nil {
+		if *change.FollowUp {
+			query = query.Set("follow_up_at=COALESCE(follow_up_at, ?)", now)
+		} else {
+			query = query.Set("follow_up_at=NULL")
+		}
+	}
+	return query
+}
+
+func (s *Service) SetConversationState(ctx context.Context, actor Actor, workspaceID, conversationID string, change ConversationState) error {
 	if err := s.authorize(ctx, workspaceID, actor, workspaceaccess.LevelEdit); err != nil {
 		return err
 	}
@@ -210,21 +246,7 @@ func (s *Service) SetConversationState(ctx context.Context, actor Actor, workspa
 		}
 		query := tx.NewUpdate().Model((*models.Conversation)(nil)).Where("id=? AND workspace_id=?", conversationID, workspaceID)
 		now := s.now()
-		if read != nil {
-			if *read {
-				query = query.Set("read_at=?", now).Set("unread_count=0")
-			} else {
-				query = query.Set("read_at=NULL").Set("unread_count=CASE WHEN unread_count=0 THEN 1 ELSE unread_count END")
-			}
-		}
-		if archived != nil {
-			if *archived {
-				query = query.Set("archived_at=?", now)
-			} else {
-				query = query.Set("archived_at=NULL")
-			}
-		}
-		result, err := query.Set("updated_at=?", now).Exec(txCtx)
+		result, err := change.apply(query, now).Set("updated_at=?", now).Exec(txCtx)
 		if err != nil {
 			return err
 		}
@@ -238,7 +260,7 @@ func (s *Service) SetConversationState(ctx context.Context, actor Actor, workspa
 		if err := inboxchanges.Append(txCtx, tx, workspaceID, inboxchanges.Change{Kind: "conversation", ConversationID: conversationID}); err != nil {
 			return err
 		}
-		if read != nil && *read {
+		if change.Read != nil && *change.Read {
 			return notifications.MarkConversationRead(txCtx, tx, actor.UserID, workspaceID, conversationID)
 		}
 		return nil

@@ -136,6 +136,7 @@
 					<Label for="created-account-password">{m.common_password()}</Label>
 					<Input
 						id="created-account-password"
+						data-feedback-redact
 						value={created.password}
 						readonly
 						class="font-mono text-sm"
@@ -145,10 +146,10 @@
 					<InlineNotice tone="error" message={error} />
 				{/if}
 			</div>
-			<Dialog.Footer class="gap-2 sm:gap-0">
+			<Dialog.Footer>
 				<Button variant="outline" onclick={copyCredentials}>
 					{#if copied}
-						<ThemeIcon role="check" class="text-emerald-600 dark:text-emerald-400" />
+						<ThemeIcon role="check" class="text-success" />
 						{m.common_copied()}
 					{:else}
 						<ThemeIcon role="copy" />
@@ -227,7 +228,7 @@
 					<InlineNotice tone="error" message={error} />
 				{/if}
 
-				<Dialog.Footer class="gap-2 sm:gap-0">
+				<Dialog.Footer>
 					<Button
 						type="button"
 						variant="outline"

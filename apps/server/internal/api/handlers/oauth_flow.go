@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -107,7 +108,41 @@ func (h *OAuthHandler) requireProviderConnection(
 		"configuration", string(decision.Facts.Configuration),
 		"blockers", readinessBlockerCodes(decision.Blockers),
 	)
+	if needsServerSetup(decision.State) {
+		return providerSetupProblem()
+	}
 	return huma.Error409Conflict((&providerreadiness.NotReadyError{Decision: decision}).Error())
+}
+
+// needsServerSetup reports whether only the people who run this server can
+// make the provider connectable.
+func needsServerSetup(state providerreadiness.EffectiveState) bool {
+	switch state {
+	case providerreadiness.EffectiveStateNeedsConfiguration,
+		providerreadiness.EffectiveStateDisabled,
+		providerreadiness.EffectiveStateApprovalRequired,
+		providerreadiness.EffectiveStateTrialOnly:
+		return true
+	default:
+		return false
+	}
+}
+
+func providerSetupProblem() error {
+	return newProblem(http.StatusConflict, problemProviderSetupRequired,
+		"This network is not set up on this server. The people who run the server can turn it on.")
+}
+
+// missingProviderProblem separates a known network without credentials here
+// from a platform OpenPost does not have.
+func (h *OAuthHandler) missingProviderProblem(ctx context.Context, provider, mode string, cause error) error {
+	if h.readiness != nil {
+		decision := h.readiness.DecideConnection(ctx, provider, mode, providerreadiness.ExecutionIntentProduction)
+		if needsServerSetup(decision.State) {
+			return providerSetupProblem()
+		}
+	}
+	return huma.Error400BadRequest(cause.Error())
 }
 
 func (h *OAuthHandler) GetAuthURL(api huma.API) {
@@ -158,7 +193,7 @@ func (h *OAuthHandler) authURLProvider(
 		return nil, "", huma.Error400BadRequest("connection_mode is only supported for Instagram")
 	}
 	if input.Platform == "instagram" {
-		return h.instagramAuthURLProvider(input)
+		return h.instagramAuthURLProvider(ctx, input)
 	}
 	if isCompatOAuthProvider(input.Platform) {
 		if input.ServerName == "" && input.InstanceURL == "" {
@@ -172,7 +207,7 @@ func (h *OAuthHandler) authURLProvider(
 	}
 	adapter, err := h.getProvider(input.Platform, input.ServerName)
 	if err != nil {
-		return nil, "", huma.Error400BadRequest(err.Error())
+		return nil, "", h.missingProviderProblem(ctx, input.Platform, "", err)
 	}
 	if input.Platform == "discord" {
 		return adapter, platform.ConnectionModeBot, nil
@@ -180,7 +215,7 @@ func (h *OAuthHandler) authURLProvider(
 	return adapter, "", nil
 }
 
-func (h *OAuthHandler) instagramAuthURLProvider(input *GetAuthURLInput) (platform.Adapter, string, error) {
+func (h *OAuthHandler) instagramAuthURLProvider(ctx context.Context, input *GetAuthURLInput) (platform.Adapter, string, error) {
 	if input.ConnectionMode != "" && input.ConnectionMode != platform.ConnectionModeOAuth && input.ConnectionMode != platform.ConnectionModeInstagramLogin {
 		return nil, "", huma.Error400BadRequest("unsupported Instagram connection mode")
 	}
@@ -190,7 +225,7 @@ func (h *OAuthHandler) instagramAuthURLProvider(input *GetAuthURLInput) (platfor
 	}
 	adapter, err := h.getProvider(input.Platform, mode)
 	if err != nil {
-		return nil, "", huma.Error400BadRequest(err.Error())
+		return nil, "", h.missingProviderProblem(ctx, input.Platform, mode, err)
 	}
 	return adapter, mode, nil
 }
@@ -254,7 +289,11 @@ func (h *OAuthHandler) generateXAuthURL(
 	authURL, err := xAdapter.GenerateAuthURLWithIntent(userID, input.WorkspaceID, string(intent))
 	if err != nil {
 		log.Printf("[X OAuth] auth url generation failed: %v", err)
-		return nil, huma.Error400BadRequest("X authorization could not be started")
+		if errors.Is(err, platform.ErrAppRefused) {
+			return nil, newProblem(http.StatusConflict, problemProviderAppRefused,
+				"X refused this server's app. The people who run the server need to check its keys and callback address.")
+		}
+		return nil, huma.Error400BadRequest("X did not start the sign-in. Try again in a moment.")
 	}
 	resp := &GetAuthURLOutput{}
 	resp.Body.URL = authURL
@@ -326,18 +365,18 @@ func (h *OAuthHandler) finishOAuthCallback(ctx context.Context, input *OAuthCall
 	if err := h.requireProviderConnectionCompletion(
 		ctx, input.Platform, session.instanceRef, session.executionIntent, session.userID,
 	); err != nil {
-		return h.redirectWithOAuthFailure(input.Platform, "connection_unavailable", err, session.workspaceID)
+		return h.redirectWithOAuthFailure(ctx, input.Platform, "connection_unavailable", err, session.workspaceID)
 	}
 
 	tokenResp, err := session.adapter.ExchangeCode(ctx, input.Code, session.extra)
 	if err != nil {
-		return h.redirectWithOAuthFailure(input.Platform, "token_exchange_failed", err, session.workspaceID)
+		return h.redirectWithOAuthFailure(ctx, input.Platform, "token_exchange_failed", err, session.workspaceID)
 	}
 
 	if err := h.requireProviderConnectionCompletion(
 		ctx, input.Platform, session.instanceRef, session.executionIntent, session.userID,
 	); err != nil {
-		return h.redirectWithOAuthFailure(input.Platform, "connection_unavailable", err, session.workspaceID)
+		return h.redirectWithOAuthFailure(ctx, input.Platform, "connection_unavailable", err, session.workspaceID)
 	}
 
 	if selector, ok := session.adapter.(platform.AccountSelectionAdapter); ok && (input.Platform != "instagram" || session.instanceRef != platform.ConnectionModeInstagramLogin) {
@@ -358,7 +397,7 @@ func (h *OAuthHandler) finishOAuthCallback(ctx context.Context, input *OAuthCall
 
 	profile, err := session.adapter.GetProfile(ctx, tokenResp.AccessToken)
 	if err != nil {
-		return h.redirectWithOAuthFailure(input.Platform, "profile_fetch_failed", err, session.workspaceID)
+		return h.redirectWithOAuthFailure(ctx, input.Platform, "profile_fetch_failed", err, session.workspaceID)
 	}
 
 	return h.saveAccountAndRedirect(
@@ -371,18 +410,18 @@ func (h *OAuthHandler) oauthCallbackDenialResponse(ctx context.Context, input *O
 	if input.Platform == "x" && input.Denied != "" {
 		input.OAuthToken = input.Denied
 		workspaceID := h.callbackErrorWorkspace(ctx, input)
-		return h.redirectWithOAuthFeedback("cancelled", "", workspaceID)
+		return h.redirectWithOAuthCancelled(ctx, input.Platform, workspaceID)
 	}
 	if input.Error != "" {
 		workspaceID := h.callbackErrorWorkspace(ctx, input)
 		if strings.EqualFold(input.Error, "access_denied") || strings.EqualFold(input.Error, "cancelled") {
-			return h.redirectWithOAuthFeedback("cancelled", "", workspaceID)
+			return h.redirectWithOAuthCancelled(ctx, input.Platform, workspaceID)
 		}
-		return h.redirectWithOAuthFailure(input.Platform, "authorization_failed", nil, workspaceID)
+		return h.redirectWithOAuthFailure(ctx, input.Platform, "authorization_failed", nil, workspaceID)
 	}
 
 	if input.Code == "" && input.OAuthToken == "" {
-		return h.redirectWithOAuthFailure(input.Platform, "missing_code", nil)
+		return h.redirectWithOAuthFailure(ctx, input.Platform, "missing_code", nil)
 	}
 	return nil, nil
 }
@@ -415,23 +454,23 @@ func (h *OAuthHandler) resolveOAuthCallbackSession(ctx context.Context, input *O
 		session, failure = h.stateCallbackSession(ctx, input)
 	}
 	if failure != nil {
-		resp, err := h.redirectWithOAuthFailure(input.Platform, failure.reason, failure.cause, failure.workspaceID)
+		resp, err := h.redirectWithOAuthFailure(ctx, input.Platform, failure.reason, failure.cause, failure.workspaceID)
 		return nil, resp, err
 	}
 	workspaceID, userID, executionIntent, instanceRef := session.workspaceID, session.userID, session.executionIntent, session.instanceRef
 
 	if middleware.GetUserID(ctx) == "" || middleware.GetUserID(ctx) != userID {
-		resp, err := h.redirectWithOAuthFailure(input.Platform, "session_mismatch", nil, workspaceID)
+		resp, err := h.redirectWithOAuthFailure(ctx, input.Platform, "session_mismatch", nil, workspaceID)
 		return nil, resp, err
 	}
 	if err := requireWorkspaceLevel(ctx, h.db, workspaceID, userID, workspaceaccess.LevelConnect); err != nil {
-		resp, err := h.redirectWithOAuthFailure(input.Platform, "workspace_access_denied", err, workspaceID)
+		resp, err := h.redirectWithOAuthFailure(ctx, input.Platform, "workspace_access_denied", err, workspaceID)
 		return nil, resp, err
 	}
 	if err := h.requireProviderConnectionCompletion(
 		ctx, input.Platform, instanceRef, executionIntent, userID,
 	); err != nil {
-		resp, err := h.redirectWithOAuthFailure(input.Platform, "connection_unavailable", err, workspaceID)
+		resp, err := h.redirectWithOAuthFailure(ctx, input.Platform, "connection_unavailable", err, workspaceID)
 		return nil, resp, err
 	}
 
@@ -492,14 +531,14 @@ func (h *OAuthHandler) resolveOAuthCallbackAdapter(ctx context.Context, input *O
 		if isCompatOAuthProvider(input.Platform) {
 			session.adapter, _, err = h.getCompatProvider(ctx, input.Platform, input.ServerName, "")
 			if err != nil {
-				resp, err := h.redirectWithOAuthFailure(input.Platform, "provider_unavailable", err, session.workspaceID)
+				resp, err := h.redirectWithOAuthFailure(ctx, input.Platform, "provider_unavailable", err, session.workspaceID)
 				return resp, err
 			}
 			session.instanceRef = mastodonInstanceURL(session.adapter)
 		} else {
 			session.adapter, err = h.getProvider(input.Platform, input.ServerName)
 			if err != nil {
-				resp, err := h.redirectWithOAuthFailure(input.Platform, "provider_unavailable", err, session.workspaceID)
+				resp, err := h.redirectWithOAuthFailure(ctx, input.Platform, "provider_unavailable", err, session.workspaceID)
 				return resp, err
 			}
 		}
@@ -541,7 +580,7 @@ func (h *OAuthHandler) saveAccountAndRedirect(
 	if platformName == "threads" && tokenResp.Extra != nil {
 		if uid, ok := tokenResp.Extra["user_id"]; ok && uid != "" {
 			if profile.ID != "" && uid != profile.ID {
-				return h.redirectWithOAuthFailure(platformName, "identity_mismatch", nil, workspaceID)
+				return h.redirectWithOAuthFailure(ctx, platformName, "identity_mismatch", nil, workspaceID)
 			}
 			accountID = uid
 		}
@@ -555,7 +594,7 @@ func (h *OAuthHandler) saveAccountAndRedirect(
 	if err := h.requireProviderConnectionCompletion(
 		ctx, platformName, instanceURL, executionIntent, userID,
 	); err != nil {
-		return h.redirectWithOAuthFailure(platformName, "connection_unavailable", err, workspaceID)
+		return h.redirectWithOAuthFailure(ctx, platformName, "connection_unavailable", err, workspaceID)
 	}
 
 	account, err := h.accountSaver.SaveAccountFromInput(ctx, account_saver.SaveAccountInput{
@@ -572,7 +611,7 @@ func (h *OAuthHandler) saveAccountAndRedirect(
 		Grant:            authorizationGrantInput(adapter, grantSubject),
 	})
 	if err != nil {
-		return h.redirectWithOAuthFailure(platformName, "account_save_failed", err, workspaceID)
+		return h.redirectWithOAuthFailure(ctx, platformName, "account_save_failed", err, workspaceID)
 	}
 	firstConnection := account.ClaimedFirst
 	h.captureDestinationConnected(ctx, userID, workspaceID, platformName, 1, firstConnection)
@@ -727,9 +766,8 @@ func (h *OAuthHandler) exchangeCompatCode(ctx context.Context, provider string, 
 		log.Printf("[ExchangeCode] Failed to save account: %v", err)
 		return nil, huma.Error403Forbidden(accountConnectionErrorMessage(err))
 	}
-	firstConnection := account.ClaimedFirst
 
 	log.Printf("[ExchangeCode] Account saved successfully")
-	resp := h.normalizedAccountConnectionResponse(input.Body.WorkspaceID, []*models.SocialAccount{account}, firstConnection)
+	resp := h.accountsConnected(ctx, input.Body.WorkspaceID, []*models.SocialAccount{account})
 	return &ExchangeCodeOutput{Body: resp}, nil
 }

@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import * as Dialog from '@openpost/ui/components/dialog';
 	import { Button } from '@openpost/ui/components/button';
-	import { Input } from '@openpost/ui/components/input';
+	import HeadlineInput from '#lib/components/headline-input.svelte';
 	import FormField from '#lib/components/form-field.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
@@ -31,14 +32,13 @@
 	let error = $state('');
 	let attempted = $state(false);
 
-	function handleOpenChange(nextOpen: boolean): void {
-		open = nextOpen;
-		if (nextOpen) {
-			value = initialValue;
-			error = '';
-			attempted = false;
-		}
-	}
+	// Callers open the dialog through `open`, which never reaches `onOpenChange`.
+	$effect.pre(() => {
+		if (!open) return;
+		value = untrack(() => initialValue);
+		error = '';
+		attempted = false;
+	});
 
 	async function submit(): Promise<void> {
 		const nextValue = value.trim();
@@ -57,7 +57,7 @@
 	}
 </script>
 
-<Dialog.Root {open} onOpenChange={handleOpenChange}>
+<Dialog.Root bind:open>
 	<Dialog.Content aria-busy={pending} showCloseButton={false} class="sm:max-w-md">
 		<form
 			class="space-y-4"
@@ -70,9 +70,9 @@
 				<Dialog.Title>{title}</Dialog.Title>
 				<Dialog.Description>{description}</Dialog.Description>
 			</Dialog.Header>
-			<FormField id="rename-value" {label} {error} touched={attempted} required>
+			<FormField id="rename-value" {label} hideLabel {error} touched={attempted} required>
 				{#snippet children({ id, describedBy, invalid })}
-					<Input
+					<HeadlineInput
 						{id}
 						aria-describedby={describedBy}
 						aria-invalid={invalid}
@@ -84,18 +84,11 @@
 				{/snippet}
 			</FormField>
 			<Dialog.Footer>
-				<Button
-					type="button"
-					variant="outline"
-					class="w-full sm:w-auto"
-					disabled={pending}
-					onclick={() => handleOpenChange(false)}
-				>
+				<Button type="button" variant="outline" disabled={pending} onclick={() => (open = false)}>
 					{m.common_cancel()}
 				</Button>
 				<Button
 					type="submit"
-					class="w-full sm:w-auto"
 					disabled={pending || !value.trim() || value.trim() === initialValue.trim()}
 				>
 					{#if pending}<ProtectedIcon

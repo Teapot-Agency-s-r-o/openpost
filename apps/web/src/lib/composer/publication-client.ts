@@ -45,9 +45,10 @@ export function createComposerPublicationClient(workspaceId: string): ComposerPu
 			return { publication: data, draft: publicationDraft(data) };
 		},
 
-		async create(createWorkspaceId, draft) {
+		async create(createWorkspaceId, draft, idempotencyKey) {
 			const mutationSession = captureQueryMutationSession();
 			const { data, error, response } = await client.POST('/publications', {
+				params: { header: { 'Idempotency-Key': idempotencyKey } },
 				body: { ...draft, workspace_id: createWorkspaceId }
 			});
 			if (error || !data) throw clientError(error, response.status);
@@ -237,8 +238,14 @@ export function publicationDraft(publication: Publication): PublicationDraft {
 	return draft;
 }
 
-export function publicationDraftCopy(publication: Publication): CreatePublication {
-	const draft = publicationDraft(publication);
+export function publicationDraftCopy(
+	publication: Publication,
+	keep: (rendition: NonNullable<Publication['renditions']>[number]) => boolean = () => true
+): CreatePublication {
+	const draft = publicationDraft({
+		...publication,
+		renditions: publication.renditions?.filter(keep) ?? []
+	});
 	delete draft.scheduled_at;
 	delete draft.random_delay_minutes;
 

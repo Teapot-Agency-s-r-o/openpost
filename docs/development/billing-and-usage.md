@@ -4,9 +4,9 @@ This page is for contributors changing hosted billing, entitlements, or usage ac
 
 Hosted service billing uses saved plan limits and durable usage counters. The backend does not call Paddle on normal API requests.
 
-## Temporary Hosted waitlist
+## Hosted waitlist
 
-Cloud defaults to `OPENPOST_HOSTED_WAITLIST_ENABLED=true`. `/register` collects only an email while social platform approvals are pending. Self-hosted instances ignore this setting. Existing users can sign in; password registration and OIDC account provisioning are closed, including an OIDC callback started before the waitlist was enabled. Existing unverified accounts can still verify their email.
+Hosted registration is open: production sets `OPENPOST_HOSTED_WAITLIST_ENABLED=false`. Cloud still defaults to `true`, so a new Hosted environment starts closed. While the waitlist is on, `/register` collects only an email. Self-hosted instances ignore this setting. Existing users can sign in; password registration and OIDC account provisioning are closed, including an OIDC callback started before the waitlist was enabled. Existing unverified accounts can still verify their email.
 
 `POST /api/v1/auth/waitlist` normalizes and deduplicates addresses in `hosted_waitlist_entries`. It creates no account, verification email, session, or billing record. The email and creation time are committed with a `waitlist_notification` job. The worker sends the email to `OPENPOST_BILLING_DISCORD_WEBHOOK_URL`, the same destination used for payment events, with Discord mentions disabled. Configure that secret on workers as well as web processes. Failed deliveries retry up to ten times; emails remain saved if all attempts fail. A delivery interrupted after Discord accepts it can appear twice.
 
@@ -14,7 +14,7 @@ For a private Hosted trial while the waitlist stays open, generate 32 random byt
 
 The browser removes the fragment before startup and sends the code in a two-hour Secure cookie scoped to the auth API. The server checks it on configuration, password signup, explicit OIDC signup and callback. Private signup still requires a signed plan choice and the usual account checks. Workspace invitations remain a separate flow. To revoke access, remove or rotate the digest and restart web.
 
-Apply migration 147 before starting web and worker roles. To reopen registration, set `OPENPOST_HOSTED_WAITLIST_ENABLED=false` on all roles and restart them. This restores the plan selection and verification flow without deleting waitlist entries. Pending notifications continue to run after reopening. The temporary waitlist has no launch-mail sender or admin UI; use the stored list for the later launch announcement.
+Apply migration 147 before starting web and worker roles. To open registration, set `OPENPOST_HOSTED_WAITLIST_ENABLED=false` on all roles and restart them; remove it to close sign-up again. Opening restores the plan selection and verification flow without deleting waitlist entries. Pending notifications continue to run after reopening. The waitlist has no launch-mail sender or admin UI; use the stored list for the later launch announcement.
 
 For manual recovery after fixing the webhook configuration, select failed `waitlist_notification` jobs in the database and reset their status to `pending`, attempts to `0`, and `run_at` to the current time. Sent entries are skipped using `notified_at`. Delete an entry by its normalized email if someone asks to leave the list; a queued notification for a deleted entry is skipped.
 
@@ -22,11 +22,11 @@ For manual recovery after fixing the webhook configuration, select failed `waitl
 
 - `packages/plan-catalog/src/catalog.json`: the versioned source for hosted plan names, monthly and annual USD list prices, limits, trial length, card requirement, and amount due when the trial starts. Frontend and marketing code read it directly; `scripts/plan-catalog.mjs` generates the Go projection and checks for drift.
 - `POST /api/v1/billing/purchase-choice`: creates or revalidates a signed 24-hour continuation for one canonical plan and billing period. The response carries the exact catalogue version, list price, trial, card, due-today, and expiry facts shown during signup.
-- Hosted password and explicit identity-provider signup require that purchase choice. Password signup carries it through email verification; identity-provider signup validates it before redirecting and rebuilds the stored onboarding return path from the verified claims. Missing, invalid, expired, or mismatched choices fail closed and require a new pricing selection.
+- Hosted password and explicit identity-provider signup require that purchase choice. Password signup carries it through email verification; identity-provider signup validates it before redirecting and rebuilds the stored onboarding return path from the verified claims. The browser replaces a missing, invalid, expired or mismatched choice with the plan in the address, or Solo monthly, so signup never sends anyone back to pricing. The choice made on the payment page is the one that counts.
 - `POST /api/v1/billing/welcome`: confirms the first Workspace name and exact signed purchase choice. It creates the Organization, Workspace, Owner memberships, and bound checkout attempt in one transaction. An exact retry returns the same attempt; a replay with different Workspace, plan, period, or return path fails closed.
 - PostgreSQL serializes first-Workspace confirmations by user before reading the checkout attempt or membership state. Different confirmation keys for one user cannot create separate first Workspaces.
 - `GET /api/v1/billing/checkout/{attempt_id}`: resumes the browser-safe checkout configuration for the authenticated user who created the attempt. It never creates another Workspace or checkout attempt.
-- `GET /api/v1/workspaces/{id}/setup`: projects the current user's applicable setup guidance from the Workspace name, hosted subscription, active destinations, and scheduled or submitted Publications. It stores no separate onboarding state. Organization Owners receive the complete applicable journey; Organization administrators receive authorized billing guidance; Workspace administrators and editors receive only destination and Publication actions they may perform; viewers receive no setup steps or actions; self-hosted deployments receive no Hosted service plan or checkout steps. The composer and Settings surfaces re-read this projection after refresh and return flows.
+- `GET /api/v1/workspaces/{id}/setup`: projects the current user's applicable setup guidance from the Workspace name, active destinations, and scheduled or submitted Publications. It stores no separate onboarding state. A plan is not a setup step: a Workspace without one does not open. Workspace administrators and editors receive only destination and Publication actions they may perform; viewers receive no setup steps or actions. The composer and Settings surfaces re-read this projection after refresh and return flows.
 - `entitlements.Service`: evaluates plan limits and keeps self-hosted defaults unlimited.
 - `usage_counters`: monthly durable counters keyed by workspace, metric, and UTC month.
 - `billing_customers`: Paddle customer mirrors keyed by organization, with no payment-card data.
@@ -121,11 +121,34 @@ The billing status API reads the local Paddle subscription and customer mirrors 
 
 Portal requests accept `manage`, `update_payment_method`, `cancel_subscription`, `invoices`, or `billing_details`. Paddle currently returns purpose-specific subscription URLs for payment-method updates and cancellation. The service verifies that such a URL belongs to the local subscription. Invoices and billing details use Paddle's general portal because Paddle does not expose purpose-specific URLs for them. A missing exact link also falls back to the general URL. The response reports `used_generic_fallback`, and every request creates a new temporary session whose URL is not persisted.
 
-The browser sends only the opaque checkout attempt ID in Paddle custom data. It initializes Paddle.js with the server-selected environment, asks Paddle `PricePreview` for localized totals, and mounts Paddle's one-page inline checkout directly in the standalone OpenPost checkout page. OpenPost owns the surrounding plan summary, responsive layout, loading and error states, and a contrast-safe light payment canvas; Paddle continues to own the sensitive payment fields and final localized totals.
+The browser sends only the opaque checkout attempt ID in Paddle custom data. It initializes Paddle.js with the server-selected environment and mounts Paddle's one-page inline form in the OpenPost checkout page. OpenPost owns the plan choice, the summary, and the loading and error states. Paddle owns the card fields and the final localized totals: `lib/checkout-quote.ts` reads them from Paddle's events, and the form stays covered until Paddle has priced the plan that is selected.
+
+Every choice on the page creates or reopens the attempt for that plan and period, then moves the open form with `updateCheckout`, so a typed card survives. Only the latest request may change the page. Reopening an attempt also replaces its return path. Billing status names the last unpaid choice (`chosen_plan_id`), so someone who comes back without a plan in the address continues with it. A second checkout for an Organization that has a plan answers `409 plan_active`, and the page opens the app instead.
+
+Paddle has no custom fields or custom CSS. It allows fixed colours, corners, sizes and a short list of fonts, one style per Paddle account. `bun scripts/paddle-checkout-style.ts --key-file <path>` applies our default theme to it with a key that has `checkout_settings.read` and `checkout_settings.write`. Run it for sandbox and live after changing the default theme. The form always uses Paddle's light mode on a white card, because its dark mode without our style is hard to read.
 
 Set both the minimum and maximum quantity to `1` on every Paddle plan price. OpenPost subscriptions are workspace plans rather than per-seat line items, so allowing Paddle's default maximum of `100` exposes an invalid quantity stepper at checkout.
 
 Webhooks may be duplicated or arrive out of order. The worker therefore retrieves the current Paddle customer, subscription, or completed transaction before writing local mirrors. Event `occurred_at` is retained for delivery audit, but it never overrides a newer canonical subscription snapshot. The subscription mirror applies only a strictly newer Paddle `updated_at` value; an identical snapshot is an idempotent no-op, and conflicting payloads with the same provider version fail closed.
+
+## Changing plan or billing period
+
+`POST /api/v1/organizations/{id}/billing/plan/preview` and `POST /api/v1/organizations/{id}/billing/plan` move the existing Paddle subscription to another catalogue price. Both require an organization owner or admin and live in `billing/plan_change.go`. The service reads the current subscription from Paddle first, so a late webhook cannot decide the outcome.
+
+- A trial uses `do_not_bill`, the only mode Paddle accepts there. The trial end stays the same and the new price starts with the first payment.
+- An active plan uses `prorated_immediately` with `prevent_change`, so a declined payment leaves the plan as it was. Credit larger than the charge goes to the customer's Paddle balance, pays later bills, and is not refunded.
+- Amounts come from Paddle's preview, never from the catalogue. The change request repeats `due_now` and the currency as `expected_due_now` and `expected_currency`. The service previews again and answers `409 plan_change_amount_changed` when the amount moved by more than a thousandth of the new recurring price, or two of the currency's lowest unit if that is more. That covers unused time shrinking while someone reads the dialog.
+- Refusals are `409` with a stable `plan_change_*` code: same plan, failed payment, scheduled cancellation, about to renew, another change running, declined payment, administrator plan, or a smaller plan that the organization does not fit. Only limits that shrink are checked. People count active members plus open invitations.
+- Paddle allows a change while a cancellation is scheduled but keeps the cancellation, and it cannot clear both in one request. OpenPost refuses; **Don't cancel** in the customer portal removes it.
+- A session advisory lock per organization keeps two changes apart without holding a transaction open while Paddle collects the payment. The returned subscription is reconciled at once. The later webhook is a no-op.
+
+The checkout still fixes the price of a subscription's first snapshot. Once the subscription is bound to its checkout attempt, reconciliation accepts any catalogue price and takes the plan and period from it. The attempt keeps the original choice.
+
+## Rotating the Paddle API key
+
+Paddle API keys expire after 90 days unless you choose another date or no expiry when you create them. An expired key cannot be extended. Webhooks still arrive because they use a separate secret, but every `billing_paddle_webhook` job fails with `request_error.forbidden` and paid checkouts never gain access. Create the production key without an expiry, or record the date and replace the key before then.
+
+The key needs read access to customers, subscriptions and transactions, plus write access to subscriptions and customer portal sessions. Set the new key on web and worker and restart both. To recover checkouts that failed in the meantime, first cancel any duplicate subscriptions in Paddle, then reset the failed `billing_paddle_webhook` jobs for the subscription you kept: `status` to `pending`, `attempts` to `0`, and `run_at` to the current time.
 
 ## Failed-payment recovery
 
@@ -136,6 +159,18 @@ Organization owners and admins can start recovery in one action. OpenPost create
 Paddle remains the source of truth after the payment method changes. The notice stays visible until a signed webhook job fetches a strictly newer canonical subscription with `active` status. That recovery clears `past_due_since` and restores paid-plan access. A stale or repeated `past_due` event cannot reinstate the failure after the newer active snapshot has been saved.
 
 See Paddle's documentation for [`past_due` subscription recovery](https://developer.paddle.com/webhooks/subscriptions/subscription-past-due/), [webhook delivery and ordering](https://developer.paddle.com/webhooks/about/how-webhooks-work/), and [temporary payment-method portal links](https://developer.paddle.com/build/subscriptions/update-payment-details/).
+
+## Workspaces without a plan
+
+On Hosted, `workspaceaccess` refuses creating content and connecting accounts (`LevelEdit` and `LevelConnect`) in a Workspace without a plan. The answer is `403` with the code `plan_required`, for browser sessions, API tokens, MCP and external applications alike. Reading, managing and deleting the Workspace stay open. `entitlements/plan.go` decides whether a plan covers it; `past_due` counts, so a failed payment locks nobody out while Paddle retries.
+
+Workspace reads carry `plan_required`. The web app sends such a Workspace to `/checkout` and opens only the Settings tabs in `planlessSettingsTabs`, so nobody has to pay to export or delete an account. Self-hosted instances never require a plan.
+
+## Billing messages on Discord
+
+`OPENPOST_BILLING_DISCORD_WEBHOOK_URL` receives one message per change. Paddle sends several events for one change, so an event only means "look again": `billing/discord.go` compares the stored subscription with `billing_subscriptions.announced`, records the difference, and sends what changed. A failed delivery gives the change back for the retry. Renewals send nothing. A new Paddle customer means that someone opened the checkout; its job runs again an hour later and speaks only if they still have no plan.
+
+## Access by subscription state
 
 Access is granted only for `active` and `trialing` subscriptions. A scheduled cancellation keeps access while Paddle still reports one of those states. `past_due`, paused, and canceled subscriptions do not grant paid-plan access. API handlers consume the local snapshot only.
 

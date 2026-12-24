@@ -1,18 +1,13 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { IconComponent } from '#lib/component-types.ts';
-	import type { ThemeIconRole } from '@openpost/ui/themes/index';
-	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { cn } from '#lib/utils.ts';
 
 	interface Props {
 		title: string;
-		icon?: IconComponent;
-		/** Semantic icon role resolved from the active organization theme (preferred over icon) */
-		themeIconRole?: ThemeIconRole;
-		eyebrow?: string;
 		description?: string;
 		meta?: Snippet;
+		/** Switch between representations of the same data. */
+		views?: Snippet;
 		actions?: Snippet;
 		actionLayout?: 'responsive' | 'inline';
 		contentClass?: string;
@@ -22,11 +17,9 @@
 
 	let {
 		title,
-		icon: Icon,
-		themeIconRole,
-		eyebrow,
 		description,
 		meta,
+		views,
 		actions,
 		actionLayout = 'responsive',
 		contentClass,
@@ -46,23 +39,8 @@
 	)}
 >
 	<div class={cn('min-w-0', contentClass)}>
-		{#if eyebrow}
-			<div data-theme-type="label" class="mb-1 flex items-center gap-2 text-muted-foreground">
-				{#if themeIconRole}
-					<ThemeIcon role={themeIconRole} class="size-4 shrink-0" />
-				{:else if Icon}
-					<Icon class="size-4 shrink-0" />
-				{/if}
-				<span>{eyebrow}</span>
-			</div>
-		{/if}
-		<h1 data-theme-type="title" data-app-title class="flex items-center gap-2.5">
-			{#if themeIconRole && !eyebrow}
-				<ThemeIcon role={themeIconRole} class="size-5 shrink-0 text-primary" />
-			{:else if Icon && !eyebrow}
-				<Icon class="size-5 shrink-0 text-primary" />
-			{/if}
-			<span class={cn('min-w-0 break-words', titleClass)}>{title}</span>
+		<h1 data-theme-type="title" data-app-title class={cn('min-w-0 break-words', titleClass)}>
+			{title}
 		</h1>
 		{#if description}
 			<p data-theme-type="body" class="mt-1 max-w-2xl text-muted-foreground">{description}</p>
@@ -77,6 +55,9 @@
 		{/if}
 	</div>
 
+	{#if views}
+		<div data-slot="page-header-views" class="page-header-views min-w-0">{@render views()}</div>
+	{/if}
 	{#if actions}
 		<div
 			data-slot="page-header-actions"
@@ -88,14 +69,27 @@
 </header>
 
 <style>
+	/* The row breaks before a word does, so enlarged text keeps both the title and its actions. */
 	.page-header-inline {
-		flex-direction: row;
+		flex-flow: row wrap;
 		align-items: center;
 		justify-content: space-between;
+	}
+	.page-header-inline > :first-child {
+		flex: 1 1 min-content;
+		min-width: min-content;
+		max-width: 100%;
+	}
+	.page-header-inline:has(> .page-header-views) > :first-child {
+		flex-grow: 0;
 	}
 	.page-header-inline .page-header-actions {
 		width: auto;
 		justify-content: flex-end;
+	}
+	/* The switch stays beside the title, so it holds its place from one view to the next. */
+	.page-header-inline .page-header-views {
+		margin-inline: 0.5rem auto;
 	}
 
 	@container (min-width: 44rem) {
@@ -105,9 +99,39 @@
 			justify-content: space-between;
 		}
 
+		.page-header > :first-child {
+			min-width: min-content;
+		}
+
+		/* Actions that no longer fit beside the views take their own row instead of covering them. */
+		.page-header:has(> .page-header-views) {
+			flex-wrap: wrap;
+		}
+
 		.page-header-actions {
 			width: auto;
+			margin-inline-start: auto;
 			justify-content: flex-end;
+		}
+
+		.page-header-views {
+			flex-shrink: 0;
+			margin-inline: 0.5rem auto;
+		}
+	}
+
+	/* Everything on the title row is one height, whatever size the page asked for. */
+	@media (min-width: 48rem) and (pointer: fine) {
+		/* A button that opens a menu carries the trigger's slot instead of its own. */
+		.page-header-actions
+			:global(
+				:is([data-slot='button'], [data-slot='dropdown-menu-trigger'], [data-slot='select-trigger'])
+			) {
+			height: var(--theme-control-height);
+		}
+		.page-header-actions
+			:global(:is([data-slot='button'], [data-slot='dropdown-menu-trigger'])[class*='md:size-']) {
+			width: var(--theme-control-height);
 		}
 	}
 </style>

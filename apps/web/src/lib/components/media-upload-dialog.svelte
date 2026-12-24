@@ -3,6 +3,7 @@
 	import { createQuery } from '@tanstack/svelte-query';
 	import { stockProvidersQueryOptions } from '@openpost/query-catalog';
 	import { mediaQueryAPI } from '#lib/query/media.ts';
+	import { Skeleton } from '@openpost/ui/components/skeleton';
 	import * as Dialog from '@openpost/ui/components/dialog';
 	import { Button } from '@openpost/ui/components/button';
 	import * as Tabs from '@openpost/ui/components/tabs';
@@ -27,6 +28,7 @@
 		showLibrary = false,
 		onOpenLibrary,
 		onInitialFilesConsumed,
+		onDeviceFiles,
 		onUploaded
 	}: {
 		open?: boolean;
@@ -41,6 +43,8 @@
 		showLibrary?: boolean;
 		onOpenLibrary?: () => void;
 		onInitialFilesConsumed?: () => void;
+		/** Takes chosen, dropped or pasted files instead of uploading them in the dialog. */
+		onDeviceFiles?: (files: File[]) => void;
 		onUploaded: (results: MediaUploadResult[]) => void | Promise<void>;
 	} = $props();
 
@@ -111,7 +115,7 @@
 <Dialog.Root bind:open={() => open, requestOpen}>
 	<Dialog.Content
 		mobileLayout="fullscreen"
-		class="flex flex-col gap-0 overflow-hidden p-0 sm:max-h-[min(760px,calc(100dvh-2rem))] sm:max-w-2xl"
+		class="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
 	>
 		<div class="contents" {@attach initialize}></div>
 		<Dialog.Header class="shrink-0 border-b px-5 py-4 pe-14">
@@ -179,7 +183,10 @@
 		<div class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
 			{#key source}
 				{#await import('#lib/components/media-acquisition-panel.svelte')}
-					<p class="text-sm text-muted-foreground" role="status">{m.common_loading()}</p>
+					<div role="status">
+						<span class="sr-only">{m.common_loading()}</span>
+						<Skeleton class="min-h-57 rounded-2xl" />
+					</div>
 				{:then module}
 					<module.default
 						bind:this={panel}
@@ -192,6 +199,7 @@
 						{videoConstraints}
 						{initialFiles}
 						{onInitialFilesConsumed}
+						{onDeviceFiles}
 						onUploaded={completeUpload}
 					/>
 				{:catch}

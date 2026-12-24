@@ -340,6 +340,12 @@
 						},
 						"type": ["array", "null"]
 					},
+					"person_notes": {
+						"items": {
+							"$ref": "#/components/schemas/AccountExportPersonNote"
+						},
+						"type": ["array", "null"]
+					},
 					"posts": {
 						"items": {
 							"$ref": "#/components/schemas/AccountExportPost"
@@ -387,6 +393,7 @@
 					"publications",
 					"posts",
 					"media",
+					"person_notes",
 					"api_tokens",
 					"publication_authorizations",
 					"shared_workspace_content_excluded"
@@ -464,6 +471,33 @@
 					}
 				},
 				"required": ["id", "name", "role", "created_at"],
+				"type": "object"
+			},
+			"AccountExportPersonNote": {
+				"additionalProperties": false,
+				"properties": {
+					"created_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"note": {
+						"type": "string"
+					},
+					"platform": {
+						"type": "string"
+					},
+					"remote_id": {
+						"type": "string"
+					},
+					"updated_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"workspace_id": {
+						"type": "string"
+					}
+				},
+				"required": ["workspace_id", "platform", "remote_id", "note", "created_at", "updated_at"],
 				"type": "object"
 			},
 			"AccountExportPost": {
@@ -1419,25 +1453,6 @@
 				"required": ["unit", "aggregation"],
 				"type": "object"
 			},
-			"Angle": {
-				"additionalProperties": false,
-				"properties": {
-					"approach": {
-						"type": "string"
-					},
-					"id": {
-						"type": "string"
-					},
-					"label": {
-						"type": "string"
-					},
-					"thesis": {
-						"type": "string"
-					}
-				},
-				"required": ["id", "label", "thesis", "approach"],
-				"type": "object"
-			},
 			"AngleOption": {
 				"additionalProperties": false,
 				"properties": {
@@ -1484,6 +1499,20 @@
 					"media",
 					"build_direction"
 				],
+				"type": "object"
+			},
+			"Answer": {
+				"additionalProperties": false,
+				"properties": {
+					"at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"text": {
+						"description": "Omitted when it was written on the network and never collected",
+						"type": "string"
+					}
+				},
 				"type": "object"
 			},
 			"AppBootstrapOutputBody": {
@@ -1633,6 +1662,10 @@
 			"AppBootstrapWorkspaceSettings": {
 				"additionalProperties": false,
 				"properties": {
+					"allow_review_links": {
+						"description": "Whether an approval through a review link counts when every post needs client review. Links are always available when it does not.",
+						"type": "boolean"
+					},
 					"approver_review_only": {
 						"description": "Whether members with the approver role are limited to posts sent to them for review plus scheduled and published posts",
 						"type": "boolean"
@@ -1694,7 +1727,8 @@
 					"slot_end_hour",
 					"slot_interval_minutes",
 					"require_client_review",
-					"approver_review_only"
+					"approver_review_only",
+					"allow_review_links"
 				],
 				"type": ["object", "null"]
 			},
@@ -2924,6 +2958,11 @@
 						"description": "Billing contact email from the latest Paddle customer snapshot, only for people who can manage billing",
 						"type": "string"
 					},
+					"billing_period": {
+						"description": "How often the plan is paid. Absent when the subscription's price is not in the catalogue",
+						"enum": ["monthly", "annual"],
+						"type": "string"
+					},
 					"can_manage_billing": {
 						"description": "Whether the current user may manage organization billing",
 						"type": "boolean"
@@ -2931,6 +2970,15 @@
 					"cancel_at_period_end": {
 						"description": "Whether the subscription cancels at period end",
 						"type": "boolean"
+					},
+					"chosen_billing_period": {
+						"description": "Without a plan: the billing period that goes with chosen_plan_id",
+						"enum": ["monthly", "annual"],
+						"type": "string"
+					},
+					"chosen_plan_id": {
+						"description": "Without a plan: the plan the current user last chose at checkout and did not pay for",
+						"type": "string"
 					},
 					"current_period_end": {
 						"description": "Current billing period end",
@@ -3650,6 +3698,41 @@
 					}
 				},
 				"required": ["message", "revoked_sessions"],
+				"type": "object"
+			},
+			"ChangePlanInputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/ChangePlanInputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"billing_period": {
+						"description": "Billing period",
+						"enum": ["monthly", "annual"],
+						"type": "string"
+					},
+					"expected_currency": {
+						"description": "currency_code from the same preview",
+						"maxLength": 3,
+						"minLength": 3,
+						"type": "string"
+					},
+					"expected_due_now": {
+						"description": "due_now from the preview the person confirmed",
+						"pattern": "^[0-9]{1,18}$",
+						"type": "string"
+					},
+					"plan_id": {
+						"description": "Plan ID: founder (Solo), team, or agency",
+						"enum": ["founder", "team", "agency"],
+						"type": "string"
+					}
+				},
+				"required": ["expected_due_now", "expected_currency", "plan_id", "billing_period"],
 				"type": "object"
 			},
 			"ChangeVideoProjectTrashInputBody": {
@@ -4676,6 +4759,10 @@
 					"username": {
 						"type": "string"
 					},
+					"usual": {
+						"$ref": "#/components/schemas/UsualResult",
+						"description": "Median result of the same account's other recent posts. Set on highlights and on one post's results."
+					},
 					"visibility": {
 						"$ref": "#/components/schemas/ContentVisibility"
 					}
@@ -4799,6 +4886,10 @@
 						"format": "date-time",
 						"type": "string"
 					},
+					"follow_up_at": {
+						"format": "date-time",
+						"type": "string"
+					},
 					"id": {
 						"type": "string"
 					},
@@ -4851,7 +4942,6 @@
 					"counterpart_name",
 					"counterpart_handle",
 					"counterpart_avatar_url",
-					"last_message_at",
 					"last_message_preview",
 					"last_remote_message_id",
 					"unread_count",
@@ -5806,6 +5896,10 @@
 						"description": "Content profile",
 						"type": "string"
 					},
+					"corrects_publication_id": {
+						"description": "Failed Publication this draft corrects. Renditions may only name destinations that refused it. When a corrected draft already exists for them, it is returned instead of a second one.",
+						"type": "string"
+					},
 					"creation_preset": {
 						"description": "Starter preset; destination renditions own their formats",
 						"enum": ["post", "thread", "story", "short_video", "video"],
@@ -6006,6 +6100,44 @@
 					}
 				},
 				"required": ["plan_id", "billing_period"],
+				"type": "object"
+			},
+			"CreateReviewLinkInputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/CreateReviewLinkInputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"days": {
+						"default": 14,
+						"description": "How long the link works",
+						"format": "int64",
+						"maximum": 30,
+						"minimum": 1,
+						"type": "integer"
+					},
+					"note": {
+						"maxLength": 4000,
+						"type": "string"
+					},
+					"publications": {
+						"items": {
+							"$ref": "#/components/schemas/PublicationReviewBatchItem"
+						},
+						"maxItems": 20,
+						"minItems": 1,
+						"type": ["array", "null"]
+					},
+					"workspace_id": {
+						"minLength": 1,
+						"type": "string"
+					}
+				},
+				"required": ["workspace_id", "note", "publications"],
 				"type": "object"
 			},
 			"CreateScratchpadDraftInputBody": {
@@ -6352,6 +6484,31 @@
 				"required": ["id", "token"],
 				"type": "object"
 			},
+			"CreatedReviewLinkBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/CreatedReviewLinkBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"expires_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"id": {
+						"type": "string"
+					},
+					"token": {
+						"description": "Shown once. Share in the URL fragment only.",
+						"type": "string"
+					}
+				},
+				"required": ["id", "token", "expires_at"],
+				"type": "object"
+			},
 			"DailyBreakdownItem": {
 				"additionalProperties": false,
 				"properties": {
@@ -6368,6 +6525,10 @@
 						"type": "string"
 					},
 					"publication_id": {
+						"type": "string"
+					},
+					"since": {
+						"description": "Date of the reading this change starts from, when days without a reading lie between",
 						"type": "string"
 					},
 					"value": {
@@ -6396,6 +6557,90 @@
 					}
 				},
 				"required": ["date", "value", "items"],
+				"type": "object"
+			},
+			"DayCount": {
+				"additionalProperties": false,
+				"properties": {
+					"daily": {
+						"description": "One number per local day, oldest first",
+						"items": {
+							"format": "int64",
+							"type": "integer"
+						},
+						"type": "array"
+					},
+					"previous": {
+						"description": "The same span one week earlier. Omitted when there is nothing to compare with.",
+						"format": "int64",
+						"type": "integer"
+					},
+					"value": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["value", "daily"],
+				"type": "object"
+			},
+			"DecideReviewLinkInputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/DecideReviewLinkInputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"decision": {
+						"enum": ["approved", "changes_requested"],
+						"type": "string"
+					},
+					"feedback": {
+						"maxLength": 4000,
+						"type": "string"
+					},
+					"items": {
+						"items": {
+							"$ref": "#/components/schemas/ReviewLinkDecisionItem"
+						},
+						"maxItems": 50,
+						"minItems": 1,
+						"type": ["array", "null"]
+					},
+					"name": {
+						"description": "Who is answering. Kept with the decision; never verified.",
+						"maxLength": 80,
+						"minLength": 1,
+						"type": "string"
+					},
+					"token": {
+						"pattern": "^[0-9a-f]{64}$",
+						"type": "string"
+					}
+				},
+				"required": ["name", "decision", "items", "token"],
+				"type": "object"
+			},
+			"DecideReviewLinkOutputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/DecideReviewLinkOutputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"results": {
+						"items": {
+							"$ref": "#/components/schemas/ReviewLinkDecisionResult"
+						},
+						"type": "array"
+					}
+				},
+				"required": ["results"],
 				"type": "object"
 			},
 			"Decision": {
@@ -7291,6 +7536,7 @@
 						"type": "string"
 					},
 					"remote_created_at": {
+						"description": "When the network says it was sent. Absent until the network confirms it.",
 						"format": "date-time",
 						"type": "string"
 					},
@@ -7319,7 +7565,6 @@
 					"attachments_json",
 					"send_status",
 					"error_message",
-					"remote_created_at",
 					"created_at",
 					"updated_at"
 				],
@@ -8272,9 +8517,19 @@
 							"$ref": "#/components/schemas/EngagementItem"
 						},
 						"type": ["array", "null"]
+					},
+					"replies": {
+						"items": {
+							"$ref": "#/components/schemas/EngagementItem"
+						},
+						"type": ["array", "null"]
+					},
+					"unresolved_reply": {
+						"$ref": "#/components/schemas/UnresolvedReply",
+						"description": "The latest reply that was not sent, or that the network never confirmed. Only people who may reply see it."
 					}
 				},
-				"required": ["item", "parents"],
+				"required": ["item", "parents", "replies"],
 				"type": "object"
 			},
 			"EngagementItem": {
@@ -8387,6 +8642,9 @@
 						"type": "string"
 					},
 					"publication_id": {
+						"type": "string"
+					},
+					"publication_thumbnail_url": {
 						"type": "string"
 					},
 					"publication_title": {
@@ -8696,6 +8954,84 @@
 					}
 				},
 				"required": ["workspace_id", "server_name", "instance_url", "code"],
+				"type": "object"
+			},
+			"ExportWeekCardInputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/ExportWeekCardInputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"alt_text": {
+						"description": "Alt text saved with the image",
+						"maxLength": 1500,
+						"type": "string"
+					},
+					"appearance": {
+						"enum": ["light", "dark"],
+						"type": "string"
+					},
+					"date": {
+						"description": "Any local day of the week, as YYYY-MM-DD. Defaults to the last whole week.",
+						"type": "string"
+					},
+					"hide_change": {
+						"description": "Leave out the comparison with the week before",
+						"type": "boolean"
+					},
+					"hide_followers": {
+						"type": "boolean"
+					},
+					"hide_mark": {
+						"description": "Leave out the OpenPost mark",
+						"type": "boolean"
+					},
+					"hide_names": {
+						"description": "Leave out the Workspace name and logo",
+						"type": "boolean"
+					},
+					"labels": {
+						"$ref": "#/components/schemas/WeekCardLabels",
+						"description": "The words on the picture, in the reader's language"
+					},
+					"locale": {
+						"description": "BCP 47 locale of the numbers. Defaults to English.",
+						"maxLength": 35,
+						"type": "string"
+					},
+					"shape": {
+						"description": "1:1, 4:5 or 16:9",
+						"enum": ["square", "portrait", "landscape"],
+						"type": "string"
+					},
+					"workspace_id": {
+						"minLength": 1,
+						"type": "string"
+					}
+				},
+				"required": ["workspace_id", "shape", "appearance", "labels"],
+				"type": "object"
+			},
+			"ExportWeekCardOutputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/ExportWeekCardOutputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"media_id": {
+						"description": "The picture in the Media library",
+						"type": "string"
+					}
+				},
+				"required": ["media_id"],
 				"type": "object"
 			},
 			"ExternalApplicationResponse": {
@@ -9180,6 +9516,203 @@
 				"required": ["workspace_id", "account_id", "account_ids", "open_fresh_composer"],
 				"type": "object"
 			},
+			"Finding": {
+				"additionalProperties": false,
+				"properties": {
+					"avatar_url": {
+						"type": "string"
+					},
+					"excerpt": {
+						"description": "The words around the match, in order",
+						"items": {
+							"$ref": "#/components/schemas/QuotedText"
+						},
+						"type": "array"
+					},
+					"id": {
+						"type": "string"
+					},
+					"kind": {
+						"enum": ["post", "message", "note", "link", "media", "account"],
+						"type": "string"
+					},
+					"link": {
+						"$ref": "#/components/schemas/FindingLink"
+					},
+					"media_id": {
+						"description": "The picture or video to show",
+						"type": "string"
+					},
+					"media_type": {
+						"enum": ["image", "video", "audio", "document"],
+						"type": "string"
+					},
+					"message": {
+						"$ref": "#/components/schemas/FindingMessage"
+					},
+					"metric": {
+						"$ref": "#/components/schemas/FindingMetric",
+						"description": "Stored result of a published post. Omitted when nothing was measured."
+					},
+					"occurred_at": {
+						"description": "When it went out, is planned to go out, arrived or was saved",
+						"format": "date-time",
+						"type": "string"
+					},
+					"part": {
+						"description": "The part of the thread, counted from 1",
+						"format": "int64",
+						"type": "integer"
+					},
+					"place": {
+						"description": "Where the match is: thread is a later part of a post and version is the text of one network",
+						"enum": [
+							"text",
+							"title",
+							"thread",
+							"version",
+							"person",
+							"draft",
+							"source",
+							"address",
+							"tag",
+							"alt_text",
+							"name"
+						],
+						"type": "string"
+					},
+					"platforms": {
+						"description": "Networks of the post, or the network of the message or account",
+						"items": {
+							"type": "string"
+						},
+						"type": ["array", "null"]
+					},
+					"status": {
+						"description": "Status of the post or link",
+						"type": "string"
+					},
+					"title": {
+						"description": "The post's first line, the person's name, the link's title or the file's name",
+						"type": "string"
+					},
+					"version": {
+						"description": "The network whose own text matched",
+						"type": "string"
+					}
+				},
+				"required": ["kind", "id", "title", "excerpt", "place", "occurred_at"],
+				"type": "object"
+			},
+			"FindingGroup": {
+				"additionalProperties": false,
+				"properties": {
+					"kind": {
+						"enum": ["post", "message", "note", "link", "media", "account"],
+						"type": "string"
+					},
+					"more": {
+						"description": "More than 200 matched. The newest 200 were ranked.",
+						"type": "boolean"
+					},
+					"results": {
+						"items": {
+							"$ref": "#/components/schemas/Finding"
+						},
+						"type": "array"
+					},
+					"total": {
+						"description": "Results of this kind, up to 200",
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["kind", "total", "more", "results"],
+				"type": "object"
+			},
+			"FindingLink": {
+				"additionalProperties": false,
+				"properties": {
+					"clicks": {
+						"description": "Stored clicks in the last 30 days",
+						"format": "int64",
+						"type": "integer"
+					},
+					"destination": {
+						"type": "string"
+					},
+					"short_url": {
+						"type": "string"
+					}
+				},
+				"required": ["short_url", "destination", "clicks"],
+				"type": "object"
+			},
+			"FindingMessage": {
+				"additionalProperties": false,
+				"properties": {
+					"account_id": {
+						"type": "string"
+					},
+					"conversation_id": {
+						"description": "The direct conversation",
+						"type": "string"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"own": {
+						"description": "Written from a connected account",
+						"type": "boolean"
+					},
+					"type": {
+						"enum": ["comment", "mention", "review", "direct"],
+						"type": "string"
+					}
+				},
+				"required": ["type", "own", "account_id"],
+				"type": "object"
+			},
+			"FindingMetric": {
+				"additionalProperties": false,
+				"properties": {
+					"kind": {
+						"enum": ["views", "engagements"],
+						"type": "string"
+					},
+					"value": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["kind", "value"],
+				"type": "object"
+			},
+			"Findings": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/Findings.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"close": {
+						"description": "Nothing holds these exact words, so the results hold words that start alike",
+						"type": "boolean"
+					},
+					"groups": {
+						"description": "One group for each kind with a result, best group first",
+						"items": {
+							"$ref": "#/components/schemas/FindingGroup"
+						},
+						"type": "array"
+					}
+				},
+				"required": ["close", "groups"],
+				"type": "object"
+			},
 			"FinishPasskeyLoginInputBody": {
 				"additionalProperties": false,
 				"properties": {
@@ -9318,6 +9851,27 @@
 					}
 				},
 				"required": ["id", "follow_state", "updated_at", "generation_id"],
+				"type": "object"
+			},
+			"FreePostingTime": {
+				"additionalProperties": false,
+				"properties": {
+					"at": {
+						"description": "The instant, in UTC",
+						"format": "date-time",
+						"type": "string"
+					},
+					"date": {
+						"description": "Workspace-local day",
+						"format": "date",
+						"type": "string"
+					},
+					"time": {
+						"description": "Workspace-local clock time (HH:MM)",
+						"type": "string"
+					}
+				},
+				"required": ["at", "date", "time"],
 				"type": "object"
 			},
 			"GenerateMediaAltTextInputBody": {
@@ -9680,6 +10234,26 @@
 				"required": ["usage", "count"],
 				"type": "object"
 			},
+			"GetPostResultsOutputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/GetPostResultsOutputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"items": {
+						"items": {
+							"$ref": "#/components/schemas/ContentOverview"
+						},
+						"type": "array"
+					}
+				},
+				"required": ["items"],
+				"type": "object"
+			},
 			"GetPromptCategoriesOutputBody": {
 				"additionalProperties": false,
 				"properties": {
@@ -9710,6 +10284,10 @@
 						"format": "uri",
 						"readOnly": true,
 						"type": "string"
+					},
+					"allow_review_links": {
+						"description": "Whether an approval through a review link counts when every post needs client review. Links are always available when it does not.",
+						"type": "boolean"
 					},
 					"approver_review_only": {
 						"description": "Whether members with the approver role are limited to posts sent to them for review plus scheduled and published posts",
@@ -9772,7 +10350,8 @@
 					"slot_end_hour",
 					"slot_interval_minutes",
 					"require_client_review",
-					"approver_review_only"
+					"approver_review_only",
+					"allow_review_links"
 				],
 				"type": "object"
 			},
@@ -9878,6 +10457,30 @@
 					}
 				},
 				"required": ["status"],
+				"type": "object"
+			},
+			"History": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/History.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"items": {
+						"description": "Newest first",
+						"items": {
+							"$ref": "#/components/schemas/Moment"
+						},
+						"type": "array"
+					},
+					"next_cursor": {
+						"type": "string"
+					}
+				},
+				"required": ["items"],
 				"type": "object"
 			},
 			"IdentityAuditEvent": {
@@ -13262,6 +13865,31 @@
 				"required": ["revision", "changed_at", "destination", "status"],
 				"type": "object"
 			},
+			"ListFreePostingTimesOutputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/ListFreePostingTimesOutputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"times": {
+						"description": "Free posting times, earliest first",
+						"items": {
+							"$ref": "#/components/schemas/FreePostingTime"
+						},
+						"type": ["array", "null"]
+					},
+					"timezone": {
+						"description": "IANA time zone of the local days and times",
+						"type": "string"
+					}
+				},
+				"required": ["timezone", "times"],
+				"type": "object"
+			},
 			"ListImageEditorDesignsOutputBody": {
 				"additionalProperties": false,
 				"properties": {
@@ -14851,6 +15479,56 @@
 				"required": ["value", "measured"],
 				"type": "object"
 			},
+			"Moment": {
+				"additionalProperties": false,
+				"properties": {
+					"answer": {
+						"$ref": "#/components/schemas/Answer"
+					},
+					"at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"attachments": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"conversation_id": {
+						"description": "The direct conversation it belongs to",
+						"type": "string"
+					},
+					"hidden": {
+						"description": "Hidden on the network",
+						"type": "boolean"
+					},
+					"id": {
+						"type": "string"
+					},
+					"kind": {
+						"enum": ["comment", "mention", "review", "message"],
+						"type": "string"
+					},
+					"own": {
+						"description": "A direct message from this workspace",
+						"type": "boolean"
+					},
+					"post_id": {
+						"type": "string"
+					},
+					"post_title": {
+						"type": "string"
+					},
+					"stars": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"text": {
+						"type": "string"
+					}
+				},
+				"required": ["id", "kind", "at", "text"],
+				"type": "object"
+			},
 			"MultipartMediaUploadPlan": {
 				"additionalProperties": false,
 				"properties": {
@@ -14981,6 +15659,30 @@
 				"required": ["provider", "kind", "id"],
 				"type": "object"
 			},
+			"NetworkGrowth": {
+				"additionalProperties": false,
+				"properties": {
+					"followers": {
+						"description": "Followers at the end of the span",
+						"format": "int64",
+						"type": "integer"
+					},
+					"gained": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"platform": {
+						"type": "string"
+					},
+					"previous": {
+						"description": "The gain over the same span one week earlier. Omitted when it was not measured.",
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["platform", "gained", "followers"],
+				"type": "object"
+			},
 			"NextAvailableSlotOutputBody": {
 				"additionalProperties": false,
 				"properties": {
@@ -15005,6 +15707,29 @@
 					}
 				},
 				"required": ["slot_time", "message"],
+				"type": "object"
+			},
+			"Note": {
+				"additionalProperties": false,
+				"properties": {
+					"revision": {
+						"description": "Send it back as expected_revision to change the note",
+						"format": "int64",
+						"type": "integer"
+					},
+					"text": {
+						"type": "string"
+					},
+					"updated_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"updated_by": {
+						"description": "Who wrote it last. Omitted when they left.",
+						"type": "string"
+					}
+				},
+				"required": ["text", "revision", "updated_at"],
 				"type": "object"
 			},
 			"NoticeLink": {
@@ -15042,6 +15767,30 @@
 				"required": ["label"],
 				"type": "object"
 			},
+			"NotificationDestination": {
+				"additionalProperties": false,
+				"properties": {
+					"account": {
+						"type": "string"
+					},
+					"action": {
+						"description": "What fixes it, such as retry, edit or reconnect",
+						"type": "string"
+					},
+					"platform": {
+						"type": "string"
+					},
+					"reason": {
+						"type": "string"
+					},
+					"status": {
+						"enum": ["published", "failed"],
+						"type": "string"
+					}
+				},
+				"required": ["platform", "status"],
+				"type": "object"
+			},
 			"NotificationPage": {
 				"additionalProperties": false,
 				"properties": {
@@ -15067,6 +15816,53 @@
 					}
 				},
 				"required": ["items", "unread_count"],
+				"type": "object"
+			},
+			"NotificationSubject": {
+				"additionalProperties": false,
+				"properties": {
+					"account": {
+						"description": "Username of the connected account",
+						"type": "string"
+					},
+					"destinations": {
+						"items": {
+							"$ref": "#/components/schemas/NotificationDestination"
+						},
+						"type": ["array", "null"]
+					},
+					"excerpt": {
+						"description": "The first words the person, or for a failed message the sender, wrote",
+						"type": "string"
+					},
+					"kind": {
+						"description": "comment, mention, review or message",
+						"type": "string"
+					},
+					"person": {
+						"type": "string"
+					},
+					"person_avatar_url": {
+						"type": "string"
+					},
+					"platform": {
+						"type": "string"
+					},
+					"post_id": {
+						"type": "string"
+					},
+					"post_media_id": {
+						"description": "The post's first attachment",
+						"type": "string"
+					},
+					"post_status": {
+						"type": "string"
+					},
+					"post_text": {
+						"description": "The first words of the post",
+						"type": "string"
+					}
+				},
 				"type": "object"
 			},
 			"OIDCAuthenticatedStartInputBody": {
@@ -15604,23 +16400,11 @@
 			"Opportunity": {
 				"additionalProperties": false,
 				"properties": {
-					"angles": {
-						"items": {
-							"$ref": "#/components/schemas/Angle"
-						},
-						"type": ["array", "null"]
-					},
 					"hook": {
 						"type": "string"
 					},
 					"id": {
 						"type": "string"
-					},
-					"platform_treatments": {
-						"items": {
-							"$ref": "#/components/schemas/PlatformTreatment"
-						},
-						"type": ["array", "null"]
 					},
 					"signal_date": {
 						"type": "string"
@@ -15635,16 +16419,7 @@
 						"type": "string"
 					}
 				},
-				"required": [
-					"id",
-					"title",
-					"why_it_fits",
-					"why_now",
-					"signal_date",
-					"hook",
-					"angles",
-					"platform_treatments"
-				],
+				"required": ["id", "title", "why_it_fits", "why_now", "signal_date", "hook"],
 				"type": "object"
 			},
 			"OptimizeMediaImageOutputBody": {
@@ -16236,6 +17011,18 @@
 						},
 						"type": ["array", "null"]
 					},
+					"period_totals": {
+						"$ref": "#/components/schemas/PeriodTotals"
+					},
+					"posting_times": {
+						"$ref": "#/components/schemas/PostingTimes"
+					},
+					"posts": {
+						"items": {
+							"$ref": "#/components/schemas/TimelinePost"
+						},
+						"type": ["array", "null"]
+					},
 					"publication_next_cursor": {
 						"type": "string"
 					},
@@ -16291,6 +17078,9 @@
 					"accounts",
 					"follower_series",
 					"trends",
+					"period_totals",
+					"posts",
+					"posting_times",
 					"publications",
 					"content",
 					"insights",
@@ -16441,6 +17231,239 @@
 				"required": ["pending"],
 				"type": "object"
 			},
+			"PeriodTotal": {
+				"additionalProperties": false,
+				"properties": {
+					"previous": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"value": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["value"],
+				"type": "object"
+			},
+			"PeriodTotals": {
+				"additionalProperties": false,
+				"properties": {
+					"engagement": {
+						"$ref": "#/components/schemas/PeriodTotal"
+					},
+					"followers": {
+						"$ref": "#/components/schemas/PeriodTotal",
+						"description": "Net follower change. Omitted when no account has two readings to compare."
+					},
+					"visibility": {
+						"$ref": "#/components/schemas/PeriodTotal"
+					}
+				},
+				"required": ["visibility", "engagement"],
+				"type": "object"
+			},
+			"Person": {
+				"additionalProperties": false,
+				"properties": {
+					"avatar_url": {
+						"type": "string"
+					},
+					"comments": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"first_at": {
+						"description": "The oldest activity counted here",
+						"format": "date-time",
+						"type": "string"
+					},
+					"first_time": {
+						"description": "They wrote for the first time, on an account that was already collecting two weeks earlier",
+						"type": "boolean"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"id": {
+						"description": "Identifies one identity on one network in this workspace",
+						"type": "string"
+					},
+					"last_answered_at": {
+						"description": "The last answer from this workspace. Omitted when none is known.",
+						"format": "date-time",
+						"type": "string"
+					},
+					"last_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"mentions": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"messages": {
+						"description": "Direct messages they sent. Omitted while older ones may still be on the network.",
+						"format": "int64",
+						"type": "integer"
+					},
+					"name": {
+						"description": "The name on their latest activity",
+						"type": "string"
+					},
+					"note": {
+						"$ref": "#/components/schemas/Note"
+					},
+					"platform": {
+						"type": "string"
+					},
+					"reviews": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["id", "platform", "name", "comments", "mentions", "reviews"],
+				"type": "object"
+			},
+			"PersonFound": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/PersonFound.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"person": {
+						"$ref": "#/components/schemas/Person",
+						"description": "Omitted when nothing can be said about who this is, such as an anonymous review or a network whose comments expire"
+					}
+				},
+				"type": "object"
+			},
+			"PersonNote": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/PersonNote.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"note": {
+						"$ref": "#/components/schemas/Note"
+					}
+				},
+				"type": "object"
+			},
+			"PlanChangeResponse": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/PlanChangeResponse.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"balance_used": {
+						"description": "Credit the customer already had that is taken off due_now, in the lowest unit",
+						"type": "string"
+					},
+					"billing_period": {
+						"description": "Billing period after the change",
+						"enum": ["monthly", "annual"],
+						"type": "string"
+					},
+					"credit_to_balance": {
+						"description": "Credit kept for later payments, in the lowest unit",
+						"type": "string"
+					},
+					"currency_code": {
+						"description": "ISO 4217 currency of every amount",
+						"type": "string"
+					},
+					"due_now": {
+						"description": "Charged when the change is made, in the currency's lowest unit. 0 when nothing is due",
+						"type": "string"
+					},
+					"effective": {
+						"description": "When the first payment for the new plan is taken",
+						"enum": ["now", "after_trial"],
+						"type": "string"
+					},
+					"next_billed_at": {
+						"description": "When the next payment is taken",
+						"type": "string"
+					},
+					"next_total": {
+						"description": "Charged on next_billed_at, in the lowest unit",
+						"type": "string"
+					},
+					"plan_id": {
+						"description": "Plan after the change",
+						"enum": ["founder", "team", "agency"],
+						"type": "string"
+					},
+					"recurring_tax": {
+						"description": "Tax included in recurring_total, in the lowest unit",
+						"type": "string"
+					},
+					"recurring_total": {
+						"description": "Charged each billing period, in the lowest unit",
+						"type": "string"
+					},
+					"trialing": {
+						"description": "Whether the free trial continues",
+						"type": "boolean"
+					},
+					"unused_credit": {
+						"description": "Value of the unused time on the current plan, already taken off due_now, in the lowest unit",
+						"type": "string"
+					}
+				},
+				"required": [
+					"plan_id",
+					"billing_period",
+					"currency_code",
+					"due_now",
+					"unused_credit",
+					"balance_used",
+					"credit_to_balance",
+					"next_total",
+					"recurring_total",
+					"recurring_tax",
+					"trialing",
+					"effective"
+				],
+				"type": "object"
+			},
+			"PlanChangeSelection": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/PlanChangeSelection.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"billing_period": {
+						"description": "Billing period",
+						"enum": ["monthly", "annual"],
+						"type": "string"
+					},
+					"plan_id": {
+						"description": "Plan ID: founder (Solo), team, or agency",
+						"enum": ["founder", "team", "agency"],
+						"type": "string"
+					}
+				},
+				"required": ["plan_id", "billing_period"],
+				"type": "object"
+			},
 			"PlanScratchpadInputBody": {
 				"additionalProperties": false,
 				"properties": {
@@ -16465,28 +17488,6 @@
 					}
 				},
 				"required": ["workspace_id", "items"],
-				"type": "object"
-			},
-			"PlatformTreatment": {
-				"additionalProperties": false,
-				"properties": {
-					"format": {
-						"type": "string"
-					},
-					"media": {
-						"type": "string"
-					},
-					"objective": {
-						"type": "string"
-					},
-					"platform": {
-						"type": "string"
-					},
-					"rationale": {
-						"type": "string"
-					}
-				},
-				"required": ["platform", "objective", "format", "rationale", "media"],
 				"type": "object"
 			},
 			"Policy": {
@@ -16661,6 +17662,24 @@
 				"required": ["status", "expires_in", "interval"],
 				"type": "object"
 			},
+			"PostBuilderStatusOutputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/PostBuilderStatusOutputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"rewrite": {
+						"description": "Whether this server can rewrite selected text",
+						"type": "boolean"
+					}
+				},
+				"required": ["rewrite"],
+				"type": "object"
+			},
 			"PostImportOverviewResponse": {
 				"additionalProperties": false,
 				"properties": {
@@ -16771,6 +17790,28 @@
 				"required": ["uri", "cid"],
 				"type": "object"
 			},
+			"PostingDay": {
+				"additionalProperties": false,
+				"properties": {
+					"of_usual": {
+						"format": "double",
+						"type": "number"
+					},
+					"posts": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"weekday": {
+						"description": "Workspace-local day, 0=Sunday to 6=Saturday",
+						"format": "int64",
+						"maximum": 6,
+						"minimum": 0,
+						"type": "integer"
+					}
+				},
+				"required": ["weekday", "posts", "of_usual"],
+				"type": "object"
+			},
 			"PostingScheduleResponse": {
 				"additionalProperties": false,
 				"properties": {
@@ -16844,6 +17885,73 @@
 					"is_active",
 					"created_at"
 				],
+				"type": "object"
+			},
+			"PostingTime": {
+				"additionalProperties": false,
+				"properties": {
+					"hour": {
+						"description": "Workspace-local hour",
+						"format": "int64",
+						"maximum": 23,
+						"minimum": 0,
+						"type": "integer"
+					},
+					"of_usual": {
+						"description": "Median of each post's result divided by what its account usually gets. 1 is the usual result.",
+						"format": "double",
+						"type": "number"
+					},
+					"posts": {
+						"description": "Comparable posts published in this hour",
+						"format": "int64",
+						"type": "integer"
+					},
+					"typical": {
+						"description": "Median result of those posts, adding each post's destinations together",
+						"format": "int64",
+						"type": "integer"
+					},
+					"weekday": {
+						"description": "Workspace-local day, 0=Sunday to 6=Saturday",
+						"format": "int64",
+						"maximum": 6,
+						"minimum": 0,
+						"type": "integer"
+					}
+				},
+				"required": ["weekday", "hour", "posts", "typical", "of_usual"],
+				"type": "object"
+			},
+			"PostingTimes": {
+				"additionalProperties": false,
+				"properties": {
+					"days": {
+						"description": "Weekdays with enough posts to compare, best first",
+						"items": {
+							"$ref": "#/components/schemas/PostingDay"
+						},
+						"type": ["array", "null"]
+					},
+					"posts": {
+						"description": "Posts in the range that can be compared with their account's usual result",
+						"format": "int64",
+						"type": "integer"
+					},
+					"required": {
+						"description": "Comparable posts needed before times are returned",
+						"format": "int64",
+						"type": "integer"
+					},
+					"times": {
+						"description": "Hours with at least one comparable post. Empty when there are too few posts.",
+						"items": {
+							"$ref": "#/components/schemas/PostingTime"
+						},
+						"type": ["array", "null"]
+					}
+				},
+				"required": ["posts", "required", "times", "days"],
 				"type": "object"
 			},
 			"Preference": {
@@ -17363,6 +18471,46 @@
 					}
 				},
 				"required": ["images"],
+				"type": "object"
+			},
+			"PreviewWeekCardOutputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/PreviewWeekCardOutputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"change": {
+						"description": "How the first fact compares with the week before",
+						"type": "string"
+					},
+					"data_base64": {
+						"description": "Base64-encoded PNG at its publishing size. Exports hold the same pixels.",
+						"type": "string"
+					},
+					"facts": {
+						"description": "What the picture says, largest first, such as: 1,204 post views",
+						"items": {
+							"type": "string"
+						},
+						"type": "array"
+					},
+					"height": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"mime_type": {
+						"type": "string"
+					},
+					"width": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["mime_type", "data_base64", "width", "height", "facts"],
 				"type": "object"
 			},
 			"Profile": {
@@ -18226,6 +19374,10 @@
 					"enabled": {
 						"type": "boolean"
 					},
+					"includes_sender": {
+						"description": "Whether the recipient sees the sender's name, email and workspace",
+						"type": "boolean"
+					},
 					"max_message_characters": {
 						"format": "int64",
 						"type": "integer"
@@ -18246,7 +19398,8 @@
 					"app_version",
 					"max_message_characters",
 					"max_screenshot_bytes",
-					"diagnostic_categories"
+					"diagnostic_categories",
+					"includes_sender"
 				],
 				"type": "object"
 			},
@@ -18480,6 +19633,22 @@
 					}
 				},
 				"required": ["id", "workspace_id", "state", "revision", "created_at", "updated_at"],
+				"type": "object"
+			},
+			"PublicationHeadlineMetric": {
+				"additionalProperties": false,
+				"properties": {
+					"kind": {
+						"description": "Engagements stand in when no destination reports views",
+						"enum": ["views", "engagements"],
+						"type": "string"
+					},
+					"value": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["kind", "value"],
 				"type": "object"
 			},
 			"PublicationLifecycleActor": {
@@ -18858,6 +20027,10 @@
 					"content_profile": {
 						"type": "string"
 					},
+					"corrects_publication_id": {
+						"description": "Failed Publication this one corrects. It can never send to a destination that Publication already reached.",
+						"type": "string"
+					},
 					"created_at": {
 						"type": "string"
 					},
@@ -18877,6 +20050,10 @@
 					},
 					"goal": {
 						"type": "string"
+					},
+					"headline_metric": {
+						"$ref": "#/components/schemas/PublicationHeadlineMetric",
+						"description": "Stored result of a published post, on signed-in list reads only. Omitted until a network reports a number."
 					},
 					"id": {
 						"type": "string"
@@ -19244,6 +20421,10 @@
 						"format": "date-time",
 						"type": "string"
 					},
+					"decided_by_name": {
+						"description": "Name typed by the person who decided through a review link. Not verified.",
+						"type": "string"
+					},
 					"decision": {
 						"type": "string"
 					},
@@ -19259,6 +20440,10 @@
 					},
 					"includes_schedule": {
 						"type": "boolean"
+					},
+					"link_id": {
+						"description": "Review link this version was sent through, instead of to a named approver",
+						"type": "string"
 					},
 					"note": {
 						"type": "string"
@@ -19815,6 +21000,45 @@
 				"required": ["low_runway_enabled", "queue_emptied_enabled", "runway_days"],
 				"type": "object"
 			},
+			"QuotedText": {
+				"additionalProperties": false,
+				"properties": {
+					"match": {
+						"description": "These words answer the search",
+						"type": "boolean"
+					},
+					"text": {
+						"type": "string"
+					}
+				},
+				"required": ["text"],
+				"type": "object"
+			},
+			"ReadWebsiteInputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/ReadWebsiteInputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"url": {
+						"description": "Public website address. https:// is added when missing",
+						"maxLength": 2000,
+						"minLength": 3,
+						"type": "string"
+					},
+					"workspace_id": {
+						"description": "Workspace the reading is for",
+						"minLength": 1,
+						"type": "string"
+					}
+				},
+				"required": ["workspace_id", "url"],
+				"type": "object"
+			},
 			"Readiness": {
 				"additionalProperties": false,
 				"properties": {
@@ -20339,6 +21563,98 @@
 					}
 				},
 				"required": ["email", "password"],
+				"type": "object"
+			},
+			"Regular": {
+				"additionalProperties": false,
+				"properties": {
+					"avatar_url": {
+						"type": "string"
+					},
+					"comments": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"days": {
+						"description": "Workspace-local days in the period on which they wrote",
+						"format": "int64",
+						"type": "integer"
+					},
+					"first_at": {
+						"description": "The oldest activity counted here",
+						"format": "date-time",
+						"type": "string"
+					},
+					"first_time": {
+						"description": "They wrote for the first time, on an account that was already collecting two weeks earlier",
+						"type": "boolean"
+					},
+					"handle": {
+						"type": "string"
+					},
+					"id": {
+						"description": "Identifies one identity on one network in this workspace",
+						"type": "string"
+					},
+					"last_answered_at": {
+						"description": "The last answer from this workspace. Omitted when none is known.",
+						"format": "date-time",
+						"type": "string"
+					},
+					"last_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"mentions": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"messages": {
+						"description": "Direct messages they sent. Omitted while older ones may still be on the network.",
+						"format": "int64",
+						"type": "integer"
+					},
+					"name": {
+						"description": "The name on their latest activity",
+						"type": "string"
+					},
+					"note": {
+						"$ref": "#/components/schemas/Note"
+					},
+					"platform": {
+						"type": "string"
+					},
+					"reviews": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"waiting": {
+						"$ref": "#/components/schemas/Waiting",
+						"description": "What still has no answer, oldest first. Omitted when nothing waits."
+					}
+				},
+				"required": ["days", "id", "platform", "name", "comments", "mentions", "reviews"],
+				"type": "object"
+			},
+			"RegularPeople": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/RegularPeople.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"items": {
+						"description": "Up to 50 people who wrote on at least two days, most days first",
+						"items": {
+							"$ref": "#/components/schemas/Regular"
+						},
+						"type": "array"
+					}
+				},
+				"required": ["items"],
 				"type": "object"
 			},
 			"RemoveAvatarOutputBody": {
@@ -22296,6 +23612,281 @@
 				"required": ["field", "severity", "message"],
 				"type": "object"
 			},
+			"ReviewLinkDecision": {
+				"additionalProperties": false,
+				"properties": {
+					"at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"decision": {
+						"enum": ["approved", "changes_requested"],
+						"type": "string"
+					},
+					"name": {
+						"description": "Name typed by the person who decided. Not verified.",
+						"type": "string"
+					}
+				},
+				"required": ["name", "decision", "at"],
+				"type": "object"
+			},
+			"ReviewLinkDecisionItem": {
+				"additionalProperties": false,
+				"properties": {
+					"epoch": {
+						"description": "The version the person was shown",
+						"format": "int64",
+						"minimum": 1,
+						"type": "integer"
+					},
+					"review_id": {
+						"maxLength": 64,
+						"minLength": 1,
+						"type": "string"
+					}
+				},
+				"required": ["review_id", "epoch"],
+				"type": "object"
+			},
+			"ReviewLinkDecisionResult": {
+				"additionalProperties": false,
+				"properties": {
+					"outcome": {
+						"description": "changed: the post is no longer the version that was shown, and nothing was recorded",
+						"enum": ["recorded", "changed", "already_decided", "unavailable"],
+						"type": "string"
+					},
+					"review_id": {
+						"type": "string"
+					}
+				},
+				"required": ["review_id", "outcome"],
+				"type": "object"
+			},
+			"ReviewLinkInfo": {
+				"additionalProperties": false,
+				"properties": {
+					"created_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"created_by_name": {
+						"description": "Display name of the team member who made it, or their username. Empty when they have set neither.",
+						"type": "string"
+					},
+					"expires_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"id": {
+						"type": "string"
+					},
+					"last_decision": {
+						"$ref": "#/components/schemas/ReviewLinkDecision"
+					},
+					"opened_at": {
+						"description": "When someone last opened it",
+						"format": "date-time",
+						"type": "string"
+					},
+					"posts": {
+						"items": {
+							"$ref": "#/components/schemas/ReviewLinkPost"
+						},
+						"type": "array"
+					},
+					"status": {
+						"description": "unavailable: its maker can no longer send posts for review, or the workspace stopped accepting links",
+						"enum": ["open", "finished", "stopped", "expired", "unavailable"],
+						"type": "string"
+					}
+				},
+				"required": ["id", "status", "created_by_name", "created_at", "expires_at", "posts"],
+				"type": "object"
+			},
+			"ReviewLinkItem": {
+				"additionalProperties": false,
+				"properties": {
+					"epoch": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"feedback": {
+						"type": "string"
+					},
+					"media": {
+						"additionalProperties": {
+							"type": "string"
+						},
+						"description": "Address of each file in this version, valid only while the link is",
+						"type": "object"
+					},
+					"note": {
+						"type": "string"
+					},
+					"outputs": {
+						"items": {
+							"$ref": "#/components/schemas/ReviewLinkOutputSettings"
+						},
+						"type": ["array", "null"]
+					},
+					"post": {
+						"$ref": "#/components/schemas/PublicationResponse",
+						"description": "The submitted version. Omitted while the author is changing the post."
+					},
+					"post_id": {
+						"type": "string"
+					},
+					"resent": {
+						"description": "An earlier version of this post was sent through the same link",
+						"type": "boolean"
+					},
+					"review_id": {
+						"type": "string"
+					},
+					"state": {
+						"enum": ["pending", "approved", "changes_requested", "updating"],
+						"type": "string"
+					}
+				},
+				"required": ["post_id", "review_id", "epoch", "state", "resent"],
+				"type": "object"
+			},
+			"ReviewLinkOutputSettings": {
+				"additionalProperties": false,
+				"properties": {
+					"output_profile": {
+						"type": "string"
+					},
+					"platform": {
+						"type": "string"
+					},
+					"settings": {
+						"items": {
+							"$ref": "#/components/schemas/SettingDefinition"
+						},
+						"type": "array"
+					}
+				},
+				"required": ["platform", "output_profile", "settings"],
+				"type": "object"
+			},
+			"ReviewLinkPage": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/ReviewLinkPage.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"expires_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"items": {
+						"description": "The posts sent through this link, in the order they go out. Empty unless the link is open.",
+						"items": {
+							"$ref": "#/components/schemas/ReviewLinkItem"
+						},
+						"type": "array"
+					},
+					"status": {
+						"enum": ["open", "finished", "stopped", "expired", "unavailable"],
+						"type": "string"
+					},
+					"workspace": {
+						"$ref": "#/components/schemas/ReviewLinkWorkspace",
+						"description": "Present while the link is open or finished"
+					}
+				},
+				"required": ["status", "items"],
+				"type": "object"
+			},
+			"ReviewLinkPost": {
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"label": {
+						"description": "The post's title, or the start of its text",
+						"type": "string"
+					},
+					"state": {
+						"enum": ["pending", "approved", "changes_requested", "updating"],
+						"type": "string"
+					}
+				},
+				"required": ["id", "label", "state"],
+				"type": "object"
+			},
+			"ReviewLinkPosts": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/ReviewLinkPosts.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"note": {
+						"maxLength": 4000,
+						"type": "string"
+					},
+					"publications": {
+						"items": {
+							"$ref": "#/components/schemas/PublicationReviewBatchItem"
+						},
+						"maxItems": 20,
+						"minItems": 1,
+						"type": ["array", "null"]
+					},
+					"workspace_id": {
+						"minLength": 1,
+						"type": "string"
+					}
+				},
+				"required": ["workspace_id", "note", "publications"],
+				"type": "object"
+			},
+			"ReviewLinkToken": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/ReviewLinkToken.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"token": {
+						"pattern": "^[0-9a-f]{64}$",
+						"type": "string"
+					}
+				},
+				"required": ["token"],
+				"type": "object"
+			},
+			"ReviewLinkWorkspace": {
+				"additionalProperties": false,
+				"properties": {
+					"avatar_url": {
+						"type": "string"
+					},
+					"color": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					}
+				},
+				"required": ["name", "color"],
+				"type": "object"
+			},
 			"ReviewReply": {
 				"additionalProperties": false,
 				"properties": {
@@ -22411,6 +24002,140 @@
 					}
 				},
 				"required": ["revoked"],
+				"type": "object"
+			},
+			"RewriteLimitDTO": {
+				"additionalProperties": false,
+				"properties": {
+					"max_characters": {
+						"description": "Characters it accepts for the whole post",
+						"format": "int64",
+						"maximum": 100000,
+						"minimum": 1,
+						"type": "integer"
+					},
+					"platform": {
+						"description": "Network that counts the text",
+						"maxLength": 64,
+						"minLength": 1,
+						"type": "string"
+					}
+				},
+				"required": ["platform", "max_characters"],
+				"type": "object"
+			},
+			"RewritePostTextInputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/RewritePostTextInputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"after": {
+						"description": "Post text after the selection",
+						"maxLength": 12000,
+						"type": "string"
+					},
+					"before": {
+						"description": "Post text before the selection",
+						"maxLength": 12000,
+						"type": "string"
+					},
+					"instruction": {
+						"description": "One line from the author. Required for instruction and not allowed otherwise.",
+						"maxLength": 300,
+						"type": "string"
+					},
+					"intent": {
+						"description": "What to do with the selected text. instruction follows the instruction field; fit shortens until the whole post is inside every limit.",
+						"enum": ["shorter", "clearer", "punchier", "spelling", "instruction", "fit"],
+						"type": "string"
+					},
+					"limits": {
+						"description": "Networks this text goes to. Required for fit.",
+						"items": {
+							"$ref": "#/components/schemas/RewriteLimitDTO"
+						},
+						"maxItems": 12,
+						"type": ["array", "null"]
+					},
+					"mentions": {
+						"description": "Selected mentions whose text must survive exactly. Links, handles and hashtags are found in the text.",
+						"items": {
+							"type": "string"
+						},
+						"maxItems": 50,
+						"type": ["array", "null"]
+					},
+					"selection": {
+						"description": "Text to replace",
+						"maxLength": 12000,
+						"minLength": 1,
+						"type": "string"
+					},
+					"social_account_ids": {
+						"description": "Accounts this text goes to. One voice shared by all of them is used; otherwise the Workspace default.",
+						"items": {
+							"type": "string"
+						},
+						"maxItems": 100,
+						"type": ["array", "null"],
+						"uniqueItems": true
+					},
+					"voice_profile_id": {
+						"description": "Voice chosen for this post",
+						"type": "string"
+					},
+					"workspace_id": {
+						"description": "Workspace ID",
+						"minLength": 1,
+						"type": "string"
+					}
+				},
+				"required": ["workspace_id", "intent", "selection"],
+				"type": "object"
+			},
+			"RewriteResult": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/RewriteResult.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"model": {
+						"description": "Model that wrote the versions",
+						"type": "string"
+					},
+					"versions": {
+						"description": "Up to three versions, best first. Empty when the selected text needs no change.",
+						"items": {
+							"$ref": "#/components/schemas/RewriteVersion"
+						},
+						"type": "array"
+					}
+				},
+				"required": ["versions", "model"],
+				"type": "object"
+			},
+			"RewriteVersion": {
+				"additionalProperties": false,
+				"properties": {
+					"fits": {
+						"description": "Whether the whole post is inside every limit with this version in place",
+						"type": "boolean"
+					},
+					"text": {
+						"description": "Replacement for the selected text",
+						"type": "string"
+					}
+				},
+				"required": ["text", "fits"],
 				"type": "object"
 			},
 			"RollbackThemeInputBody": {
@@ -23883,6 +25608,10 @@
 					"archived": {
 						"type": "boolean"
 					},
+					"follow_up": {
+						"description": "Flag or clear follow-up for the Workspace, independently of read and archive state",
+						"type": "boolean"
+					},
 					"read": {
 						"type": "boolean"
 					},
@@ -23948,6 +25677,34 @@
 					}
 				},
 				"required": ["workspace_id", "ids"],
+				"type": "object"
+			},
+			"SetPersonNoteInputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/SetPersonNoteInputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"expected_revision": {
+						"description": "The revision you read, or 0 when there was no note",
+						"format": "int64",
+						"minimum": 0,
+						"type": "integer"
+					},
+					"text": {
+						"description": "One line. Empty removes the note.",
+						"maxLength": 280,
+						"type": "string"
+					},
+					"workspace_id": {
+						"type": "string"
+					}
+				},
+				"required": ["workspace_id", "text", "expected_revision"],
 				"type": "object"
 			},
 			"SetUserPlanInputBody": {
@@ -24364,66 +26121,6 @@
 					}
 				},
 				"required": ["challenge_id", "manual_entry_key", "otpauth_url", "qr_code_data_url"],
-				"type": "object"
-			},
-			"ShortenPostInputBody": {
-				"additionalProperties": false,
-				"properties": {
-					"$schema": {
-						"description": "A URL to the JSON Schema for this object.",
-						"examples": ["https://example.com/api/v1/schemas/ShortenPostInputBody.json"],
-						"format": "uri",
-						"readOnly": true,
-						"type": "string"
-					},
-					"max_characters": {
-						"description": "Character limit the text must fit",
-						"format": "int64",
-						"maximum": 100000,
-						"minimum": 1,
-						"type": "integer"
-					},
-					"platform": {
-						"description": "Destination platform that counts the text",
-						"maxLength": 64,
-						"minLength": 1,
-						"type": "string"
-					},
-					"text": {
-						"description": "Post text to shorten",
-						"maxLength": 12000,
-						"minLength": 1,
-						"type": "string"
-					},
-					"workspace_id": {
-						"description": "Workspace ID",
-						"type": "string"
-					}
-				},
-				"required": ["workspace_id", "text", "platform", "max_characters"],
-				"type": "object"
-			},
-			"ShortenResult": {
-				"additionalProperties": false,
-				"properties": {
-					"$schema": {
-						"description": "A URL to the JSON Schema for this object.",
-						"examples": ["https://example.com/api/v1/schemas/ShortenResult.json"],
-						"format": "uri",
-						"readOnly": true,
-						"type": "string"
-					},
-					"model": {
-						"type": "string"
-					},
-					"text": {
-						"type": "string"
-					},
-					"truncated": {
-						"type": "boolean"
-					}
-				},
-				"required": ["text", "truncated", "model"],
 				"type": "object"
 			},
 			"SignMediaUploadPartsInputBody": {
@@ -25012,6 +26709,24 @@
 				"required": ["key", "name", "provider_url", "photos", "videos", "audio", "attribution"],
 				"type": "object"
 			},
+			"StopReviewLinkInputBody": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/StopReviewLinkInputBody.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"workspace_id": {
+						"minLength": 1,
+						"type": "string"
+					}
+				},
+				"required": ["workspace_id"],
+				"type": "object"
+			},
 			"Style": {
 				"additionalProperties": false,
 				"properties": {
@@ -25269,6 +26984,11 @@
 					"screenshot": {
 						"$ref": "#/components/schemas/Screenshot",
 						"description": "Optional user-approved PNG or JPEG screenshot"
+					},
+					"workspace_id": {
+						"description": "Workspace the sender is in. Its name goes along only when they are a member.",
+						"maxLength": 96,
+						"type": "string"
 					}
 				},
 				"required": ["category", "message"],
@@ -27268,6 +28988,281 @@
 				"required": ["display", "title", "body", "label", "metadata", "code"],
 				"type": "object"
 			},
+			"TimelinePost": {
+				"additionalProperties": false,
+				"properties": {
+					"media_id": {
+						"type": "string"
+					},
+					"media_type": {
+						"enum": ["image", "video"],
+						"type": "string"
+					},
+					"platforms": {
+						"items": {
+							"type": "string"
+						},
+						"type": ["array", "null"]
+					},
+					"publication_id": {
+						"type": "string"
+					},
+					"published_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"title": {
+						"type": "string"
+					}
+				},
+				"required": ["publication_id", "title", "published_at", "platforms"],
+				"type": "object"
+			},
+			"Today": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/Today.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"chats": {
+						"$ref": "#/components/schemas/TodayChats",
+						"description": "Direct conversations without an answer. Omitted for people who cannot reply."
+					},
+					"days": {
+						"description": "Today and tomorrow, in that order",
+						"items": {
+							"$ref": "#/components/schemas/TodayDay"
+						},
+						"type": ["array", "null"]
+					},
+					"drafts": {
+						"description": "Undated drafts, most recently changed first. Omitted for people who cannot edit.",
+						"items": {
+							"$ref": "#/components/schemas/PublicationResponse"
+						},
+						"type": "array"
+					},
+					"failed": {
+						"$ref": "#/components/schemas/TodayFailed"
+					},
+					"notes": {
+						"description": "Scratchpad notes that are not posts yet. Omitted for people who cannot edit.",
+						"items": {
+							"$ref": "#/components/schemas/TodayNote"
+						},
+						"type": "array"
+					},
+					"repeats": {
+						"description": "Older posts that did best, by stored results. Omitted for people who cannot edit.",
+						"items": {
+							"$ref": "#/components/schemas/PublicationResponse"
+						},
+						"type": "array"
+					},
+					"timezone": {
+						"description": "IANA time zone of the local days and times",
+						"type": "string"
+					},
+					"waiting": {
+						"$ref": "#/components/schemas/TodayWaiting",
+						"description": "People without an answer. Omitted for people who cannot reply."
+					},
+					"week": {
+						"$ref": "#/components/schemas/TodayWeek"
+					}
+				},
+				"required": ["timezone", "days", "failed", "week"],
+				"type": "object"
+			},
+			"TodayBestPost": {
+				"additionalProperties": false,
+				"properties": {
+					"media_id": {
+						"type": "string"
+					},
+					"media_type": {
+						"enum": ["image", "video"],
+						"type": "string"
+					},
+					"platforms": {
+						"items": {
+							"type": "string"
+						},
+						"type": ["array", "null"]
+					},
+					"publication_id": {
+						"type": "string"
+					},
+					"reached": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"title": {
+						"type": "string"
+					}
+				},
+				"required": ["publication_id", "title", "platforms", "reached"],
+				"type": "object"
+			},
+			"TodayChats": {
+				"additionalProperties": false,
+				"properties": {
+					"items": {
+						"description": "What someone chose to come back to first, then the oldest",
+						"items": {
+							"$ref": "#/components/schemas/Conversation"
+						},
+						"type": ["array", "null"]
+					},
+					"total": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["items", "total"],
+				"type": "object"
+			},
+			"TodayCount": {
+				"additionalProperties": false,
+				"properties": {
+					"daily": {
+						"description": "One number per local day, oldest first",
+						"items": {
+							"format": "int64",
+							"type": "integer"
+						},
+						"type": ["array", "null"]
+					},
+					"previous": {
+						"description": "The same span before. Omitted when it was not measured.",
+						"format": "int64",
+						"type": "integer"
+					},
+					"value": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["value", "daily"],
+				"type": "object"
+			},
+			"TodayDay": {
+				"additionalProperties": false,
+				"properties": {
+					"date": {
+						"description": "Workspace-local day",
+						"format": "date",
+						"type": "string"
+					},
+					"ends_at": {
+						"description": "The next local midnight, in UTC",
+						"format": "date-time",
+						"type": "string"
+					},
+					"free_times": {
+						"description": "Posting times still ahead that no post holds",
+						"items": {
+							"$ref": "#/components/schemas/FreePostingTime"
+						},
+						"type": ["array", "null"]
+					},
+					"posts": {
+						"description": "Posts of the day at the time they went or will go out, earliest first",
+						"items": {
+							"$ref": "#/components/schemas/PublicationResponse"
+						},
+						"type": ["array", "null"]
+					},
+					"starts_at": {
+						"description": "Local midnight, in UTC",
+						"format": "date-time",
+						"type": "string"
+					}
+				},
+				"required": ["date", "starts_at", "ends_at", "posts", "free_times"],
+				"type": "object"
+			},
+			"TodayFailed": {
+				"additionalProperties": false,
+				"properties": {
+					"posts": {
+						"description": "Failed posts nobody dismissed, newest first",
+						"items": {
+							"$ref": "#/components/schemas/PublicationResponse"
+						},
+						"type": ["array", "null"]
+					},
+					"total": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["posts", "total"],
+				"type": "object"
+			},
+			"TodayNote": {
+				"additionalProperties": false,
+				"properties": {
+					"created_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"id": {
+						"type": "string"
+					},
+					"planned_date": {
+						"format": "date",
+						"type": "string"
+					},
+					"text": {
+						"type": "string"
+					}
+				},
+				"required": ["id", "text", "created_at"],
+				"type": "object"
+			},
+			"TodayWaiting": {
+				"additionalProperties": false,
+				"properties": {
+					"items": {
+						"description": "The most valuable first, then the oldest",
+						"items": {
+							"$ref": "#/components/schemas/EngagementItem"
+						},
+						"type": ["array", "null"]
+					},
+					"total": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["items", "total"],
+				"type": "object"
+			},
+			"TodayWeek": {
+				"additionalProperties": false,
+				"properties": {
+					"answered": {
+						"$ref": "#/components/schemas/TodayCount"
+					},
+					"best": {
+						"$ref": "#/components/schemas/TodayBestPost"
+					},
+					"reached": {
+						"$ref": "#/components/schemas/TodayCount",
+						"description": "Times posts were seen. Omitted when nothing was measured."
+					},
+					"sent": {
+						"$ref": "#/components/schemas/TodayCount"
+					}
+				},
+				"required": ["sent"],
+				"type": "object"
+			},
 			"ToggleImageEditorDesignFavoriteOutputBody": {
 				"additionalProperties": false,
 				"properties": {
@@ -27370,6 +29365,10 @@
 						"format": "date-time",
 						"type": "string"
 					},
+					"icon_url": {
+						"description": "Path of the destination site's icon on this server, for signed-in members. Omitted until one is stored",
+						"type": "string"
+					},
 					"id": {
 						"type": "string"
 					},
@@ -27384,6 +29383,18 @@
 						"description": "Created in the link library, API or an import (standalone) or in the post composer (post)",
 						"enum": ["standalone", "post"],
 						"type": "string"
+					},
+					"platforms": {
+						"description": "Networks those posts went to. Only in the link list",
+						"items": {
+							"type": "string"
+						},
+						"type": "array"
+					},
+					"posts": {
+						"description": "Published posts that carry this link. Only in the link list",
+						"format": "int64",
+						"type": "integer"
 					},
 					"revision": {
 						"format": "int64",
@@ -27417,6 +29428,14 @@
 					},
 					"title": {
 						"type": "string"
+					},
+					"trend": {
+						"description": "Stored clicks per Workspace day for the last 30 days, oldest first. Only in the link list, and omitted without clicks",
+						"items": {
+							"format": "int64",
+							"type": "integer"
+						},
+						"type": "array"
 					}
 				},
 				"required": [
@@ -27679,6 +29698,10 @@
 						},
 						"type": "array"
 					},
+					"previous_clicks": {
+						"format": "int64",
+						"type": "integer"
+					},
 					"updated_at": {
 						"format": "date-time",
 						"type": "string"
@@ -27887,6 +29910,32 @@
 					}
 				},
 				"required": ["visibility", "followers", "engagement", "views"],
+				"type": "object"
+			},
+			"UnresolvedReply": {
+				"additionalProperties": false,
+				"properties": {
+					"attempted_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"body": {
+						"type": "string"
+					},
+					"job_id": {
+						"type": "string"
+					},
+					"reason": {
+						"enum": ["not_started", "sign_in", "rate_limited", "rejected", "unknown"],
+						"type": "string"
+					},
+					"state": {
+						"description": "An unconfirmed reply may already be on the network. Check there before sending it again.",
+						"enum": ["not_sent", "unconfirmed"],
+						"type": "string"
+					}
+				},
+				"required": ["job_id", "body", "state", "reason", "attempted_at"],
 				"type": "object"
 			},
 			"UpdateAccountInputBody": {
@@ -28544,6 +30593,10 @@
 						"readOnly": true,
 						"type": "string"
 					},
+					"allow_review_links": {
+						"description": "Let an approval through a review link count when every post needs client review. Enabling needs a signed-in browser session.",
+						"type": "boolean"
+					},
 					"approver_review_only": {
 						"description": "Limit members with the approver role to posts sent to them for review plus scheduled and published posts. They can no longer read other drafts or the media library, or connect accounts.",
 						"type": "boolean"
@@ -28610,6 +30663,10 @@
 						"readOnly": true,
 						"type": "string"
 					},
+					"allow_review_links": {
+						"description": "Whether an approval through a review link counts when every post needs client review. Links are always available when it does not.",
+						"type": "boolean"
+					},
 					"approver_review_only": {
 						"description": "Whether members with the approver role are limited to posts sent to them for review plus scheduled and published posts",
 						"type": "boolean"
@@ -28671,7 +30728,8 @@
 					"slot_end_hour",
 					"slot_interval_minutes",
 					"require_client_review",
-					"approver_review_only"
+					"approver_review_only",
+					"allow_review_links"
 				],
 				"type": "object"
 			},
@@ -28808,6 +30866,9 @@
 					"read_at": {
 						"format": "date-time",
 						"type": "string"
+					},
+					"subject": {
+						"$ref": "#/components/schemas/NotificationSubject"
 					},
 					"title": {
 						"type": "string"
@@ -29024,6 +31085,21 @@
 					"last_used_at",
 					"created_at"
 				],
+				"type": "object"
+			},
+			"UsualResult": {
+				"additionalProperties": false,
+				"properties": {
+					"posts": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"value": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["value", "posts"],
 				"type": "object"
 			},
 			"ValidationIssue": {
@@ -29638,6 +31714,398 @@
 					}
 				},
 				"required": ["definition"],
+				"type": "object"
+			},
+			"Waiting": {
+				"additionalProperties": false,
+				"properties": {
+					"conversation_id": {
+						"type": "string"
+					},
+					"item_id": {
+						"type": "string"
+					}
+				},
+				"type": "object"
+			},
+			"WebsiteColor": {
+				"additionalProperties": false,
+				"properties": {
+					"name": {
+						"description": "The site's own name for the color, when it has one",
+						"type": "string"
+					},
+					"role": {
+						"enum": ["main", "accent", "background", "text"],
+						"type": "string"
+					},
+					"value": {
+						"description": "Hexadecimal color",
+						"type": "string"
+					}
+				},
+				"required": ["role", "value"],
+				"type": "object"
+			},
+			"WebsiteLogo": {
+				"additionalProperties": false,
+				"properties": {
+					"data_url": {
+						"type": "string"
+					},
+					"filename": {
+						"type": "string"
+					}
+				},
+				"required": ["data_url", "filename"],
+				"type": "object"
+			},
+			"WebsitePage": {
+				"additionalProperties": false,
+				"properties": {
+					"description": {
+						"type": "string"
+					},
+					"headline": {
+						"type": "string"
+					},
+					"host": {
+						"type": "string"
+					},
+					"language": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"url": {
+						"type": "string"
+					}
+				},
+				"required": ["url", "host", "name"],
+				"type": "object"
+			},
+			"WebsitePost": {
+				"additionalProperties": false,
+				"properties": {
+					"purpose": {
+						"enum": ["what", "detail", "question"],
+						"type": "string"
+					},
+					"source": {
+						"description": "The exact line of the site the post comes from",
+						"type": "string"
+					},
+					"starter": {
+						"description": "The text is the site's own words, ready to be rewritten",
+						"type": "boolean"
+					},
+					"text": {
+						"type": "string"
+					}
+				},
+				"required": ["purpose", "text", "source"],
+				"type": "object"
+			},
+			"WebsiteVoice": {
+				"additionalProperties": false,
+				"properties": {
+					"emoji": {
+						"type": "boolean"
+					},
+					"examples": {
+						"description": "The site's own sentences",
+						"items": {
+							"type": "string"
+						},
+						"type": ["array", "null"]
+					},
+					"exclamation": {
+						"type": "boolean"
+					},
+					"person": {
+						"description": "Who the site speaks as",
+						"enum": ["we", "i", "none"],
+						"type": "string"
+					},
+					"sentences": {
+						"description": "Measured sentence length",
+						"enum": ["short", "medium", "long"],
+						"type": "string"
+					},
+					"summary": {
+						"description": "One sentence about how the site writes",
+						"type": "string"
+					}
+				},
+				"required": ["sentences", "person", "emoji", "exclamation", "examples"],
+				"type": "object"
+			},
+			"Week": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/Week.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"answered": {
+						"$ref": "#/components/schemas/DayCount",
+						"description": "Comments, mentions and reviews answered. Omitted when none ever arrived."
+					},
+					"best": {
+						"$ref": "#/components/schemas/WeekBest",
+						"description": "The post that gained most in the week. It may have gone out earlier."
+					},
+					"days": {
+						"description": "Days of the week that have begun. Below 7 the week is still going, and it is compared with the same days one week earlier.",
+						"format": "int64",
+						"maximum": 7,
+						"minimum": 1,
+						"type": "integer"
+					},
+					"earliest": {
+						"description": "Start of the week the first post went out. Omitted before that.",
+						"format": "date",
+						"type": "string"
+					},
+					"end": {
+						"description": "Last local day of the week",
+						"format": "date",
+						"type": "string"
+					},
+					"growth": {
+						"$ref": "#/components/schemas/WeekGrowth",
+						"description": "Followers gained, by network"
+					},
+					"latest": {
+						"description": "Start of the current week",
+						"format": "date",
+						"type": "string"
+					},
+					"seen": {
+						"$ref": "#/components/schemas/DayCount",
+						"description": "Times posts were seen, as the networks count it. Repeat views count, so it is not a number of people."
+					},
+					"sent": {
+						"$ref": "#/components/schemas/DayCount",
+						"description": "Posts that went out"
+					},
+					"start": {
+						"description": "First local day of the week",
+						"format": "date",
+						"type": "string"
+					},
+					"streak": {
+						"$ref": "#/components/schemas/WeekStreak"
+					},
+					"timezone": {
+						"description": "IANA time zone of the local days",
+						"type": "string"
+					}
+				},
+				"required": ["start", "end", "timezone", "days", "latest", "sent", "streak"],
+				"type": "object"
+			},
+			"WeekBest": {
+				"additionalProperties": false,
+				"properties": {
+					"gained": {
+						"description": "What this post gained in the week",
+						"format": "int64",
+						"type": "integer"
+					},
+					"kind": {
+						"enum": ["views", "engagements"],
+						"type": "string"
+					},
+					"platform": {
+						"type": "string"
+					},
+					"publication_id": {
+						"type": "string"
+					},
+					"published_at": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"rendition_id": {
+						"description": "The output that gained most",
+						"type": "string"
+					},
+					"title": {
+						"type": "string"
+					},
+					"total": {
+						"description": "What all posts gained in the week, in the same kind",
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": [
+					"publication_id",
+					"rendition_id",
+					"platform",
+					"title",
+					"published_at",
+					"kind",
+					"gained",
+					"total"
+				],
+				"type": "object"
+			},
+			"WeekCardLabels": {
+				"additionalProperties": false,
+				"properties": {
+					"answered": {
+						"maxLength": 80,
+						"minLength": 1,
+						"type": "string"
+					},
+					"days": {
+						"description": "Short names of the days, first day of the week first",
+						"items": {
+							"type": "string"
+						},
+						"maxItems": 7,
+						"minItems": 7,
+						"type": "array"
+					},
+					"followers": {
+						"maxLength": 80,
+						"minLength": 1,
+						"type": "string"
+					},
+					"period": {
+						"description": "The dates of the week",
+						"maxLength": 60,
+						"minLength": 1,
+						"type": "string"
+					},
+					"seen": {
+						"maxLength": 80,
+						"minLength": 1,
+						"type": "string"
+					},
+					"sent": {
+						"maxLength": 80,
+						"minLength": 1,
+						"type": "string"
+					},
+					"streak": {
+						"maxLength": 80,
+						"minLength": 1,
+						"type": "string"
+					},
+					"versus": {
+						"description": "Follows the percent change, such as: on the week before",
+						"maxLength": 80,
+						"minLength": 1,
+						"type": "string"
+					}
+				},
+				"required": ["period", "seen", "sent", "followers", "streak", "answered", "versus", "days"],
+				"type": "object"
+			},
+			"WeekCardOptions": {
+				"additionalProperties": false,
+				"properties": {
+					"$schema": {
+						"description": "A URL to the JSON Schema for this object.",
+						"examples": ["https://example.com/api/v1/schemas/WeekCardOptions.json"],
+						"format": "uri",
+						"readOnly": true,
+						"type": "string"
+					},
+					"appearance": {
+						"enum": ["light", "dark"],
+						"type": "string"
+					},
+					"date": {
+						"description": "Any local day of the week, as YYYY-MM-DD. Defaults to the last whole week.",
+						"type": "string"
+					},
+					"hide_change": {
+						"description": "Leave out the comparison with the week before",
+						"type": "boolean"
+					},
+					"hide_followers": {
+						"type": "boolean"
+					},
+					"hide_mark": {
+						"description": "Leave out the OpenPost mark",
+						"type": "boolean"
+					},
+					"hide_names": {
+						"description": "Leave out the Workspace name and logo",
+						"type": "boolean"
+					},
+					"labels": {
+						"$ref": "#/components/schemas/WeekCardLabels",
+						"description": "The words on the picture, in the reader's language"
+					},
+					"locale": {
+						"description": "BCP 47 locale of the numbers. Defaults to English.",
+						"maxLength": 35,
+						"type": "string"
+					},
+					"shape": {
+						"description": "1:1, 4:5 or 16:9",
+						"enum": ["square", "portrait", "landscape"],
+						"type": "string"
+					},
+					"workspace_id": {
+						"minLength": 1,
+						"type": "string"
+					}
+				},
+				"required": ["workspace_id", "shape", "appearance", "labels"],
+				"type": "object"
+			},
+			"WeekGrowth": {
+				"additionalProperties": false,
+				"properties": {
+					"gained": {
+						"description": "Net followers gained over every measured network",
+						"format": "int64",
+						"type": "integer"
+					},
+					"networks": {
+						"description": "Largest gain first",
+						"items": {
+							"$ref": "#/components/schemas/NetworkGrowth"
+						},
+						"type": "array"
+					}
+				},
+				"required": ["gained", "networks"],
+				"type": "object"
+			},
+			"WeekStreak": {
+				"additionalProperties": false,
+				"properties": {
+					"longest": {
+						"description": "The longest run up to this week",
+						"format": "int64",
+						"type": "integer"
+					},
+					"recent": {
+						"description": "Posts per week, oldest first, ending with this week",
+						"items": {
+							"format": "int64",
+							"type": "integer"
+						},
+						"type": "array"
+					},
+					"weeks": {
+						"description": "Weeks in a row with a post, up to this one. A current week without a post yet does not break it.",
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": ["weeks", "longest", "recent"],
 				"type": "object"
 			},
 			"Workflow": {
@@ -30851,6 +33319,10 @@
 						"enum": ["owner", "admin", "member"],
 						"type": "string"
 					},
+					"plan_required": {
+						"description": "Hosted only: this workspace has no plan, so its owner chooses one before anyone works in it",
+						"type": "boolean"
+					},
 					"review_only_access": {
 						"description": "Whether the current user is an approver limited to posts sent to them for review plus scheduled and published posts. Everything else in the workspace is refused.",
 						"type": "boolean"
@@ -30926,17 +33398,12 @@
 					},
 					"next_action": {
 						"description": "Authorized action for the next setup step",
-						"enum": [
-							"name_workspace",
-							"resume_checkout",
-							"connect_destination",
-							"create_publication"
-						],
+						"enum": ["name_workspace", "connect_destination", "create_publication"],
 						"type": "string"
 					},
 					"next_step": {
 						"description": "First incomplete setup step available to the current user",
-						"enum": ["workspace", "subscription", "destination", "composition", "publication"],
+						"enum": ["workspace", "destination", "composition", "publication"],
 						"type": "string"
 					},
 					"steps": {
@@ -30968,7 +33435,7 @@
 					},
 					"id": {
 						"description": "Setup step derived from Workspace state",
-						"enum": ["workspace", "subscription", "destination", "composition", "publication"],
+						"enum": ["workspace", "destination", "composition", "publication"],
 						"type": "string"
 					}
 				},
@@ -37016,6 +39483,96 @@
 				}
 			}
 		},
+		"/analytics/posts/{publication_id}": {
+			"get": {
+				"description": "Returns each published output's stored metrics beside its account's usual result. Never contacts a provider.",
+				"operationId": "get-post-results",
+				"parameters": [
+					{
+						"description": "Publication ID",
+						"in": "path",
+						"name": "publication_id",
+						"required": true,
+						"schema": {
+							"description": "Publication ID",
+							"type": "string"
+						}
+					},
+					{
+						"description": "Workspace ID",
+						"explode": false,
+						"in": "query",
+						"name": "workspace_id",
+						"required": true,
+						"schema": {
+							"description": "Workspace ID",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GetPostResultsOutputBody"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Get the stored results of one post",
+				"tags": ["Analytics"],
+				"x-openpost-automation": {
+					"access": "read",
+					"effect": "query",
+					"exposure": "disabled",
+					"idempotency": "none",
+					"retry": "transient"
+				}
+			}
+		},
 		"/analytics/refresh": {
 			"post": {
 				"operationId": "refresh-analytics",
@@ -37262,6 +39819,300 @@
 					}
 				},
 				"summary": "Check published wording before repurposing",
+				"tags": ["Analytics"]
+			}
+		},
+		"/analytics/week": {
+			"get": {
+				"operationId": "get-analytics-week",
+				"parameters": [
+					{
+						"description": "Workspace ID",
+						"explode": false,
+						"in": "query",
+						"name": "workspace_id",
+						"required": true,
+						"schema": {
+							"description": "Workspace ID",
+							"type": "string"
+						}
+					},
+					{
+						"description": "Any local day of the week, as YYYY-MM-DD. Defaults to the last whole week.",
+						"explode": false,
+						"in": "query",
+						"name": "date",
+						"schema": {
+							"description": "Any local day of the week, as YYYY-MM-DD. Defaults to the last whole week.",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Week"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Read one week of a workspace",
+				"tags": ["Analytics"],
+				"x-openpost-automation": {
+					"access": "read",
+					"effect": "query",
+					"exposure": "disabled",
+					"idempotency": "none",
+					"retry": "transient"
+				}
+			}
+		},
+		"/analytics/week/card": {
+			"post": {
+				"operationId": "preview-week-card",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/WeekCardOptions"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PreviewWeekCardOutputBody"
+								}
+							}
+						},
+						"description": "OK",
+						"headers": {
+							"Cache-Control": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"409": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Conflict"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"429": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Too Many Requests"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					},
+					"503": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Service Unavailable"
+					}
+				},
+				"summary": "Draw a week as a picture",
+				"tags": ["Analytics"]
+			}
+		},
+		"/analytics/week/card/exports": {
+			"post": {
+				"operationId": "export-week-card",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ExportWeekCardInputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ExportWeekCardOutputBody"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"409": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Conflict"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"429": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Too Many Requests"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					},
+					"503": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Service Unavailable"
+					}
+				},
+				"summary": "Save the picture of a week to Media",
 				"tags": ["Analytics"]
 			}
 		},
@@ -46776,7 +49627,7 @@
 		},
 		"/feedback": {
 			"post": {
-				"description": "Only the message and optional screenshot and diagnostics selected by the user are queued.",
+				"description": "Queues the message and the optional screenshot and diagnostics the user selected. When includes_sender is true in the feedback settings, the recipient also sees the sender's name, email and workspace.",
 				"operationId": "submit-feedback",
 				"requestBody": {
 					"content": {
@@ -53139,6 +55990,16 @@
 						}
 					},
 					{
+						"description": "Only conversations flagged for follow-up",
+						"explode": false,
+						"in": "query",
+						"name": "follow_up_only",
+						"schema": {
+							"description": "Only conversations flagged for follow-up",
+							"type": "boolean"
+						}
+					},
+					{
 						"explode": false,
 						"in": "query",
 						"name": "archived",
@@ -53554,7 +56415,7 @@
 						"description": "Error"
 					}
 				},
-				"summary": "Mark a conversation read or archived",
+				"summary": "Mark a conversation read, archived or for follow-up",
 				"tags": ["Messaging"]
 			}
 		},
@@ -55373,6 +58234,230 @@
 				"tags": ["Billing"]
 			}
 		},
+		"/organizations/{id}/billing/plan": {
+			"post": {
+				"description": "Moves the subscription to another plan or billing period and collects any payment due. Send the amount from the preview; the change is refused with `plan_change_amount_changed` when Paddle now asks for a different one.",
+				"operationId": "change-organization-plan",
+				"parameters": [
+					{
+						"description": "Organization ID",
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"description": "Organization ID",
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ChangePlanInputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PlanChangeResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"409": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Conflict"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					},
+					"501": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Implemented"
+					},
+					"502": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Gateway"
+					}
+				},
+				"summary": "Change an organization plan",
+				"tags": ["Billing"]
+			}
+		},
+		"/organizations/{id}/billing/plan/preview": {
+			"post": {
+				"description": "Returns what Paddle would charge or credit for moving to another plan or billing period. Nothing changes.",
+				"operationId": "preview-organization-plan-change",
+				"parameters": [
+					{
+						"description": "Organization ID",
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"description": "Organization ID",
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PlanChangeSelection"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PlanChangeResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"409": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Conflict"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					},
+					"501": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Implemented"
+					},
+					"502": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Gateway"
+					}
+				},
+				"summary": "Preview an organization plan change",
+				"tags": ["Billing"]
+			}
+		},
 		"/organizations/{id}/billing/portal": {
 			"post": {
 				"operationId": "create-organization-billing-portal-session",
@@ -56652,6 +59737,378 @@
 				"tags": ["Auth"]
 			}
 		},
+		"/people/person": {
+			"get": {
+				"operationId": "get-person",
+				"parameters": [
+					{
+						"explode": false,
+						"in": "query",
+						"name": "workspace_id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"description": "A comment, mention or review they wrote. Send this or conversation_id.",
+						"explode": false,
+						"in": "query",
+						"name": "item_id",
+						"schema": {
+							"description": "A comment, mention or review they wrote. Send this or conversation_id.",
+							"type": "string"
+						}
+					},
+					{
+						"description": "A direct conversation with them",
+						"explode": false,
+						"in": "query",
+						"name": "conversation_id",
+						"schema": {
+							"description": "A direct conversation with them",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PersonFound"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"404": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Found"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Read who wrote a comment, mention, review or message",
+				"tags": ["Engagement"]
+			}
+		},
+		"/people/regulars": {
+			"get": {
+				"operationId": "list-regulars",
+				"parameters": [
+					{
+						"explode": false,
+						"in": "query",
+						"name": "workspace_id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"description": "The last days to count, today included. Zero counts everything stored.",
+						"explode": false,
+						"in": "query",
+						"name": "days",
+						"schema": {
+							"default": 90,
+							"description": "The last days to count, today included. Zero counts everything stored.",
+							"format": "int64",
+							"maximum": 3650,
+							"minimum": 0,
+							"type": "integer"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RegularPeople"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "List the people who come back most",
+				"tags": ["Engagement"]
+			}
+		},
+		"/people/{person_id}/history": {
+			"get": {
+				"operationId": "list-person-history",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "person_id",
+						"required": true,
+						"schema": {
+							"maxLength": 2000,
+							"type": "string"
+						}
+					},
+					{
+						"explode": false,
+						"in": "query",
+						"name": "workspace_id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"explode": false,
+						"in": "query",
+						"name": "cursor",
+						"schema": {
+							"maxLength": 400,
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/History"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"404": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Found"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "List what a person wrote and what was answered",
+				"tags": ["Engagement"]
+			}
+		},
+		"/people/{person_id}/note": {
+			"put": {
+				"operationId": "set-person-note",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "person_id",
+						"required": true,
+						"schema": {
+							"maxLength": 2000,
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SetPersonNoteInputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PersonNote"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"404": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Found"
+					},
+					"409": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Conflict"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Write, change or remove the note about a person",
+				"tags": ["Engagement"]
+			}
+		},
 		"/post-builder/generate": {
 			"post": {
 				"description": "Creates canonical and destination-specific copy for review. It does not save, schedule, or publish anything.",
@@ -56752,15 +60209,15 @@
 				"tags": ["Publications"]
 			}
 		},
-		"/post-builder/shorten": {
+		"/post-builder/rewrite": {
 			"post": {
-				"description": "Returns lightly edited copy that fits the limit, or truncated copy when meaning cannot be kept. It does not save anything.",
-				"operationId": "shorten-post",
+				"description": "Returns up to three replacements for the selected text, in the Workspace's voice. Links, mentions and hashtags are kept, and nothing is saved.",
+				"operationId": "rewrite-post-text",
 				"requestBody": {
 					"content": {
 						"application/json": {
 							"schema": {
-								"$ref": "#/components/schemas/ShortenPostInputBody"
+								"$ref": "#/components/schemas/RewritePostTextInputBody"
 							}
 						}
 					},
@@ -56771,7 +60228,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/ShortenResult"
+									"$ref": "#/components/schemas/RewriteResult"
 								}
 							}
 						},
@@ -56848,7 +60305,46 @@
 						"description": "Service Unavailable"
 					}
 				},
-				"summary": "Shorten post text to fit a character limit",
+				"summary": "Rewrite selected post text",
+				"tags": ["Publications"]
+			}
+		},
+		"/post-builder/status": {
+			"get": {
+				"operationId": "get-post-builder-status",
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PostBuilderStatusOutputBody"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"401": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unauthorized"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Check which writing help is available",
 				"tags": ["Publications"]
 			}
 		},
@@ -57064,6 +60560,133 @@
 				},
 				"summary": "Atomically delete a weekly posting time row",
 				"tags": ["Posting Schedules"]
+			}
+		},
+		"/posting-schedules/free-times": {
+			"get": {
+				"operationId": "list-free-posting-times",
+				"parameters": [
+					{
+						"description": "Workspace ID",
+						"explode": false,
+						"in": "query",
+						"name": "workspace_id",
+						"required": true,
+						"schema": {
+							"description": "Workspace ID",
+							"type": "string"
+						}
+					},
+					{
+						"description": "First workspace-local day (YYYY-MM-DD)",
+						"explode": false,
+						"in": "query",
+						"name": "from",
+						"required": true,
+						"schema": {
+							"description": "First workspace-local day (YYYY-MM-DD)",
+							"format": "date",
+							"type": "string"
+						}
+					},
+					{
+						"description": "Last workspace-local day, included. At most 62 days after the first",
+						"explode": false,
+						"in": "query",
+						"name": "to",
+						"required": true,
+						"schema": {
+							"description": "Last workspace-local day, included. At most 62 days after the first",
+							"format": "date",
+							"type": "string"
+						}
+					},
+					{
+						"description": "The post being placed. Its own saved time counts as free",
+						"explode": false,
+						"in": "query",
+						"name": "publication_id",
+						"schema": {
+							"description": "The post being placed. Its own saved time counts as free",
+							"type": "string"
+						}
+					},
+					{
+						"description": "Random delay the post will use, in minutes (±N). -1 uses the Workspace setting",
+						"explode": false,
+						"in": "query",
+						"name": "random_delay_minutes",
+						"schema": {
+							"default": -1,
+							"description": "Random delay the post will use, in minutes (±N). -1 uses the Workspace setting",
+							"format": "int64",
+							"maximum": 60,
+							"minimum": -1,
+							"type": "integer"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ListFreePostingTimesOutputBody"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "List posting times that no post holds yet",
+				"tags": ["Posting Schedules"],
+				"x-openpost-automation": {
+					"access": "read",
+					"effect": "query",
+					"exposure": "disabled",
+					"idempotency": "none",
+					"retry": "transient"
+				}
 			}
 		},
 		"/posting-schedules/next-slot": {
@@ -59112,7 +62735,7 @@
 		},
 		"/publication-opportunities/discover": {
 			"post": {
-				"description": "Starts a background search for tailored idea cards with selectable angles and platform treatments and returns at once. Poll GET /publication-opportunities/discover/{id} until it is ready. It never drafts or publishes a post.",
+				"description": "Starts a background search for post ideas that fit the voice and platforms and returns at once. Poll GET /publication-opportunities/discover/{id} until it is ready. It never drafts or publishes a post.",
 				"operationId": "discover-publication-opportunities",
 				"parameters": [
 					{
@@ -59685,12 +63308,12 @@
 						}
 					},
 					{
-						"description": "Optional Publication activity bucket filter; all keeps every bucket together",
+						"description": "Optional Publication activity bucket filter; all keeps every bucket together. The scheduled bucket lists posts in the order they go out",
 						"explode": false,
 						"in": "query",
 						"name": "activity_bucket",
 						"schema": {
-							"description": "Optional Publication activity bucket filter; all keeps every bucket together",
+							"description": "Optional Publication activity bucket filter; all keeps every bucket together. The scheduled bucket lists posts in the order they go out",
 							"enum": ["scheduled", "published", "failed", "draft", "all"],
 							"type": "string"
 						}
@@ -59746,12 +63369,12 @@
 						}
 					},
 					{
-						"description": "Opaque cursor for stable newest-first pagination",
+						"description": "Opaque cursor for stable pagination in the order of the list",
 						"explode": false,
 						"in": "query",
 						"name": "cursor",
 						"schema": {
-							"description": "Opaque cursor for stable newest-first pagination",
+							"description": "Opaque cursor for stable pagination in the order of the list",
 							"type": "string"
 						}
 					},
@@ -63008,6 +66631,673 @@
 				"tags": ["Repurpose"]
 			}
 		},
+		"/review-links": {
+			"get": {
+				"operationId": "list-review-links",
+				"parameters": [
+					{
+						"explode": false,
+						"in": "query",
+						"name": "workspace_id",
+						"required": true,
+						"schema": {
+							"minLength": 1,
+							"type": "string"
+						}
+					},
+					{
+						"description": "Only links this post was last sent through",
+						"explode": false,
+						"in": "query",
+						"name": "publication_id",
+						"schema": {
+							"description": "Only links this post was last sent through",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/ReviewLinkInfo"
+									},
+									"type": ["array", "null"]
+								}
+							}
+						},
+						"description": "OK",
+						"headers": {
+							"Cache-Control": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"404": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Found"
+					},
+					"409": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Conflict"
+					},
+					"410": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Gone"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					},
+					"503": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Service Unavailable"
+					}
+				},
+				"summary": "List recent review links",
+				"tags": ["Publications"]
+			},
+			"post": {
+				"operationId": "create-review-link",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateReviewLinkInputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CreatedReviewLinkBody"
+								}
+							}
+						},
+						"description": "OK",
+						"headers": {
+							"Cache-Control": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"404": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Found"
+					},
+					"409": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Conflict"
+					},
+					"410": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Gone"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					},
+					"503": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Service Unavailable"
+					}
+				},
+				"summary": "Send posts for approval through a link",
+				"tags": ["Publications"]
+			}
+		},
+		"/review-links/decide": {
+			"post": {
+				"description": "Requires a review link. Signed-in credentials are ignored, and the link grants nothing else.",
+				"operationId": "decide-review-link",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/DecideReviewLinkInputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/DecideReviewLinkOutputBody"
+								}
+							}
+						},
+						"description": "OK",
+						"headers": {
+							"Cache-Control": {
+								"schema": {
+									"type": "string"
+								}
+							},
+							"Referrer-Policy": {
+								"schema": {
+									"type": "string"
+								}
+							},
+							"X-Robots-Tag": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"410": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Gone"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"429": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Too Many Requests"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"security": [],
+				"summary": "Approve posts or ask for changes through a review link",
+				"tags": ["Publications"]
+			}
+		},
+		"/review-links/open": {
+			"post": {
+				"description": "Requires a review link. Signed-in credentials are ignored, and the link grants nothing else.",
+				"operationId": "open-review-link",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ReviewLinkToken"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ReviewLinkPage"
+								}
+							}
+						},
+						"description": "OK",
+						"headers": {
+							"Cache-Control": {
+								"schema": {
+									"type": "string"
+								}
+							},
+							"Referrer-Policy": {
+								"schema": {
+									"type": "string"
+								}
+							},
+							"X-Robots-Tag": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"410": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Gone"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"429": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Too Many Requests"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"security": [],
+				"summary": "Show the posts sent through a review link",
+				"tags": ["Publications"]
+			}
+		},
+		"/review-links/{id}/posts": {
+			"post": {
+				"operationId": "resend-review-link",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"format": "uuid",
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ReviewLinkPosts"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"404": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Found"
+					},
+					"409": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Conflict"
+					},
+					"410": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Gone"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					},
+					"503": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Service Unavailable"
+					}
+				},
+				"summary": "Send new versions through an open review link",
+				"tags": ["Publications"]
+			}
+		},
+		"/review-links/{id}/stop": {
+			"post": {
+				"operationId": "stop-review-link",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"format": "uuid",
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/StopReviewLinkInputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"404": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Found"
+					},
+					"409": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Conflict"
+					},
+					"410": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Gone"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					},
+					"503": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Service Unavailable"
+					}
+				},
+				"summary": "Stop a review link",
+				"tags": ["Publications"]
+			}
+		},
 		"/scratchpad": {
 			"get": {
 				"operationId": "list-scratchpad",
@@ -64868,6 +69158,176 @@
 				},
 				"summary": "Get the editable recipe for a screenshot export",
 				"tags": ["Media"]
+			}
+		},
+		"/search": {
+			"get": {
+				"description": "Finds posts (with their thread parts and each network's own text), messages, notes, links, media and accounts in stored state. Returns what the caller may read directly: notes need edit access, and a review-only approver finds only the posts in their review scope.",
+				"operationId": "search-workspace",
+				"parameters": [
+					{
+						"explode": false,
+						"in": "query",
+						"name": "workspace_id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"description": "Words to look for. Every word must match the start of a word. Accents and case do not matter. Quotes ask for a phrase and a minus leaves a word out.",
+						"explode": false,
+						"in": "query",
+						"name": "q",
+						"required": true,
+						"schema": {
+							"description": "Words to look for. Every word must match the start of a word. Accents and case do not matter. Quotes ask for a phrase and a minus leaves a word out.",
+							"maxLength": 200,
+							"minLength": 1,
+							"type": "string"
+						}
+					},
+					{
+						"description": "Only these kinds. Repeat or separate with commas.",
+						"explode": false,
+						"in": "query",
+						"name": "kind",
+						"schema": {
+							"description": "Only these kinds. Repeat or separate with commas.",
+							"items": {
+								"enum": ["post", "message", "note", "link", "media", "account"],
+								"type": "string"
+							},
+							"type": ["array", "null"]
+						}
+					},
+					{
+						"description": "Only posts, messages and accounts of this network",
+						"explode": false,
+						"in": "query",
+						"name": "platform",
+						"schema": {
+							"description": "Only posts, messages and accounts of this network",
+							"maxLength": 64,
+							"type": "string"
+						}
+					},
+					{
+						"description": "Only what happened at or after this time",
+						"explode": false,
+						"in": "query",
+						"name": "from",
+						"schema": {
+							"description": "Only what happened at or after this time",
+							"format": "date-time",
+							"type": "string"
+						}
+					},
+					{
+						"description": "Only what happened before this time",
+						"explode": false,
+						"in": "query",
+						"name": "before",
+						"schema": {
+							"description": "Only what happened before this time",
+							"format": "date-time",
+							"type": "string"
+						}
+					},
+					{
+						"explode": false,
+						"in": "query",
+						"name": "sort",
+						"schema": {
+							"default": "best",
+							"enum": ["best", "newest"],
+							"type": "string"
+						}
+					},
+					{
+						"description": "Results in each group",
+						"explode": false,
+						"in": "query",
+						"name": "limit",
+						"schema": {
+							"default": 20,
+							"description": "Results in each group",
+							"format": "int64",
+							"maximum": 200,
+							"minimum": 1,
+							"type": "integer"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Findings"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Search a workspace",
+				"tags": ["Workspaces"],
+				"x-openpost-automation": {
+					"access": "read",
+					"effect": "query",
+					"exposure": "alpha",
+					"idempotency": "none",
+					"retry": "transient",
+					"selectors": [
+						{
+							"label_path": "name",
+							"operation_id": "list-workspaces",
+							"parameter": "workspace_id",
+							"value_path": "id"
+						}
+					]
+				}
 			}
 		},
 		"/social-sets": {
@@ -67971,6 +72431,75 @@
 				"tags": ["Organization Themes"]
 			}
 		},
+		"/today": {
+			"get": {
+				"operationId": "get-today",
+				"parameters": [
+					{
+						"description": "Workspace ID",
+						"explode": false,
+						"in": "query",
+						"name": "workspace_id",
+						"required": true,
+						"schema": {
+							"description": "Workspace ID",
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Today"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Read today and tomorrow, what needs attention, and the last seven days",
+				"tags": ["Publications"],
+				"x-openpost-automation": {
+					"access": "read",
+					"effect": "query",
+					"exposure": "disabled",
+					"idempotency": "none",
+					"retry": "transient"
+				}
+			}
+		},
 		"/user/preferences": {
 			"get": {
 				"operationId": "get-user-preferences",
@@ -70542,6 +75071,174 @@
 				},
 				"summary": "Set the Workspace default Voice Profile",
 				"tags": ["Voice Profiles"]
+			}
+		},
+		"/website-start/read": {
+			"post": {
+				"description": "Streams newline-delimited JSON events as each finding is known, ending with one done or error event. Nothing is saved: keep a finding through the brand kit, Voice Profile and Publication operations.",
+				"operationId": "read-website",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ReadWebsiteInputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/x-ndjson": {
+								"schema": {
+									"additionalProperties": false,
+									"properties": {
+										"code": {
+											"description": "Why the site could not be read, on error events",
+											"enum": [
+												"invalid_url",
+												"not_public",
+												"blocked",
+												"not_found",
+												"login",
+												"too_large",
+												"not_a_page",
+												"timeout",
+												"unavailable"
+											],
+											"type": "string"
+										},
+										"colors": {
+											"description": "Colors found, strongest first, on colors events",
+											"items": {
+												"$ref": "#/components/schemas/WebsiteColor"
+											},
+											"type": ["array", "null"]
+										},
+										"fonts": {
+											"description": "Font families by name, headings first, on fonts events",
+											"items": {
+												"type": "string"
+											},
+											"type": ["array", "null"]
+										},
+										"logo": {
+											"$ref": "#/components/schemas/WebsiteLogo",
+											"description": "Logo found, on logo events"
+										},
+										"page": {
+											"$ref": "#/components/schemas/WebsitePage",
+											"description": "What the page says about itself, on page events"
+										},
+										"posts": {
+											"description": "First posts, on posts events",
+											"items": {
+												"$ref": "#/components/schemas/WebsitePost"
+											},
+											"type": ["array", "null"]
+										},
+										"type": {
+											"description": "Event kind",
+											"enum": [
+												"started",
+												"heartbeat",
+												"page",
+												"logo",
+												"colors",
+												"fonts",
+												"voice",
+												"posts",
+												"done",
+												"error"
+											],
+											"type": "string"
+										},
+										"voice": {
+											"$ref": "#/components/schemas/WebsiteVoice",
+											"description": "How the site writes, on voice events"
+										}
+									},
+									"required": ["type"],
+									"type": "object"
+								}
+							}
+						},
+						"description": "NDJSON stream of findings, one JSON object per line"
+					},
+					"400": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Bad Request"
+					},
+					"401": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unauthorized"
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"429": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Too Many Requests"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					},
+					"503": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Service Unavailable"
+					}
+				},
+				"summary": "Read a website for a starting brand, voice and first posts",
+				"tags": ["Workspaces"]
 			}
 		},
 		"/workflow-connections": {
@@ -74450,7 +79147,7 @@
 		},
 		"/workspaces/{id}/setup": {
 			"get": {
-				"description": "Projects role- and deployment-applicable setup progress from the Workspace, subscription, connected-destination, and Publication state without storing a separate onboarding step index.",
+				"description": "Projects role- and deployment-applicable setup progress from the Workspace, connected-destination, and Publication state without storing a separate onboarding step index.",
 				"operationId": "get-workspace-setup",
 				"parameters": [
 					{
@@ -75083,6 +79780,116 @@
 					"idempotency": "none",
 					"retry": "never"
 				}
+			}
+		},
+		"/workspaces/{workspace_id}/links/icons/{host}": {
+			"get": {
+				"operationId": "get-link-site-icon",
+				"parameters": [
+					{
+						"in": "path",
+						"name": "workspace_id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"description": "Destination host of a link in this Workspace",
+						"in": "path",
+						"name": "host",
+						"required": true,
+						"schema": {
+							"description": "Destination host of a link in this Workspace",
+							"maxLength": 253,
+							"type": "string"
+						}
+					},
+					{
+						"description": "Version from icon_url. A matching version is cached for a year",
+						"explode": false,
+						"in": "query",
+						"name": "v",
+						"schema": {
+							"description": "Version from icon_url. A matching version is cached for a year",
+							"maxLength": 64,
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"image/png": {
+								"schema": {
+									"contentMediaType": "application/octet-stream",
+									"format": "binary",
+									"type": "string"
+								}
+							}
+						},
+						"description": "PNG site icon",
+						"headers": {
+							"Cache-Control": {
+								"schema": {
+									"type": "string"
+								}
+							},
+							"Content-Type": {
+								"schema": {
+									"type": "string"
+								}
+							},
+							"X-Content-Type-Options": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"403": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Forbidden"
+					},
+					"404": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Not Found"
+					},
+					"422": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Unprocessable Entity"
+					},
+					"500": {
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/ErrorModel"
+								}
+							}
+						},
+						"description": "Internal Server Error"
+					}
+				},
+				"summary": "Read the stored icon of a site your links point to",
+				"tags": ["Workspaces"]
 			}
 		},
 		"/workspaces/{workspace_id}/links/report": {

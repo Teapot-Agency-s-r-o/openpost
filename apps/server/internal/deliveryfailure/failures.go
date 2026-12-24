@@ -3,6 +3,7 @@ package deliveryfailure
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/openpost/backend/internal/diagnostics"
 	"github.com/openpost/backend/internal/platform"
 	"github.com/openpost/backend/internal/posttext"
+	"github.com/openpost/backend/internal/providerlimits"
 	"github.com/openpost/backend/internal/services/providerwrite"
 )
 
@@ -30,6 +32,8 @@ const (
 	KindProviderProcessing = "provider_processing"
 	KindUnknown            = "unknown"
 )
+
+const unexplainedRejection = " rejected this post and gave no clear reason. Check the text and media, then publish again."
 
 const (
 	ActionEdit      = "edit"
@@ -134,7 +138,9 @@ func classifyLocalFailure(err error) (Failure, bool) {
 		return Failure{Kind: KindValidation, Code: string(limit), Action: action, Message: limit.Error()}, true
 	}
 	if errors.Is(err, posttext.ErrInvalid) || errors.Is(err, posttext.ErrMetadataRequired) {
-		return failureForKind(KindValidation, "mention_choice_invalid", 0, 0), true
+		failure := failureForKind(KindValidation, "mention_choice_invalid", 0, 0)
+		failure.Message = "OpenPost could not use a mention in this post. Choose the mention again, then publish again."
+		return failure, true
 	}
 	var credential CredentialCauseError
 	if errors.As(err, &credential) {
@@ -150,7 +156,7 @@ func classifyLocalFailure(err error) (Failure, bool) {
 			Kind:    KindUnknown,
 			Code:    "publication_panic",
 			Action:  ActionEdit,
-			Message: "OpenPost could not finish publishing this destination.",
+			Message: "OpenPost had a problem while publishing this. Check the post, then publish again.",
 		}, true
 	}
 	return Failure{}, false
@@ -159,11 +165,11 @@ func classifyLocalFailure(err error) (Failure, bool) {
 func classifyAmbiguousWrite(err error) Failure {
 	if retryAfter, retryable := providerwrite.IsRetryable(err); retryable {
 		failure := failureForKind(KindProviderProcessing, "idempotent_provider_retry", 0, retryAfter)
-		failure.Message = "The provider result was interrupted. OpenPost will retry with the same provider idempotency key."
+		failure.Message = "The connection to the provider dropped. OpenPost will try again without posting twice."
 		return failure
 	}
 	failure := failureForKind(KindUnknown, "ambiguous_provider_write", 0, 0)
-	failure.Message = "The provider may have accepted this publish. OpenPost did not send it again. Check the provider before retrying manually."
+	failure.Message = "This may already be live. OpenPost did not send it again. Check the provider before you publish again."
 	failure.Action = ActionProvider
 	failure.Retryable = false
 	return failure
@@ -403,42 +409,46 @@ func failureForKind(kind, code string, status int, retryAfter time.Duration) Fai
 	}
 	switch kind {
 	case KindValidation:
-		failure.Message = "The provider rejected this post. Edit the text, media or destination settings, then publish again."
+		failure.Message = "The provider" + unexplainedRejection
+		if status == 0 {
+			// OpenPost stopped the post itself, before the provider answered.
+			failure.Message = "This post does not fit what the provider accepts. Check the text, media and account settings, then publish again."
+		}
 		failure.Action = ActionEdit
 	case KindAuthExpired:
-		failure.Message = "The provider session expired. Reconnect this account, then publish again."
+		failure.Message = "The connection to the provider expired. Reconnect this account, then publish again."
 		failure.Action = ActionReconnect
 	case KindReconnectRequired:
 		failure.Message = "Reconnect this account, then publish again."
 		failure.Action = ActionReconnect
 	case KindPermission:
-		failure.Message = "The provider refused this publish. Reconnect the account and approve every permission it asks for, then publish again."
+		failure.Message = "OpenPost is missing a permission on the provider. Reconnect the account, approve every permission it asks for, then publish again."
 		failure.Action = ActionProvider
 	case KindBillingRequired:
-		failure.Message = "Your current plan does not allow this publish. Open Billing to upgrade or add capacity, then publish again."
+		failure.Message = "Your plan does not cover this post. Upgrade in Billing, then publish again."
 		failure.Action = ActionBilling
 	case KindDuplicateContent:
-		failure.Message = "The provider rejected this as duplicate content. Change the text or media so it differs from a recent post, then publish again."
+		failure.Message = "The provider rejected this as a repeat of a recent post. Change the text or media, then publish again."
 		failure.Action = ActionEdit
 	case KindRateLimited:
-		failure.Message = "The provider is rate limiting this account. OpenPost will retry."
+		failure.Message = "The provider is limiting how often this account can post. OpenPost will try again."
 		failure.Action = ActionRetry
 		failure.Retryable = true
 	case KindNetwork:
-		failure.Message = "OpenPost could not reach the provider. It will retry automatically. If this keeps failing, check the provider status page."
+		failure.Message = "OpenPost could not reach the provider. It will try again by itself."
 		failure.Action = ActionRetry
 		failure.Retryable = true
 	case KindProviderServer:
-		failure.Message = "The provider is temporarily unavailable. OpenPost will retry."
+		failure.Message = "The provider is having problems. OpenPost will try again."
 		failure.Action = ActionRetry
 		failure.Retryable = true
 	case KindProviderProcessing:
-		failure.Message = "The provider did not finish processing the media. OpenPost will retry."
+		failure.Message = "The provider did not finish processing the media. OpenPost will try again."
 		failure.Action = ActionRetry
 		failure.Retryable = true
 	default:
 		failure.Kind = KindUnknown
-		failure.Message = "The provider could not publish this destination and gave no usable reason. Review the text and media against the provider limits, then publish again. If it keeps failing, reconnect the account."
+		failure.Message = "The provider did not publish this and gave no clear reason. Check the text and media, then publish again. If it keeps failing, reconnect the account."
 		failure.Action = ActionEdit
 	}
 	return failure
@@ -466,7 +476,7 @@ func RetryDelay(attempt int, retryAfter time.Duration, jitterFraction float64) t
 
 func pendingProviderFailure(err error, retryAfter time.Duration) Failure {
 	failure := failureForKind(KindProviderProcessing, "provider_submission_pending", 0, retryAfter)
-	failure.Message = "The provider is still processing this publish. OpenPost will check its status without sending it again."
+	failure.Message = "The provider is still processing this post. OpenPost is checking and will not send it twice."
 	var outcome *providerwrite.OutcomeError
 	if errors.As(err, &outcome) && outcome.ProviderState == "inbox_delivered" {
 		failure.Code = "tiktok_inbox_delivered"
@@ -484,11 +494,60 @@ func classifyMediaUploadFailure(err error, retryClass platform.MediaRetryClassif
 	}
 	failure := failureForKind(KindProviderProcessing, "", 0, 0)
 	if retryClass == platform.MediaRetryTerminal {
-		failure.Message = "The provider rejected or could not process this media. Replace the media before publishing again."
+		failure.Message = "The provider could not use this media. Replace it, then publish again."
 		failure.Retryable = false
 		failure.Action = ActionEdit
 	}
 	return failure
+}
+
+// MayBePictureShape reports a rejected post whose cause is, or could be, a
+// picture outside the shapes the provider takes.
+func (f Failure) MayBePictureShape() bool {
+	return f.refusedPictureShape() || f.unexplained()
+}
+
+func (f Failure) refusedPictureShape() bool {
+	return f.Code == "meta:media_rejected:36003" || f.Code == "meta:media_rejected:2207009"
+}
+
+func (f Failure) unexplained() bool {
+	return f.Kind == KindValidation && f.HTTPStatus != 0 &&
+		strings.HasSuffix(f.Message, unexplainedRejection)
+}
+
+// Picture is one image of a post, in pixels.
+type Picture struct{ Width, Height int }
+
+// WithInstagramPictures names the picture Instagram does not take. When
+// Instagram gave no reason, the picture is offered as the likeliest cause.
+func (f Failure) WithInstagramPictures(pictures []Picture) Failure {
+	if !f.MayBePictureShape() {
+		return f
+	}
+	for i, picture := range pictures {
+		shape := ""
+		switch {
+		case providerlimits.InstagramImageTooWide(picture.Width, picture.Height):
+			shape = "wide"
+		case providerlimits.InstagramImageTooTall(picture.Width, picture.Height):
+			shape = "tall"
+		default:
+			continue
+		}
+		name := "the picture"
+		if len(pictures) > 1 {
+			name = fmt.Sprintf("picture %d", i+1)
+		}
+		opening := fmt.Sprintf("Instagram rejected %s because it is too %s.", name, shape)
+		if f.unexplained() {
+			opening = fmt.Sprintf("Instagram gave no clear reason. The likeliest one is that %s is too %s.", name, shape)
+		}
+		f.Message = fmt.Sprintf("%s Instagram takes shapes from %s to %s. Crop it, then publish again.",
+			opening, providerlimits.InstagramTallestImage, providerlimits.InstagramWidestImage)
+		return f
+	}
+	return f
 }
 
 // Named replaces the generic "the provider" wording with the network's display

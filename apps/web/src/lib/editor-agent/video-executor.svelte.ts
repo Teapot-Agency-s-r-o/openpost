@@ -58,7 +58,8 @@ import { isTrackSyncLockEnabled } from '#lib/video-editor/timeline/utils/track-s
 import {
 	AFTER_RESPONSE,
 	EditorAgentOperationError,
-	type EditorAgentRequest
+	type EditorAgentRequest,
+	withCurrentRevision
 } from './browser-relay';
 import {
 	agentCommand,
@@ -87,12 +88,18 @@ function transcriptStorage() {
 }
 import { sourceFrameToTimelineOffset } from '#lib/video-editor/timeline/source-time-map.ts';
 import { captureSnapshot } from '#lib/video-editor/timeline/commands/snapshot.svelte.ts';
-import { createExportableSequences } from '#lib/video-editor/export/exportable-sequences.ts';
+import {
+	createExportableSequences,
+	type ExportableSequence
+} from '#lib/video-editor/export/exportable-sequences.ts';
 import {
 	renderTimelineAudioArtifact,
 	renderTimelineFrame
 } from '#lib/video-editor/media/render-export.ts';
 import { encodeEditorAudioPreview, encodeEditorPreview } from './preview';
+import { renderComposedStoryboard, renderSourceStoryboard } from './storyboard-render';
+import { analyzeAudioForAgent } from './audio-analysis-jobs';
+import { mediaPartsForAgent } from './media-parts';
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import { resolveMediaBlob } from '#lib/video-editor/media/import.svelte.ts';
 import { ensureProResDecoderForCodec } from '#lib/video-editor/media/prores-decoder.ts';
@@ -120,7 +127,11 @@ import {
 import { renderVideoExport } from '#lib/video-editor/media/render-execution.ts';
 import { sendToOpenPost } from '#lib/video-editor/send-to-openpost.ts';
 import { cancelEditorExport, editorExportStatus, startEditorExport } from './export-jobs';
-import { agentPreflightRecord, parseAgentExportOptions } from './export-options';
+import {
+	agentPreflightRecord,
+	parseAgentExportOptions,
+	type AgentExportOptions
+} from './export-options';
 import { preflightExport } from '#lib/video-editor/export/export-plan.ts';
 import { sceneBrowser } from '#lib/video-editor/media/scene-search/scene-browser.svelte.ts';
 import { isSceneAnalyzableMedia } from '#lib/video-editor/media/scene-search/scene-analysis-client.ts';
@@ -529,114 +540,6 @@ async function renderSourceFrame(
 		provenance: 'decoded source media frame, before timeline composition',
 		...(await encodeEditorPreview(frame))
 	};
-}
-
-async function renderSourceStoryboard(
-	mediaID: string,
-	start: number,
-	end: number,
-	samples: number,
-	revision: string
-): Promise<Record<string, unknown>> {
-	const media = mediaPool.get(mediaID);
-	if (!media)
-		throw new EditorAgentOperationError('missing_source', `Media ${mediaID} is unavailable`);
-	if (!media.mimeType.startsWith('video/'))
-		throw new EditorAgentOperationError('unsupported', 'Storyboards require a video source');
-	if (
-		!Number.isFinite(start) ||
-		!Number.isFinite(end) ||
-		start < 0 ||
-		end <= start ||
-		(media.duration > 0 && end > media.duration)
-	)
-		invalid('Storyboard range must fit within source duration');
-	if (!Number.isSafeInteger(samples) || samples < 2 || samples > 9)
-		invalid('samples must be from 2 to 9');
-	const input = new Input({
-		source: new BlobSource(await resolveMediaBlob(media)),
-		formats: ALL_FORMATS
-	});
-	try {
-		const track = await input.getPrimaryVideoTrack();
-		if (!track) throw new EditorAgentOperationError('unsupported', 'Source has no video frames');
-		await ensureProResDecoderForCodec(track.codec);
-		const sink = new CanvasSink(track, { poolSize: 1 });
-		try {
-			const columns = 3;
-			const cellWidth = 200;
-			const frameHeight = 112;
-			const cellHeight = 136;
-			const canvas = new OffscreenCanvas(
-				columns * cellWidth,
-				Math.ceil(samples / columns) * cellHeight
-			);
-			const context = canvas.getContext('2d');
-			if (!context)
-				throw new EditorAgentOperationError(
-					'render_unavailable',
-					'Storyboard canvas is unavailable'
-				);
-			context.fillStyle = '#161616';
-			context.fillRect(0, 0, canvas.width, canvas.height);
-			const frames: Array<{
-				requested_time_seconds: number;
-				source_time_seconds: number | null;
-				status: string;
-			}> = [];
-			for (let index = 0; index < samples; index++) {
-				const seconds = start + ((end - start) * (index + 0.5)) / samples;
-				const x = (index % columns) * cellWidth;
-				const y = Math.floor(index / columns) * cellHeight;
-				const decoded = await sink.getCanvas(seconds);
-				if (decoded) {
-					const scale = Math.min(
-						cellWidth / decoded.canvas.width,
-						frameHeight / decoded.canvas.height
-					);
-					const width = decoded.canvas.width * scale;
-					const height = decoded.canvas.height * scale;
-					context.drawImage(
-						decoded.canvas,
-						x + (cellWidth - width) / 2,
-						y + (frameHeight - height) / 2,
-						width,
-						height
-					);
-				}
-				context.fillStyle = '#ffffff';
-				context.font = '12px sans-serif';
-				context.fillText(
-					`${(decoded?.timestamp ?? seconds).toFixed(2)}s${decoded ? '' : ' unavailable'}`,
-					x + 6,
-					y + frameHeight + 17
-				);
-				frames.push({
-					requested_time_seconds: seconds,
-					source_time_seconds: decoded?.timestamp ?? null,
-					status: decoded ? 'decoded' : 'unavailable'
-				});
-			}
-			const blob = await canvas.convertToBlob({
-				type: 'image/jpeg',
-				quality: 0.78
-			});
-			return {
-				media_id: mediaID,
-				revision,
-				source_range_seconds: { start, end },
-				frames,
-				coverage: frames.every((frame) => frame.status === 'decoded') ? 'sampled' : 'partial',
-				provenance:
-					'sampled source frames before timeline composition; unsampled intervals are not verified',
-				...(await encodeEditorPreview(blob))
-			};
-		} finally {
-			(sink as CanvasSink & { dispose?: () => void }).dispose?.();
-		}
-	} finally {
-		input.dispose?.();
-	}
 }
 
 function transcriptionBlockerReason(blocker: SourceTranscriptionBlocker): string {
@@ -1467,16 +1370,31 @@ async function handleProjectRequest(
 	}
 }
 
+/** The export dialog's own checks for one sequence and one set of options. */
+function preflightActiveSequence(
+	exportable: ExportableSequence,
+	settings: AgentExportOptions['settings']
+) {
+	return preflightExport(exportable.project, settings, {
+		media: mediaPool.mediaList,
+		mediaStatuses: Object.fromEntries(
+			mediaPool.order.map((id) => [id, mediaPool.entry(id)?.status])
+		),
+		hasRenderableBackground: exportable.hasRenderableBackground
+	});
+}
+
 export async function handleVideoAgentRequest(
-	request: EditorAgentRequest,
+	incoming: EditorAgentRequest,
 	context: VideoAgentContext = {}
 ): Promise<Record<string, unknown>> {
 	const { revealItem, importAsset, workspaceID } = context;
-	const projectResult = await handleProjectRequest(request, context);
+	const projectResult = await handleProjectRequest(incoming, context);
 	if (projectResult) return projectResult;
 	if (!editorSession.project || editorSession.loading)
 		throw new EditorAgentOperationError('editor_unavailable', 'Video project is still loading');
 	const revision = await videoAgentRevision();
+	const request = withCurrentRevision(incoming, revision);
 	/** Whether the authored document changed since the request started (cheap: cached digests). */
 	const changedSinceStart = async () => (await videoAgentRevision()) !== revision;
 	switch (request.operation) {
@@ -1624,6 +1542,32 @@ export async function handleVideoAgentRequest(
 				...(await encodeEditorPreview(blob))
 			};
 		}
+		case 'preview_storyboard': {
+			const args = request.arguments;
+			if (args.project_id !== editorSession.project.id || args.expected_revision !== revision)
+				throw new EditorAgentOperationError('stale_revision', 'Preview target or revision changed');
+			const activeID = sequenceStore.activeSequenceId;
+			const exportable = createExportableSequences(
+				$state.snapshot(editorSession.project),
+				captureSnapshot(),
+				activeID
+			).find((entry) => entry.id === activeID);
+			if (!exportable)
+				throw new EditorAgentOperationError('render_unavailable', 'Active sequence is unavailable');
+			const sheet = await renderComposedStoryboard(
+				exportable.project,
+				exportable.durationInFrames,
+				args,
+				async () => {
+					if (await changedSinceStart())
+						throw new EditorAgentOperationError(
+							'stale_revision',
+							'Sequence changed while rendering the storyboard'
+						);
+				}
+			);
+			return { sequence_id: activeID ?? 'root', revision, ...sheet };
+		}
 		case 'preview_audio': {
 			const args = request.arguments;
 			if (args.project_id !== editorSession.project.id || args.expected_revision !== revision)
@@ -1693,13 +1637,7 @@ export async function handleVideoAgentRequest(
 				exportable.project,
 				exportable.durationInFrames
 			);
-			const result = await preflightExport(exportable.project, settings, {
-				media: mediaPool.mediaList,
-				mediaStatuses: Object.fromEntries(
-					mediaPool.order.map((id) => [id, mediaPool.entry(id)?.status])
-				),
-				hasRenderableBackground: exportable.hasRenderableBackground
-			});
+			const result = await preflightActiveSequence(exportable, settings);
 			return {
 				project_id: editorSession.project.id,
 				sequence_id: activeID ?? 'root',
@@ -1713,7 +1651,9 @@ export async function handleVideoAgentRequest(
 			const args = request.arguments;
 			if (args.project_id !== editorSession.project.id || args.expected_revision !== revision)
 				throw new EditorAgentOperationError('stale_revision', 'Export target or revision changed');
-			const destination = args.destination ?? 'workspace_media';
+			// A project on this device stays on this device unless the agent asks to upload it.
+			const destination =
+				args.destination ?? (context.storage === 'local' ? 'project' : 'workspace_media');
 			if (destination !== 'workspace_media' && destination !== 'project')
 				invalid('destination must be workspace_media or project');
 			if (destination === 'workspace_media' && !workspaceID)
@@ -1740,6 +1680,15 @@ export async function handleVideoAgentRequest(
 				exportable.project,
 				exportable.durationInFrames
 			);
+			const preflight = await preflightActiveSequence(exportable, settings);
+			if (!preflight.canExport)
+				throw new EditorAgentOperationError(
+					'export_blocked',
+					`This export cannot start: ${preflight.checks
+						.filter((check) => check.severity === 'error')
+						.map((check) => check.id)
+						.join(', ')}. export_preflight lists the details and fixes`
+				);
 			return {
 				...startEditorExport(projectID, revision, async (signal, progress) => {
 					const artifact = await renderVideoExport(exportable.project, {
@@ -1767,7 +1716,7 @@ export async function handleVideoAgentRequest(
 						reencoded_seconds: artifact.reencodedSeconds,
 						warnings: artifact.threadFallbackReason
 							? [
-									`The export worker was unavailable; rendered on the page (${artifact.threadFallbackReason})`
+									`The export workers were unavailable; rendered on the page (${artifact.threadFallbackReason})`
 								]
 							: []
 					};
@@ -2312,16 +2261,34 @@ export async function handleVideoAgentRequest(
 			const media = mediaPool.get(mediaID);
 			if (!media)
 				throw new EditorAgentOperationError('missing_source', `Media ${mediaID} is unavailable`);
-			const start = args.start_seconds === undefined ? 0 : Number(args.start_seconds);
-			const end = args.end_seconds === undefined ? media.duration : Number(args.end_seconds);
-			const samples = args.samples === undefined ? 6 : Number(args.samples);
-			const result = await renderSourceStoryboard(mediaID, start, end, samples, revision);
+			const result = await renderSourceStoryboard(media, args);
 			if (await changedSinceStart())
 				throw new EditorAgentOperationError(
 					'stale_revision',
 					'Sequence changed while decoding storyboard'
 				);
 			return result;
+		}
+		case 'audio_analyze': {
+			const args = request.arguments;
+			const mediaID = exactString(args.media_id, 'media_id');
+			const media = mediaPool.get(mediaID);
+			if (!media)
+				throw new EditorAgentOperationError('missing_source', `Media ${mediaID} is unavailable`);
+			const blocker = sourceTranscriptionBlocker(media);
+			if (blocker)
+				throw new EditorAgentOperationError('unsupported', transcriptionBlockerReason(blocker));
+			return analyzeAudioForAgent(media, args);
+		}
+		case 'media_parts': {
+			const args = request.arguments;
+			const mediaID = exactString(args.media_id, 'media_id');
+			const media = mediaPool.get(mediaID);
+			if (!media)
+				throw new EditorAgentOperationError('missing_source', `Media ${mediaID} is unavailable`);
+			if (!media.mimeType.startsWith('video/'))
+				throw new EditorAgentOperationError('unsupported', 'media_parts requires a video source');
+			return mediaPartsForAgent(media, args);
 		}
 		case 'scene_analyze': {
 			const args = request.arguments;

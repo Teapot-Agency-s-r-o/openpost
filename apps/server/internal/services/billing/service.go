@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openpost/backend/internal/telemetry"
 	"github.com/openpost/backend/internal/textutil"
 
 	"github.com/PaddleHQ/paddle-go-sdk/v5"
@@ -32,9 +33,10 @@ const (
 )
 
 var (
-	ErrFirstWorkspaceExists      = errors.New("the first Workspace has already been created")
-	ErrOrganizationMemberExists  = errors.New("only an eligible new Organization Owner can confirm a first Workspace purchase")
-	ErrWelcomeConfirmationReplay = errors.New("confirmed welcome details do not match the existing checkout attempt")
+	ErrPlanActive                = errors.New("this workspace already has a plan. Change it in Settings")
+	ErrFirstWorkspaceExists      = errors.New("your first workspace already exists. Reload the page to open it")
+	ErrOrganizationMemberExists  = errors.New("only the organization's owner can start this plan")
+	ErrWelcomeConfirmationReplay = errors.New("your details changed since this checkout started. Start it again")
 )
 
 var errConfiguration = errors.New("billing provider is not configured")
@@ -51,6 +53,8 @@ func configurationError(format string, args ...any) error {
 type PaddleAPI interface {
 	GetSubscription(context.Context, *paddle.GetSubscriptionRequest) (*paddle.Subscription, error)
 	CancelSubscription(context.Context, *paddle.CancelSubscriptionRequest) (*paddle.Subscription, error)
+	UpdateSubscription(context.Context, *paddle.UpdateSubscriptionRequest) (*paddle.Subscription, error)
+	PreviewSubscriptionUpdate(context.Context, *paddle.PreviewSubscriptionUpdateRequest) (*paddle.SubscriptionPreview, error)
 	GetTransaction(context.Context, *paddle.GetTransactionRequest) (*paddle.Transaction, error)
 	GetCustomer(context.Context, *paddle.GetCustomerRequest) (*paddle.Customer, error)
 	CreateCustomerPortalSession(context.Context, *paddle.CreateCustomerPortalSessionRequest) (*paddle.CustomerPortalSession, error)
@@ -68,6 +72,7 @@ type Service struct {
 	discordNotifier         *billingDiscordNotifier
 	discordInitErr          error
 	beforeSubscriptionApply func()
+	telemetry               telemetry.Recorder
 }
 
 type PaddleConfig struct {
@@ -184,6 +189,8 @@ type CheckoutResult struct {
 	Environment     string
 	CustomerEmail   string
 	WorkspaceID     string
+	// Created is false when an open attempt for the same choice was picked up again.
+	Created bool
 }
 
 type BrowserCheckoutConfig struct {
@@ -323,12 +330,16 @@ func (s *Service) CreateCheckoutWithDB(ctx context.Context, db bun.IDB, input Cr
 	}
 	email := strings.TrimSpace(input.CustomerEmail)
 	if email == "" {
-		return CheckoutResult{}, fmt.Errorf("customer email is required")
+		return CheckoutResult{}, fmt.Errorf("add an email address before you pay")
 	}
 
 	now := s.now().UTC()
 	attemptID := "chkat_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	created := true
 	if db != nil {
+		if err := ensureNoPaidPlan(ctx, db, organizationID); err != nil {
+			return CheckoutResult{}, err
+		}
 		attempt := &models.BillingCheckoutAttempt{
 			CheckoutAttemptID: attemptID,
 			OrganizationID:    organizationID,
@@ -344,7 +355,13 @@ func (s *Service) CreateCheckoutWithDB(ctx context.Context, db bun.IDB, input Cr
 			CreatedAt:         now,
 			UpdatedAt:         now,
 		}
-		if _, err := db.NewInsert().Model(attempt).Exec(ctx); err != nil {
+		open, err := reopenCheckoutAttempt(ctx, db, attempt)
+		if err != nil {
+			return CheckoutResult{}, err
+		}
+		if open != "" {
+			attemptID, created = open, false
+		} else if _, err := db.NewInsert().Model(attempt).Exec(ctx); err != nil {
 			return CheckoutResult{}, fmt.Errorf("recording checkout attempt: %w", err)
 		}
 	}
@@ -362,7 +379,71 @@ func (s *Service) CreateCheckoutWithDB(ctx context.Context, db bun.IDB, input Cr
 		Environment:     browserConfig.Environment,
 		CustomerEmail:   email,
 		WorkspaceID:     strings.TrimSpace(input.WorkspaceID),
+		Created:         created,
 	}, nil
+}
+
+// ensureNoPaidPlan stops a second subscription for an Organization that
+// already pays for one. Its plan changes in Settings instead.
+func ensureNoPaidPlan(ctx context.Context, db bun.IDB, organizationID string) error {
+	paying, err := db.NewSelect().Model((*models.BillingSubscription)(nil)).
+		Where("organization_id = ? AND provider = ?", organizationID, ProviderPaddle).
+		Where("LOWER(status) IN (?)", bun.List([]string{"active", "trialing", "past_due"})).
+		Exists(ctx)
+	if err != nil {
+		return fmt.Errorf("checking the current plan: %w", err)
+	}
+	if paying {
+		return ErrPlanActive
+	}
+	return nil
+}
+
+// LastCheckoutChoice is the plan and period this person last picked without
+// paying. Coming back to the checkout continues with it.
+func (s *Service) LastCheckoutChoice(ctx context.Context, userID, organizationID string) (planID, period string, err error) {
+	var attempt models.BillingCheckoutAttempt
+	err = s.db.NewSelect().Model(&attempt).
+		Column("plan_id", "billing_period").
+		Where("user_id = ? AND organization_id = ? AND provider = ?", userID, organizationID, ProviderPaddle).
+		Where("COALESCE(provider_subscription_id, '') = ''").
+		OrderExpr("updated_at DESC").Limit(1).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("loading the last checkout choice: %w", err)
+	}
+	return attempt.PlanID, attempt.BillingPeriod, nil
+}
+
+// reopenCheckoutAttempt picks up the person's unpaid attempt for the same
+// choice, so going back and forth between plans does not record a new attempt
+// each time. First-Workspace confirmations keep their own attempt.
+func reopenCheckoutAttempt(ctx context.Context, db bun.IDB, wanted *models.BillingCheckoutAttempt) (string, error) {
+	if wanted.ConfirmationKey != "" || wanted.UserID == "" {
+		return "", nil
+	}
+	var attempt models.BillingCheckoutAttempt
+	err := db.NewSelect().Model(&attempt).
+		Where("user_id = ? AND organization_id = ? AND workspace_id = ?", wanted.UserID, wanted.OrganizationID, wanted.WorkspaceID).
+		Where("provider = ? AND provider_price_id = ? AND plan_id = ? AND billing_period = ?", wanted.Provider, wanted.ProviderPriceID, wanted.PlanID, wanted.BillingPeriod).
+		Where("status = ? AND COALESCE(provider_subscription_id, '') = ''", wanted.Status).
+		OrderExpr("updated_at DESC").Limit(1).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("loading the open checkout attempt: %w", err)
+	}
+	if _, err := db.NewUpdate().Model((*models.BillingCheckoutAttempt)(nil)).
+		Set("updated_at = ?", wanted.UpdatedAt).
+		Set("return_path = ?", wanted.ReturnPath).
+		Where("checkout_attempt_id = ?", attempt.CheckoutAttemptID).
+		Exec(ctx); err != nil {
+		return "", fmt.Errorf("reopening the checkout attempt: %w", err)
+	}
+	return attempt.CheckoutAttemptID, nil
 }
 
 func (s *Service) ResumeCheckout(ctx context.Context, db bun.IDB, attemptID, userID, customerEmail string) (CheckoutResult, models.BillingCheckoutAttempt, error) {
@@ -378,7 +459,7 @@ func (s *Service) ResumeCheckout(ctx context.Context, db bun.IDB, attemptID, use
 		return CheckoutResult{}, attempt, err
 	}
 	if attempt.Status != "created" || attempt.ProviderSubscriptionID != "" {
-		return CheckoutResult{}, attempt, fmt.Errorf("checkout attempt is no longer available")
+		return CheckoutResult{}, attempt, fmt.Errorf("this checkout has expired. Start it again")
 	}
 	providerPriceID, err := s.planFor(attempt.PlanID, attempt.BillingPeriod)
 	if err != nil || providerPriceID != attempt.ProviderPriceID {
@@ -395,7 +476,7 @@ func (s *Service) ResumeCheckout(ctx context.Context, db bun.IDB, attemptID, use
 		PriceIDs:        s.priceIDsForPeriod(attempt.BillingPeriod),
 		PlanID:          attempt.PlanID,
 		BillingPeriod:   attempt.BillingPeriod,
-		TrialEndsAt:     attempt.CreatedAt.UTC().AddDate(0, 0, TrialDays),
+		TrialEndsAt:     s.now().UTC().AddDate(0, 0, TrialDays),
 		ReturnURL:       s.returnURL(attempt.CheckoutAttemptID),
 		ClientToken:     browserConfig.ClientToken,
 		Environment:     browserConfig.Environment,
@@ -469,12 +550,12 @@ func (s *Service) CreateCustomerPortalSession(ctx context.Context, input CreateC
 	var subscription models.BillingSubscription
 	if err := s.db.NewSelect().Model(&subscription).Where("organization_id = ?", organizationID).Scan(ctx); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return CustomerPortalResult{}, fmt.Errorf("no subscription found for this organization")
+			return CustomerPortalResult{}, fmt.Errorf("this organization has no subscription yet. Choose a plan first")
 		}
 		return CustomerPortalResult{}, fmt.Errorf("loading billing subscription: %w", err)
 	}
 	if subscription.Provider != ProviderPaddle || strings.TrimSpace(subscription.ProviderCustomerID) == "" || strings.TrimSpace(subscription.ProviderSubscriptionID) == "" {
-		return CustomerPortalResult{}, fmt.Errorf("paddle customer portal is not ready for this subscription")
+		return CustomerPortalResult{}, fmt.Errorf("billing is still being set up for this subscription. Try again in a minute")
 	}
 	session, err := s.api.CreateCustomerPortalSession(ctx, &paddle.CreateCustomerPortalSessionRequest{
 		CustomerID:      subscription.ProviderCustomerID,
@@ -626,7 +707,7 @@ func normalizeCheckoutReturnPath(value string) (string, error) {
 
 type CheckoutReturnResult struct {
 	Status, ReturnPath, WorkspaceID, PlanID, BillingPeriod string
-	Consumed, NewlyConsumed                                bool
+	Consumed                                               bool
 }
 
 func (s *Service) ConsumeCheckoutReturn(ctx context.Context, attemptID, userID string) (CheckoutReturnResult, error) {
@@ -674,7 +755,6 @@ func (s *Service) ConsumeCheckoutReturn(ctx context.Context, attemptID, userID s
 	rows, _ := update.RowsAffected()
 	if rows == 1 {
 		result.Consumed = true
-		result.NewlyConsumed = true
 		result.ReturnPath = attempt.ReturnPath
 		return result, nil
 	}
@@ -736,7 +816,7 @@ func (s *Service) AcceptPaddleWebhook(ctx context.Context, body []byte, signatur
 			result.Duplicate = true
 			return nil
 		}
-		if !eventNeedsReconciliation(event.EventType) && !eventNeedsNotification(event.EventType) {
+		if !eventNeedsReconciliation(event.EventType) {
 			return nil
 		}
 		return enqueueWebhookJob(txCtx, tx, body, s.now().UTC())
@@ -761,12 +841,6 @@ func eventNeedsReconciliation(eventType string) bool {
 	default:
 		return false
 	}
-}
-
-func eventNeedsNotification(eventType string) bool {
-	return strings.HasPrefix(eventType, "customer.") ||
-		strings.HasPrefix(eventType, "subscription.") ||
-		strings.HasPrefix(eventType, "transaction.")
 }
 
 func insertWebhookEvent(
@@ -804,86 +878,57 @@ func (s *Service) HandleJob(ctx context.Context, jobType, payload string) error 
 		return fmt.Errorf("invalid queued Paddle webhook: %w", err)
 	}
 	entityID := eventEntityID(event.Data)
-	if entityID == "" && (eventNeedsReconciliation(event.EventType) || eventNeedsNotification(event.EventType)) {
+	if entityID == "" && eventNeedsReconciliation(event.EventType) {
 		return fmt.Errorf("paddle event missing entity id")
 	}
-	objects, err := s.processPaddleEvent(ctx, event, entityID)
+	subscription, err := s.processPaddleEvent(ctx, event, entityID)
 	if err != nil {
 		return err
 	}
-	return s.notifyPaddleEvent(ctx, event, objects.customer, objects.subscription, objects.transaction)
+	return s.announceBillingEvent(ctx, event, payload, subscription)
 }
 
-type paddleEventObjects struct {
-	customer     *paddle.Customer
-	subscription *paddle.Subscription
-	transaction  *paddle.Transaction
-}
-
-func (s *Service) processPaddleEvent(ctx context.Context, event paddleEvent, entityID string) (paddleEventObjects, error) {
+// processPaddleEvent stores what the event is about and returns its
+// subscription, if it has one.
+func (s *Service) processPaddleEvent(ctx context.Context, event paddleEvent, entityID string) (*paddle.Subscription, error) {
 	switch {
+	case !eventNeedsReconciliation(event.EventType):
+		return nil, nil
 	case strings.HasPrefix(event.EventType, "subscription."):
-		return s.processSubscriptionEvent(ctx, event.EventType, entityID)
+		return s.processSubscriptionEvent(ctx, entityID)
 	case strings.HasPrefix(event.EventType, "transaction."):
-		return s.processTransactionEvent(ctx, event.EventType, entityID)
-	case strings.HasPrefix(event.EventType, "customer."):
-		customer, err := s.fetchAndReconcileCustomer(ctx, entityID)
-		return paddleEventObjects{customer: customer}, err
+		return s.processTransactionEvent(ctx, entityID)
 	default:
-		return paddleEventObjects{}, nil
+		return nil, s.reconcileCustomerByID(ctx, entityID)
 	}
 }
 
-func (s *Service) processSubscriptionEvent(ctx context.Context, eventType, entityID string) (paddleEventObjects, error) {
+func (s *Service) processSubscriptionEvent(ctx context.Context, entityID string) (*paddle.Subscription, error) {
 	subscription, err := s.api.GetSubscription(ctx, &paddle.GetSubscriptionRequest{SubscriptionID: entityID})
 	if err != nil {
-		return paddleEventObjects{}, fmt.Errorf("fetching current Paddle subscription: %w", err)
+		return nil, fmt.Errorf("fetching current Paddle subscription: %w", err)
 	}
-	if eventNeedsReconciliation(eventType) {
-		if err := s.reconcileSubscription(ctx, subscription, nil); err != nil {
-			return paddleEventObjects{}, err
-		}
-	}
-	if strings.TrimSpace(subscription.CustomerID) == "" {
-		return paddleEventObjects{subscription: subscription}, nil
-	}
-	customer, err := s.fetchAndReconcileCustomer(ctx, subscription.CustomerID)
-	if err != nil {
-		return paddleEventObjects{}, err
-	}
-	return paddleEventObjects{customer: customer, subscription: subscription}, nil
+	return subscription, s.reconcileSubscription(ctx, subscription, nil)
 }
 
-func (s *Service) processTransactionEvent(ctx context.Context, eventType, entityID string) (paddleEventObjects, error) {
+func (s *Service) processTransactionEvent(ctx context.Context, entityID string) (*paddle.Subscription, error) {
 	transaction, err := s.api.GetTransaction(ctx, &paddle.GetTransactionRequest{TransactionID: entityID})
 	if err != nil {
-		return paddleEventObjects{}, fmt.Errorf("fetching current Paddle transaction: %w", err)
+		return nil, fmt.Errorf("fetching current Paddle transaction: %w", err)
 	}
-	var subscription *paddle.Subscription
-	if eventType == "transaction.completed" || eventType == "transaction.paid" {
-		subscriptionID := pointerString(transaction.SubscriptionID)
-		if subscriptionID != "" {
-			subscription, err = s.api.GetSubscription(ctx, &paddle.GetSubscriptionRequest{SubscriptionID: subscriptionID})
-			if err != nil {
-				return paddleEventObjects{}, fmt.Errorf("fetching Paddle subscription for transaction: %w", err)
-			}
-			if err := s.reconcileSubscription(ctx, subscription, transaction.CustomData); err != nil {
-				return paddleEventObjects{}, err
-			}
+	subscriptionID := pointerString(transaction.SubscriptionID)
+	if subscriptionID == "" {
+		customerID := textutil.FirstNonEmpty(pointerString(transaction.CustomerID), transaction.Customer.ID)
+		if customerID == "" {
+			return nil, nil
 		}
+		return nil, s.reconcileCustomerByID(ctx, customerID)
 	}
-	customerID := textutil.FirstNonEmpty(pointerString(transaction.CustomerID), transaction.Customer.ID)
-	if customerID == "" && subscription != nil {
-		customerID = subscription.CustomerID
+	subscription, err := s.api.GetSubscription(ctx, &paddle.GetSubscriptionRequest{SubscriptionID: subscriptionID})
+	if err != nil {
+		return nil, fmt.Errorf("fetching Paddle subscription for transaction: %w", err)
 	}
-	var customer *paddle.Customer
-	if customerID != "" {
-		customer, err = s.fetchAndReconcileCustomer(ctx, customerID)
-		if err != nil {
-			return paddleEventObjects{}, err
-		}
-	}
-	return paddleEventObjects{customer: customer, subscription: subscription, transaction: transaction}, nil
+	return subscription, s.reconcileSubscription(ctx, subscription, transaction.CustomData)
 }
 
 func eventEntityID(data json.RawMessage) string {
@@ -897,19 +942,11 @@ func eventEntityID(data json.RawMessage) string {
 }
 
 func (s *Service) reconcileCustomerByID(ctx context.Context, customerID string) error {
-	_, err := s.fetchAndReconcileCustomer(ctx, customerID)
-	return err
-}
-
-func (s *Service) fetchAndReconcileCustomer(ctx context.Context, customerID string) (*paddle.Customer, error) {
 	customer, err := s.api.GetCustomer(ctx, &paddle.GetCustomerRequest{CustomerID: customerID})
 	if err != nil {
-		return nil, fmt.Errorf("fetching current Paddle customer: %w", err)
+		return fmt.Errorf("fetching current Paddle customer: %w", err)
 	}
-	if err := s.upsertCustomer(ctx, customer); err != nil {
-		return nil, err
-	}
-	return customer, nil
+	return s.upsertCustomer(ctx, customer)
 }
 
 func (s *Service) upsertCustomer(ctx context.Context, customer *paddle.Customer) error {
@@ -952,6 +989,22 @@ type resolvedPaddleSubscription struct {
 	ProductID string
 }
 
+// subscriptionChoice returns the plan, period and price a snapshot must match.
+// The checkout fixes them for the first snapshot. After that the subscription
+// may move to any catalogue price through a plan change.
+func (s *Service) subscriptionChoice(attempt models.BillingCheckoutAttempt, subscriptionID, priceID string) (planID, period, expectedPriceID string) {
+	if attempt.ProviderSubscriptionID != "" && attempt.ProviderSubscriptionID == subscriptionID {
+		if planID, period := s.catalogPlanForPrice(priceID); planID != "" {
+			return planID, period, priceID
+		}
+	}
+	planID = attempt.PlanID
+	if planID == "" {
+		planID = s.planIDForProviderPrice(priceID)
+	}
+	return planID, attempt.BillingPeriod, attempt.ProviderPriceID
+}
+
 func (s *Service) resolvePaddleSubscription(ctx context.Context, subscription *paddle.Subscription, fallbackCustom paddle.CustomData) (resolvedPaddleSubscription, error) {
 	customData := subscription.CustomData
 	if len(customData) == 0 {
@@ -968,22 +1021,19 @@ func (s *Service) resolvePaddleSubscription(ctx context.Context, subscription *p
 		}
 	}
 	priceID, productID := subscriptionCatalogIDs(subscription)
-	planID := attempt.PlanID
-	if planID == "" {
-		planID = s.planIDForProviderPrice(priceID)
-	}
 	if attempt.OrganizationID == "" {
 		return resolvedPaddleSubscription{}, fmt.Errorf("paddle subscription missing a valid OpenPost checkout_id")
 	}
+	planID, period, checkoutPriceID := s.subscriptionChoice(attempt, subscription.ID, priceID)
 	plan, ok := s.paddle.Plans[planID]
 	if !ok {
 		return resolvedPaddleSubscription{}, fmt.Errorf("paddle subscription references unknown OpenPost plan %q", planID)
 	}
-	expectedPrice, err := s.planFor(planID, attempt.BillingPeriod)
+	expectedPrice, err := s.planFor(planID, period)
 	if err != nil {
 		return resolvedPaddleSubscription{}, err
 	}
-	if priceID == "" || priceID != attempt.ProviderPriceID || priceID != expectedPrice {
+	if priceID == "" || priceID != checkoutPriceID || priceID != expectedPrice {
 		return resolvedPaddleSubscription{}, fmt.Errorf("paddle subscription price does not match the checkout plan and billing period")
 	}
 	if attempt.ProviderSubscriptionID != "" && attempt.ProviderSubscriptionID != subscription.ID {
@@ -1062,14 +1112,23 @@ func (s *Service) reconcileSubscription(ctx context.Context, subscription *paddl
 	if s.beforeSubscriptionApply != nil {
 		s.beforeSubscriptionApply()
 	}
-	err = s.db.RunInTx(ctx, &sql.TxOptions{}, func(txCtx context.Context, tx bun.Tx) error {
-		return applySubscriptionReconciliation(txCtx, tx, model, resolved.Attempt, status, subscription.ID, now)
-	})
+	err = s.storeSubscription(ctx, model, resolved.Attempt, now)
 	if errors.Is(err, errCanceledCheckoutReconciliation) {
 		_, terminateErr := s.terminateCanceledCheckoutSubscription(ctx, subscription, fallbackCustom)
 		return terminateErr
 	}
 	return err
+}
+
+func (s *Service) storeSubscription(ctx context.Context, model *models.BillingSubscription, attempt models.BillingCheckoutAttempt, now time.Time) error {
+	var change subscriptionChange
+	if err := s.db.RunInTx(ctx, &sql.TxOptions{}, func(txCtx context.Context, tx bun.Tx) error {
+		return applySubscriptionReconciliation(txCtx, tx, model, attempt, model.Status, model.ProviderSubscriptionID, now, &change)
+	}); err != nil {
+		return err
+	}
+	s.captureSubscriptionChange(ctx, attempt.UserID, change, model)
+	return nil
 }
 
 func (s *Service) terminateCanceledCheckoutSubscription(ctx context.Context, subscription *paddle.Subscription, fallbackCustom paddle.CustomData) (bool, error) {
@@ -1113,7 +1172,7 @@ func (s *Service) terminateCanceledCheckoutSubscription(ctx context.Context, sub
 	return true, nil
 }
 
-func applySubscriptionReconciliation(ctx context.Context, tx bun.Tx, model *models.BillingSubscription, attempt models.BillingCheckoutAttempt, status, providerSubscriptionID string, now time.Time) error {
+func applySubscriptionReconciliation(ctx context.Context, tx bun.Tx, model *models.BillingSubscription, attempt models.BillingCheckoutAttempt, status, providerSubscriptionID string, now time.Time, change *subscriptionChange) error {
 	if err := organizationguard.LockOrganization(ctx, tx, attempt.OrganizationID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("subscription references a deleted Organization")
@@ -1139,10 +1198,14 @@ func applySubscriptionReconciliation(ctx context.Context, tx bun.Tx, model *mode
 	if err != nil || !allowed {
 		return err
 	}
+	if err := change.readBefore(ctx, tx, attempt.OrganizationID); err != nil {
+		return err
+	}
 	applied, err := upsertSubscription(ctx, tx, model)
 	if err != nil {
 		return err
 	}
+	change.stored = applied
 	if applied && attempt.CheckoutAttemptID != "" {
 		if _, err := tx.NewUpdate().Model((*models.BillingCheckoutAttempt)(nil)).
 			Set("status = ?", status).

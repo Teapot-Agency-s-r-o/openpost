@@ -12,6 +12,7 @@ import (
 	"github.com/openpost/backend/internal/connectors"
 	"github.com/openpost/backend/internal/diagnostics"
 	"github.com/openpost/backend/internal/memes"
+	"github.com/openpost/backend/internal/models"
 	"github.com/openpost/backend/internal/platform"
 	"github.com/openpost/backend/internal/services/accountfeatures"
 	"github.com/openpost/backend/internal/services/aiprompts"
@@ -94,6 +95,7 @@ type RouteDeps struct {
 	MemeProvider                 memes.Provider
 	MemeSuggester                memegeneration.Suggester
 	PostBuilder                  postgeneration.Builder
+	WebsiteReader                handlers.WebsiteReader
 	EditorAgentGenerator         ai.Generator
 	EditorAgentModel             string
 	ContentBuilderEnabled        bool
@@ -346,6 +348,7 @@ func RegisterHumaRoutes(api huma.API, deps RouteDeps) {
 	handlers.NewThemeHandler(deps.DB, deps.Authenticator, deps.MediaStorage).RegisterRoutes(api)
 	handlers.NewAppBrandingHandler(deps.DB, deps.Authenticator, deps.MediaStorage).RegisterRoutes(api)
 	handlers.NewPostBuilderHandler(deps.DB, deps.Authenticator, deps.PostBuilder).RegisterRoutes(api)
+	handlers.NewWebsiteStartHandler(deps.DB, deps.Authenticator, deps.WebsiteReader, ratelimit.NewShared(deps.DB)).RegisterRoutes(api)
 	socialSetHandler := handlers.NewSocialSetHandler(deps.DB, deps.Authenticator)
 	socialSetHandler.SetCapabilityResolver(capabilityResolverHandler)
 	socialSetHandler.RegisterRoutes(api)
@@ -363,6 +366,8 @@ func RegisterHumaRoutes(api huma.API, deps RouteDeps) {
 	analyticsHandler.RegisterRoutes(api)
 	engagementMessagingHandler := handlers.NewEngagementMessagingHandler(deps.Authenticator, deps.MessagingService, deps.EngagementService)
 	engagementMessagingHandler.RegisterRoutes(api)
+	handlers.NewTodayHandler(deps.DB, deps.Authenticator, publications.publication, deps.AnalyticsService, deps.EngagementService, deps.MessagingService).RegisterRoutes(api)
+	handlers.NewWeekHandler(deps.DB, deps.Authenticator, deps.AnalyticsService, templateRenderer).RegisterRoutes(api)
 	handlers.NewXMessagingHandler(deps.Authenticator, deps.XMessagingService).RegisterRoutes(api)
 	handlers.NewNotificationHandler(deps.DB, deps.Authenticator, deps.NotificationService).RegisterRoutes(api)
 	growthHandler := handlers.NewGrowthHandler(deps.GrowthService, deps.Authenticator)
@@ -433,9 +438,16 @@ func RegisterHumaRoutes(api huma.API, deps RouteDeps) {
 	postingScheduleHandler.BatchDeleteSchedules(api)
 	postingScheduleHandler.SuggestSchedule(api)
 	postingScheduleHandler.GetNextAvailableSlot(api)
+	postingScheduleHandler.ListFreeTimes(api)
 
 	promptHandler := handlers.NewPromptHandler(deps.DB, deps.Authenticator)
 	handlers.RegisterSavedMentionRoutes(api, deps.DB, deps.Authenticator)
+	var readsHistory func(models.SocialAccount) bool
+	if deps.MessagingService != nil {
+		readsHistory = deps.MessagingService.ReadsHistory
+	}
+	handlers.RegisterPeopleRoutes(api, deps.DB, deps.Authenticator, readsHistory)
+	handlers.RegisterSearchRoutes(api, deps.DB, deps.Authenticator)
 	handlers.RegisterTrackedLinkRoutes(api, deps.DB, deps.Authenticator, deps.TrackedLinks)
 	handlers.RegisterLinkReportRoutes(api, deps.DB, deps.Authenticator)
 	promptHandler.ListPrompts(api)
@@ -702,6 +714,7 @@ func NewPublicationHandlers(deps RouteDeps) *PublicationHandlers {
 	publicationHandler.SetPreflight(deps.PublicationPreflight)
 	publicationHandler.SetTelemetry(deps.Telemetry)
 	publicationHandler.SetNotificationService(deps.NotificationService)
+	publicationHandler.SetReviewLinks(deps.MediaSigner, ratelimit.NewShared(deps.DB))
 	publicationBuildHandler := handlers.NewPublicationBuildHandler(deps.DB, deps.Authenticator, deps.PublicationBuilder)
 	publicationBuildHandler.SetPublicationApplication(publicationHandler.BuilderApplication())
 	publicationBuildHandler.SetCapabilityResolver(capabilityResolverHandler)

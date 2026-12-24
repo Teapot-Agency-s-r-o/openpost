@@ -34,21 +34,15 @@
 		{/if}
 		<Dialog.Footer>
 			{#if request?.blocking}
-				<Button class="w-full sm:w-auto" onclick={() => changes.answer(false)}>
+				<Button onclick={() => changes.answer(false)}>
 					{m.common_done()}
 				</Button>
 			{:else}
-				<Button
-					variant="outline"
-					class="w-full sm:w-auto"
-					disabled={request?.saving}
-					onclick={() => changes.answer(false)}
-				>
+				<Button variant="outline" disabled={request?.saving} onclick={() => changes.answer(false)}>
 					{request?.canSave ? m.compose_leave_stay() : m.common_keep_editing()}
 				</Button>
 				<Button
 					variant="destructive"
-					class="w-full sm:w-auto"
 					disabled={request?.saving}
 					onclick={() => changes.answer(true)}
 				>
@@ -56,7 +50,6 @@
 				</Button>
 				{#if request?.canSave}
 					<Button
-						class="w-full sm:w-auto"
 						disabled={request.saving}
 						aria-busy={request.saving}
 						onclick={() => changes.saveAndLeave()}

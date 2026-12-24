@@ -28,6 +28,22 @@ type fakePaddleAPI struct {
 	cancelCalls  int
 	subGets      int
 	customerGets int
+
+	preview       *paddle.SubscriptionPreview
+	updated       *paddle.Subscription
+	updateErr     error
+	previewInputs []*paddle.PreviewSubscriptionUpdateRequest
+	updateInputs  []*paddle.UpdateSubscriptionRequest
+}
+
+func (f *fakePaddleAPI) UpdateSubscription(_ context.Context, input *paddle.UpdateSubscriptionRequest) (*paddle.Subscription, error) {
+	f.updateInputs = append(f.updateInputs, input)
+	return f.updated, f.updateErr
+}
+
+func (f *fakePaddleAPI) PreviewSubscriptionUpdate(_ context.Context, input *paddle.PreviewSubscriptionUpdateRequest) (*paddle.SubscriptionPreview, error) {
+	f.previewInputs = append(f.previewInputs, input)
+	return f.preview, nil
 }
 
 func (f *fakePaddleAPI) GetSubscription(context.Context, *paddle.GetSubscriptionRequest) (*paddle.Subscription, error) {
@@ -137,7 +153,7 @@ func TestConsumeCheckoutReturnRequiresExactUserAndConsumesPathOnce(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, CheckoutReturnResult{
 		Status: "success", ReturnPath: "/compose?draft=launch", WorkspaceID: "ws-1",
-		PlanID: "founder", BillingPeriod: "monthly", Consumed: true, NewlyConsumed: true,
+		PlanID: "founder", BillingPeriod: "monthly", Consumed: true,
 	}, first)
 	second, err := service.ConsumeCheckoutReturn(context.Background(), "chkat_return", "user-1")
 	require.NoError(t, err)

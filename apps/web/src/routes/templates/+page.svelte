@@ -1,6 +1,6 @@
 <!--
 	The one home for templates: Image Editor designs, screenshot cards and memes,
-	as underline tabs, with your saved template drafts below.
+	as underline tabs, with your saved screenshots and memes first.
 -->
 <script lang="ts">
 	import { appBranding } from '#lib/app-branding.svelte.ts';
@@ -24,10 +24,9 @@
 	import PageContainer from '#lib/components/page-container.svelte';
 	import SectionHeading from '#lib/components/section-heading.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import EmptyState from '#lib/components/empty-state.svelte';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
 	import { toUserMessage } from '#lib/errors.ts';
-	import { formatRelativeTime } from '#lib/format-relative-time.ts';
+	import { formatRelativeTime } from '#lib/relative-time.ts';
 	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	import { createScreenshotDesign, deleteScreenshotDesign } from '#lib/screenshot-templates/api.ts';
@@ -41,7 +40,7 @@
 	import MemeBrowser from '#lib/meme-generator/browser.svelte';
 	import { memeDocument } from '#lib/screenshot-templates/meme.ts';
 	import { getLocaleTag } from '#lib/i18n.ts';
-	import ServerPreview from '#lib/screenshot-templates/server-preview.svelte';
+	import DesignPicture from '#lib/screenshot-templates/design-picture.svelte';
 	import { previewScreenshot, type ScreenshotPreviewImage } from '#lib/screenshot-templates/api.ts';
 
 	type TemplateKind = 'designs' | 'screenshots' | 'memes';
@@ -63,6 +62,7 @@
 	let error = $state('');
 	let deleteID = $state('');
 	let deleteOpen = $state(false);
+	let showAllDesigns = $state(false);
 
 	const designs = createQuery(() =>
 		screenshotTemplateListOptions(screenshotTemplateAPI, workspaceId, offset)
@@ -96,6 +96,14 @@
 		return () => controller.abort();
 	});
 	const canEdit = $derived(designs.data?.can_edit ?? false);
+	/** One row of recent work leads to the rest, so the templates stay in reach. */
+	const RECENT_DESIGNS = 4;
+	const savedDesigns = $derived(designs.data?.designs ?? []);
+	const shownDesigns = $derived(
+		showAllDesigns ? savedDesigns : savedDesigns.slice(0, RECENT_DESIGNS)
+	);
+	const tile =
+		'relative block overflow-hidden rounded-xl bg-muted after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-foreground/8 after:transition-shadow after:ring-inset group-enabled:group-hover:after:ring-foreground/25';
 
 	function selectKind(next: string): void {
 		if (!KINDS.some((candidate) => candidate === next)) return;
@@ -153,9 +161,28 @@
 
 <svelte:head><title>{m.common_templates()} · {appBranding.profile.display_name}</title></svelte:head
 >
+<!-- Choosing a template opens it. The mark says so on hover and focus, and shows the wait. -->
+{#snippet useMark(waiting: boolean)}
+	<span
+		class={[
+			'absolute end-2.5 bottom-2.5 z-10 flex h-8 items-center gap-1.5 rounded-md bg-background px-2.5 text-sm font-medium text-foreground shadow-md transition-opacity duration-150',
+			waiting
+				? ''
+				: 'opacity-0 group-enabled:group-hover:opacity-100 group-enabled:group-focus-visible:opacity-100'
+		]}
+		aria-hidden="true"
+	>
+		{#if waiting}<ProtectedIcon
+				icon="loading"
+				class="size-4 animate-spin motion-reduce:animate-none"
+			/>{/if}
+		{m.workflows_use_template()}
+	</span>
+{/snippet}
+
 <PageContainer
 	title={m.common_templates()}
-	themeIconRole="layout"
+	width="wide"
 	loading={designs.isPending}
 	loadingLayout="gallery"
 >
@@ -198,6 +225,73 @@
 					>{/if}
 			</section>{/if}
 
+		{#if kind !== 'designs' && savedDesigns.length > 0}
+			<section class="mb-8 space-y-3" aria-label={m.common_your_designs()}>
+				<div class="flex min-h-9 items-center justify-between gap-3">
+					<SectionHeading>{m.common_your_designs()}</SectionHeading>
+					{#if savedDesigns.length > RECENT_DESIGNS}
+						<Button
+							variant="ghost"
+							size="sm"
+							aria-expanded={showAllDesigns}
+							onclick={() => {
+								showAllDesigns = !showAllDesigns;
+								if (!showAllDesigns) offset = 0;
+							}}
+							>{showAllDesigns
+								? m.links_show_less()
+								: m.templates_show_all({
+										count: designs.data?.total ?? savedDesigns.length
+									})}</Button
+						>
+					{/if}
+				</div>
+				<ul class="grid grid-cols-2 gap-x-3 gap-y-5 @3xl:grid-cols-4 @3xl:gap-x-5">
+					{#each shownDesigns as design (design.id)}
+						<li class="group relative min-w-0">
+							<a
+								href={editorURL(design.id)}
+								class="block rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
+							>
+								<span class={[tile, 'aspect-[3/2]']} aria-hidden="true">
+									{#key design.revision}<DesignPicture {workspaceId} {design} />{/key}
+								</span>
+								<span class="mt-2 block pe-9">
+									<span class="block truncate text-sm font-medium" dir="auto">{design.title}</span>
+									<span class="mt-0.5 block truncate text-xs text-muted-foreground">
+										{templateName(design.template_id)} · {formatRelativeTime(design.updated_at)}
+									</span>
+								</span>
+							</a>
+							{#if canEdit}<Button
+									variant="ghost"
+									size="icon-sm"
+									class="absolute end-0 bottom-0.5 transition-opacity focus-visible:opacity-100 [@media(pointer:fine)]:opacity-0 [@media(pointer:fine)]:group-focus-within:opacity-100 [@media(pointer:fine)]:group-hover:opacity-100"
+									aria-label={m.templates_delete_named({ name: design.title })}
+									onclick={() => {
+										deleteID = design.id;
+										deleteOpen = true;
+									}}><ThemeIcon role="delete" class="size-4" /></Button
+								>{/if}
+						</li>
+					{/each}
+				</ul>
+				{#if showAllDesigns && (designs.data?.total ?? 0) > 40}<div class="flex justify-end gap-2">
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={offset === 0}
+							onclick={() => (offset = Math.max(0, offset - 40))}>{m.common_previous()}</Button
+						><Button
+							variant="outline"
+							size="sm"
+							disabled={offset + 40 >= (designs.data?.total ?? 0)}
+							onclick={() => (offset += 40)}>{m.common_next()}</Button
+						>
+					</div>{/if}
+			</section>
+		{/if}
+
 		{#if kind === 'designs'}
 			<section aria-label={m.media_designs()}>
 				{#if starterTemplates.isError && !starterTemplates.data}
@@ -209,85 +303,69 @@
 							>{/snippet}
 					</InlineNotice>
 				{/if}
-				<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+				<div
+					class="grid grid-cols-2 gap-x-3 gap-y-5 @3xl:grid-cols-3 @3xl:gap-x-5 @5xl:grid-cols-4"
+				>
 					{#if starterTemplates.isPending}
-						{#each [0, 1, 2, 3] as index (index)}
-							<Skeleton class="aspect-square rounded-xl" />
+						{#each { length: 8 }, index (index)}
+							<Skeleton class="mb-9 aspect-square rounded-xl" />
 						{/each}
 					{/if}
 					{#each designTemplates as template (template.id)}
 						<button
 							type="button"
-							class="min-w-0 overflow-hidden rounded-xl border bg-card text-start transition-colors hover:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
+							class="group min-w-0 rounded-xl text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none disabled:opacity-60"
 							onclick={() => void startDesign(template)}
 							disabled={Boolean(busy) || !canEdit}
 						>
-							<span class="block aspect-square overflow-hidden border-b">
+							<span class={[tile, 'aspect-square']} aria-hidden="true">
 								<TemplatePreview
 									document={template.document}
 									label={imageEditorTemplateName(template)}
-									compact
 									cached
 								/>
+								{@render useMark(busy === template.id)}
 							</span>
-							<span class="flex min-h-12 items-center gap-2 px-3 py-2">
-								<span class="min-w-0 flex-1 text-sm font-medium" dir="auto"
-									>{imageEditorTemplateName(template)}</span
-								>
-								{#if busy === template.id}<ProtectedIcon
-										icon="loading"
-										class="size-4 animate-spin motion-reduce:animate-none"
-									/>{/if}
-							</span>
+							<span class="mt-2 block text-sm font-medium wrap-anywhere" dir="auto"
+								>{imageEditorTemplateName(template)}</span
+							>
 						</button>
 					{/each}
 				</div>
 			</section>
 		{:else if kind === 'screenshots'}
-			<section aria-labelledby="template-picker-heading" class="space-y-3">
-				<SectionHeading id="template-picker-heading">{m.templates_choose()}</SectionHeading>
-				<div class="grid grid-cols-2 gap-3 @sm:gap-4 @3xl:grid-cols-4">
+			<section aria-label={m.templates_choose()}>
+				{#if savedDesigns.length > 0}
+					<div class="mb-3"><SectionHeading>{m.templates_choose()}</SectionHeading></div>
+				{/if}
+				<div class="grid grid-cols-2 gap-x-3 gap-y-5 @3xl:grid-cols-4 @3xl:gap-x-5">
 					{#each examples as document (document.template_id)}
 						{@const thumbnail = thumbnails.get(`${workspaceId}:${document.template_id}`)}
 						<button
 							type="button"
-							class="group flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring enabled:hover:border-ring disabled:opacity-60"
+							class="group min-w-0 rounded-xl text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none disabled:opacity-60"
 							disabled={!canEdit || Boolean(busy)}
 							onclick={() => create(document, document.template_id)}
 						>
-							<span class="relative aspect-square max-h-64 w-full bg-muted/50" aria-hidden="true">
-								<span class="absolute inset-1.5 flex items-center justify-center @sm:inset-4">
+							<span class={[tile, 'aspect-square']} aria-hidden="true">
+								<span class="absolute inset-3 flex items-center justify-center @sm:inset-5">
 									{#if thumbnail}
 										<img
 											src={thumbnail.url}
 											width={thumbnail.width}
 											height={thumbnail.height}
 											alt=""
-											class="max-h-full w-auto rounded-sm ring-1 ring-border"
+											class="max-h-full w-auto rounded-sm shadow-sm"
 										/>
 									{:else}
 										<Skeleton class="size-full rounded-sm" />
 									{/if}
 								</span>
+								{@render useMark(busy === document.template_id)}
 							</span>
-							<span
-								class="flex min-h-11 w-full flex-1 items-center justify-between gap-2 border-t px-3 py-2 @sm:px-4 @sm:py-3"
+							<span class="mt-2 block text-sm font-medium wrap-anywhere"
+								>{templateName(document.template_id)}</span
 							>
-								<span class="text-sm font-semibold [overflow-wrap:anywhere]"
-									>{templateName(document.template_id)}</span
-								>
-								{#if busy === document.template_id}
-									<ProtectedIcon
-										icon="loading"
-										class="size-4 shrink-0 animate-spin motion-reduce:animate-none"
-									/>
-								{:else if canEdit}
-									<ThemeIcon
-										role="arrow-right"
-										class="size-4 shrink-0 text-muted-foreground group-hover:text-primary"
-									/>
-								{/if}
-							</span>
 						</button>
 					{/each}
 				</div>
@@ -302,73 +380,6 @@
 								create(memeDocument(template, captions, altText), 'meme')}
 						/>{/key}
 				</fieldset>
-			</section>
-		{/if}
-
-		{#if kind !== 'designs'}
-			<section class="mt-8 space-y-3" aria-label={m.common_your_designs()}>
-				{#if !designs.data?.designs?.length}
-					<EmptyState
-						themeIconRole="layout"
-						title={m.common_your_designs()}
-						description={m.templates_no_drafts()}
-						size="sm"
-						variant="muted"
-					/>
-				{:else}
-					<SectionHeading>{m.common_your_designs()}</SectionHeading>
-					<ul class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-						{#each designs.data?.designs ?? [] as design (design.id)}
-							{@const thumbnail = thumbnails.get(`${workspaceId}:${design.template_id}`)}
-							<li class="group relative overflow-hidden rounded-xl border bg-card">
-								<a
-									href={editorURL(design.id)}
-									class="block focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-								>
-									<span
-										class="relative block h-32 overflow-hidden border-b bg-muted/50"
-										aria-hidden="true"
-									>
-										{#if thumbnail}<span
-												class="absolute top-2 left-1/2 origin-top -translate-x-1/2 scale-[.24]"
-												><ServerPreview image={thumbnail} /></span
-											>{/if}
-									</span>
-									<span class="block p-3 pe-10">
-										<span class="block truncate text-sm font-medium" dir="auto">{design.title}</span
-										>
-										<span class="mt-0.5 block truncate text-xs text-muted-foreground">
-											{templateName(design.template_id)} · {formatRelativeTime(design.updated_at)}
-										</span>
-									</span>
-								</a>
-								{#if canEdit}<Button
-										variant="ghost"
-										size="icon-sm"
-										class="absolute end-1.5 bottom-2.5"
-										aria-label={m.templates_delete_named({ name: design.title })}
-										onclick={() => {
-											deleteID = design.id;
-											deleteOpen = true;
-										}}><ThemeIcon role="delete" class="size-4" /></Button
-									>{/if}
-							</li>
-						{/each}
-					</ul>
-				{/if}
-				{#if (designs.data?.total ?? 0) > 40}<div class="flex justify-end gap-2">
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={offset === 0}
-							onclick={() => (offset = Math.max(0, offset - 40))}>{m.common_previous()}</Button
-						><Button
-							variant="outline"
-							size="sm"
-							disabled={offset + 40 >= (designs.data?.total ?? 0)}
-							onclick={() => (offset += 40)}>{m.common_next()}</Button
-						>
-					</div>{/if}
 			</section>
 		{/if}
 	{/if}

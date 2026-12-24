@@ -51,6 +51,14 @@ func (c *billingPaddleClient) CancelSubscription(context.Context, *paddle.Cancel
 	return nil, fmt.Errorf("unexpected subscription cancellation request")
 }
 
+func (c *billingPaddleClient) UpdateSubscription(context.Context, *paddle.UpdateSubscriptionRequest) (*paddle.Subscription, error) {
+	return nil, fmt.Errorf("unexpected subscription update request")
+}
+
+func (c *billingPaddleClient) PreviewSubscriptionUpdate(context.Context, *paddle.PreviewSubscriptionUpdateRequest) (*paddle.SubscriptionPreview, error) {
+	return nil, fmt.Errorf("unexpected subscription preview request")
+}
+
 func (c *billingPaddleClient) GetTransaction(context.Context, *paddle.GetTransactionRequest) (*paddle.Transaction, error) {
 	return nil, fmt.Errorf("unexpected transaction request")
 }
@@ -144,6 +152,13 @@ func TestConfirmFirstWorkspacePurchaseCreatesAndResumesOneBoundAttempt(t *testin
 	require.Equal(t, "annual", checkout["billing_period"])
 	require.NotEmpty(t, checkout["id"])
 
+	status := srv.getJSON(t, "/api/v1/billing/status?workspace_id="+firstBody["workspace_id"].(string))
+	require.Equal(t, http.StatusOK, status.Code, status.Body.String())
+	var unpaid map[string]any
+	require.NoError(t, json.Unmarshal(status.Body.Bytes(), &unpaid))
+	require.Equal(t, "founder", unpaid["chosen_plan_id"], "coming back continues with the plan chosen before")
+	require.Equal(t, "annual", unpaid["chosen_billing_period"])
+
 	resumed := srv.postJSON(t, "/api/v1/billing/welcome", request)
 	require.Equal(t, http.StatusOK, resumed.Code, resumed.Body.String())
 	var resumedBody map[string]any
@@ -163,7 +178,6 @@ func TestConfirmFirstWorkspacePurchaseCreatesAndResumesOneBoundAttempt(t *testin
 	require.Equal(t, 1, workspaceCount)
 	require.Equal(t, 1, attemptCount)
 	require.Equal(t, []string{
-		telemetry.EventPlanConfirmed,
 		telemetry.EventWorkspaceCreated,
 		telemetry.EventBillingCheckoutCreated,
 	}, telemetryEventNames(srv.recorder.Events))
@@ -172,7 +186,7 @@ func TestConfirmFirstWorkspacePurchaseCreatesAndResumesOneBoundAttempt(t *testin
 	mismatch["workspace_name"] = "A different workspace"
 	rejected := srv.postJSON(t, "/api/v1/billing/welcome", mismatch)
 	require.Equal(t, http.StatusConflict, rejected.Code, rejected.Body.String())
-	require.Contains(t, rejected.Body.String(), "confirmed welcome details")
+	require.Contains(t, rejected.Body.String(), "details changed since this checkout started")
 }
 
 func newBillingAPITestServerWithPaddleConfig(t *testing.T, client *billingPaddleClient, cfg billing.PaddleConfig) *billingTestServer {

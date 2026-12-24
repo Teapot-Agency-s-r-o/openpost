@@ -1,5 +1,6 @@
 <!-- Imported sources, placement, and source health. -->
 <script lang="ts">
+	import { segments } from '@openpost/ui/motion';
 	import TruncatedText from '#lib/components/truncated-text.svelte';
 	import { UserFacingError, isAbortError, toUserMessage } from '#lib/errors.ts';
 	import { Tip } from '@openpost/ui/components/tooltip';
@@ -14,7 +15,8 @@
 	} from '#lib/video-editor/media/media-drag.ts';
 	import {
 		insertMediaAtPlayhead,
-		insertMediaAtSequenceEnd
+		insertMediaAtSequenceEnd,
+		insertMediaInOrder
 	} from '#lib/video-editor/timeline/actions/insert-media.ts';
 	import { mediaPlacement } from '#lib/video-editor/media/media-placement.svelte.ts';
 	import { editorSession } from '#lib/video-editor/editor.svelte.ts';
@@ -59,6 +61,7 @@
 	import { importMediaFromUrl } from '#lib/video-editor/media/import-url.ts';
 	import MediaInfoPopover from './media-info-popover.svelte';
 	import MediaCardMenu, { type MediaMenuEntry } from './media-card-menu.svelte';
+	import ProgressBar from './progress-bar.svelte';
 	import MediaWaveformThumbnail from './media-waveform-thumbnail.svelte';
 	import RenameDialog from './gallery/rename-dialog.svelte';
 	import { renameMedia } from '#lib/video-editor/media/rename-media.ts';
@@ -422,24 +425,29 @@
 		);
 	}
 
-	function addMedia(media: MediaMetadata, destination: 'playhead' | 'end'): void {
+	const placeAt = {
+		playhead: insertMediaAtPlayhead,
+		end: insertMediaAtSequenceEnd,
+		next: insertMediaInOrder
+	};
+
+	function addMedia(media: MediaMetadata, destination: keyof typeof placeAt): void {
 		mediaPlacement.cancel();
 		editorSession.pausePlayback();
-		const placedId =
-			destination === 'end' ? insertMediaAtSequenceEnd(media) : insertMediaAtPlayhead(media);
-		editorSelection.selectItem(placedId);
+		editorSelection.selectItem(placeAt[destination](media));
 		editorSession.syncTimelineClock();
 		editorSession.scheduleAutosave();
 	}
 
 	/**
-	 * "+" places at the playhead on the targeted track at once. From the
+	 * "+" places on the targeted track at once: at the playhead, or after the
+	 * last clip when one already starts there. From the
 	 * keyboard (a click with no pointer) it starts placement mode instead, so
 	 * the arrows choose the spot before Enter.
 	 */
 	function placeMedia(event: MouseEvent, media: MediaMetadata): void {
 		if (event.detail === 0) mediaPlacement.begin(mediaDragData('media', media.id, media.fileName));
-		else addMedia(media, 'playhead');
+		else addMedia(media, 'next');
 	}
 
 	let infoMediaId = $state<string | null>(null);
@@ -469,13 +477,6 @@
 		if (!renameTargetId) return;
 		await renameMedia(renameTargetId, name, renameCloudMedia);
 		editorSession.scheduleAutosave();
-	}
-
-	/** Import failures in plain words; the raw decoder text never reaches the card. */
-	function importFailureLabel(error: string | undefined): string {
-		return error && /unsupported|unrecogni[sz]able|not supported/i.test(error)
-			? m.video_editor_media_import_unsupported()
-			: m.video_editor_media_import_failed();
 	}
 
 	/** The one action list behind a media card's "..." button and its right-click menu. */
@@ -1348,7 +1349,8 @@
 					<div class="flex items-center justify-between gap-2" data-editor-shortcuts-disabled>
 						<span class="px-1 text-xs text-muted-foreground">{m.video_editor_media_view()}</span>
 						<div
-							class="flex shrink-0 overflow-hidden rounded-md border border-border bg-muted"
+							class="segments flex shrink-0 rounded-md border border-border bg-muted [--thumb-fill:var(--selection)] [--thumb-shadow:none]"
+							{@attach segments}
 							role="group"
 							aria-label={m.video_editor_media_view()}
 						>
@@ -1356,8 +1358,8 @@
 								type="button"
 								variant="ghost"
 								size="icon-xs"
-								class="size-7! rounded-none! {assetViewMode === 'grid'
-									? 'bg-selection text-selection-foreground'
+								class="size-7! {assetViewMode === 'grid'
+									? 'text-selection-foreground hover:bg-transparent'
 									: ''}"
 								aria-label={m.media_grid_view()}
 								aria-pressed={assetViewMode === 'grid'}
@@ -1369,8 +1371,8 @@
 								type="button"
 								variant="ghost"
 								size="icon-xs"
-								class="size-7! rounded-none! {assetViewMode === 'list'
-									? 'bg-selection text-selection-foreground'
+								class="size-7! {assetViewMode === 'list'
+									? 'text-selection-foreground hover:bg-transparent'
 									: ''}"
 								aria-label={m.media_compact_view()}
 								aria-pressed={assetViewMode === 'list'}
@@ -1748,6 +1750,11 @@
 													icon="loading"
 													class="size-4 animate-spin motion-reduce:animate-none"
 												/>
+												<ProgressBar
+													value={mediaTasks.get(mediaTaskId('import', id))?.progress ?? 0}
+													label={media.fileName}
+													class="absolute inset-x-0 bottom-0 h-1"
+												/>
 											{:else if failed}
 												<ProtectedIcon icon="warning" class="size-4 text-warning-foreground" />
 											{:else if media.tags.includes('audio')}
@@ -1775,8 +1782,8 @@
 												side="top"
 											/>
 											{#if failed}
-												<span class="block truncate text-xs text-warning-foreground" role="alert">
-													{importFailureLabel(entry?.error)}
+												<span class="line-clamp-2 text-xs text-warning-foreground" role="alert">
+													{entry?.error ?? m.video_editor_media_import_failed()}
 												</span>
 											{:else if issue}
 												<span class="flex items-center gap-1 text-xs text-warning-foreground">
@@ -1943,10 +1950,22 @@
 		opacity: 1;
 	}
 	@media (pointer: coarse) {
+		/* Drawn at 28px so two of them leave the picture visible; the target stays 44px. */
 		.media-card-action {
-			width: 44px;
-			height: 44px;
+			position: relative;
+			width: 28px;
+			min-width: 0;
+			height: 28px;
+			min-height: 0;
 			opacity: 1;
+		}
+		.media-card-action.absolute {
+			position: absolute;
+		}
+		.media-card-action::after {
+			position: absolute;
+			inset: -8px;
+			content: '';
 		}
 	}
 </style>

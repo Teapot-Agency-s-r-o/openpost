@@ -53,7 +53,7 @@
 
 	const resourceDescriptions = new Map([
 		[docsUrl, 'Set up and publish your first post.'],
-		['/guides', 'How-tos for each channel and workflow.'],
+		['/guides', 'How-tos for each network.'],
 		['/comparisons', 'OpenPost next to other tools.'],
 		['/faq', 'Plans, trials and self-hosting.'],
 		['/changelog', 'What shipped, release by release.'],
@@ -70,6 +70,10 @@
 	let scrollY = $state(0);
 	onMount(() => {
 		hydrated = true;
+		// app.html keeps a tap that came before the scripts did.
+		if (document.documentElement.dataset.menu === 'asked') mobileOpen = true;
+		delete document.documentElement.dataset.menu;
+		document.documentElement.dispatchEvent(new Event('openpost:started'));
 	});
 
 	// Lock the page behind the open sheet.
@@ -144,8 +148,10 @@
 		return { href: href.startsWith('/') ? resolve(href as '/') : href };
 	}
 
+	// Menus wait for the app to start. That moment is too short to show as a disabled state.
+	const waitingClass = 'disabled:bg-action-quiet disabled:text-action-quiet-foreground';
 	const triggerClass =
-		'focus-ring h-10 min-h-10 rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground data-open:bg-muted data-open:text-foreground';
+		'disabled:opacity-100 focus-ring h-10 min-h-10 rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground data-open:bg-muted data-open:text-foreground';
 </script>
 
 <svelte:window
@@ -215,7 +221,7 @@
 										active={isActive('/platforms')}
 										class="focus-ring min-h-10 shrink-0 gap-1.5 rounded-md px-3 text-sm font-semibold text-foreground"
 									>
-										View all channels
+										View all networks
 										<ArrowRight class="size-3.5" aria-hidden="true" />
 									</NavigationMenu.Link>
 								</div>
@@ -388,12 +394,12 @@
 				type="button"
 				variant="ghost"
 				size="icon"
-				class="hidden size-10 @5xl/header:inline-flex"
+				class={['hidden size-10 @5xl/header:inline-flex', waitingClass]}
 				aria-label={mode.current === 'dark' ? 'Use light theme' : 'Use dark theme'}
 				disabled={!hydrated}
 				onclick={toggleMode}
 			>
-				{#if mode.current === 'dark'}<Sun />{:else}<Moon />{/if}
+				<Sun class="hidden dark:block" /><Moon class="dark:hidden" />
 			</Button>
 			<a
 				href={`${appUrl}/login`}
@@ -407,10 +413,9 @@
 			<Button
 				variant="ghost"
 				size="icon"
-				class="size-11 @5xl/header:hidden"
+				class={['size-11 @5xl/header:hidden', waitingClass]}
 				aria-label={mobileOpen ? 'Close navigation' : 'Open navigation'}
 				aria-expanded={mobileOpen}
-				disabled={!hydrated}
 				aria-controls="mobile-navigation"
 				bind:ref={mobileTrigger}
 				onclick={() => (mobileOpen = !mobileOpen)}
@@ -500,11 +505,15 @@
 </header>
 
 <style>
+	:global(html[data-menu='asked'] [aria-controls='mobile-navigation']) {
+		background: var(--secondary);
+	}
 	/* The hairline is always 1px, only its colour changes, so the bar never shifts. */
 	.marketing-nav {
 		container: header / inline-size;
 		border-bottom: 1px solid transparent;
-		background: var(--background);
+		/* Clear at rest, so the home page sky runs under it. */
+		background: transparent;
 		transition:
 			background-color var(--theme-duration-slow, 240ms) var(--marketing-ease-out),
 			border-color var(--theme-duration-slow, 240ms) var(--marketing-ease-out);

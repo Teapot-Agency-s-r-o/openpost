@@ -67,7 +67,7 @@
 	}
 </script>
 
-<section class="space-y-3 border-t pt-6">
+<section id="connected-applications" class="scroll-mt-24 space-y-3 pt-4">
 	<SectionHeader title={m.settings_connected_apps()} />
 
 	{#if error}
@@ -134,6 +134,7 @@
 
 <DestructiveConfirmDialog
 	bind:open={confirmOpen}
+	mark="stop"
 	title={pendingRevocation?.workspaceID
 		? m.settings_remove_connected_workspace()
 		: m.settings_disconnect_app()}

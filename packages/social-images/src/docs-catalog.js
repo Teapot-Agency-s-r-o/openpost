@@ -117,7 +117,7 @@ export const docsPageCatalog = Object.freeze([
   {
     "page": "automate/cli/publishing.mdx",
     "title": "Create and publish posts with the CLI",
-    "description": "Create text posts, threads, and media posts from the CLI, then validate and schedule them.",
+    "description": "Write, check, and schedule posts from the command line with the OpenPost CLI, including threads and media.",
     "route": "/automate/cli/publishing",
     "agentRepresentation": {
       "membership": "ordinary"
@@ -294,7 +294,7 @@ export const docsPageCatalog = Object.freeze([
   {
     "page": "guides/accounts.mdx",
     "title": "Connect accounts",
-    "description": "Add the networks you post to, choose what OpenPost may do with each one, and keep them connected.",
+    "description": "Connect Instagram, LinkedIn, TikTok, X, and your other networks, choose what OpenPost may do with each one, and keep them connected.",
     "route": "/guides/accounts",
     "agentRepresentation": {
       "membership": "ordinary"
@@ -342,8 +342,8 @@ export const docsPageCatalog = Object.freeze([
   },
   {
     "page": "guides/ideas.mdx",
-    "title": "Create with Scratchpad",
-    "description": "Save a thought or a post you like, write a draft and plan a week without scheduling anything.",
+    "title": "Ideas",
+    "description": "Save a thought or a post you like, then turn it into a post when you are ready.",
     "route": "/guides/ideas",
     "agentRepresentation": {
       "membership": "ordinary"
@@ -551,6 +551,22 @@ export const docsPageCatalog = Object.freeze([
     }
   },
   {
+    "page": "guides/search.mdx",
+    "title": "Find anything",
+    "description": "Find a post, a reply, a note, a link or a picture from a few words you remember.",
+    "route": "/guides/search",
+    "agentRepresentation": {
+      "membership": "ordinary"
+    },
+    "agentDiscovery": {
+      "membership": "unlisted"
+    },
+    "agentCorpus": {
+      "membership": "included",
+      "section": "user-guide"
+    }
+  },
+  {
     "page": "guides/settings.mdx",
     "title": "Settings",
     "description": "Where to find each setting, from your profile and security to workspace timezone, theme, brand, and plan.",
@@ -583,6 +599,22 @@ export const docsPageCatalog = Object.freeze([
     }
   },
   {
+    "page": "guides/today.mdx",
+    "title": "See what today needs",
+    "description": "Follow today's posts, settle what waits for you, and check last week's results on one page.",
+    "route": "/guides/today",
+    "agentRepresentation": {
+      "membership": "ordinary"
+    },
+    "agentDiscovery": {
+      "membership": "unlisted"
+    },
+    "agentCorpus": {
+      "membership": "included",
+      "section": "user-guide"
+    }
+  },
+  {
     "page": "guides/tracked-links.mdx",
     "title": "Track link clicks",
     "description": "See which posts bring people to your site, share a branded short URL, or make a QR code for a flyer.",
@@ -601,7 +633,7 @@ export const docsPageCatalog = Object.freeze([
   {
     "page": "guides/troubleshooting.mdx",
     "title": "Troubleshooting",
-    "description": "Fix the problems people hit most, from accounts that will not connect to posts that did not publish.",
+    "description": "Fix a failed post, an account that will not connect, and other common problems.",
     "route": "/guides/troubleshooting",
     "agentRepresentation": {
       "membership": "ordinary"
@@ -1099,7 +1131,7 @@ export const docsPageCatalog = Object.freeze([
   {
     "page": "mcp/index.mdx",
     "title": "AI assistants",
-    "description": "Let ChatGPT, Claude, Codex, or another assistant work in your OpenPost workspace.",
+    "description": "Let ChatGPT, Claude, Codex, or another AI assistant draft, schedule, and check posts in your OpenPost workspace.",
     "route": "/mcp",
     "agentRepresentation": {
       "membership": "ordinary"

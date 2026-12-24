@@ -1,4 +1,9 @@
+<script lang="ts" module>
+	export { commandPalette } from './palette-store.svelte';
+</script>
+
 <script lang="ts">
+	import { isHostedEdition } from '#lib/edition.ts';
 	import { captureClientException } from '@openpost/telemetry';
 	import { isApplePlatform } from '#lib/shortcuts.ts';
 	import { commandPalette } from './palette-store.svelte';
@@ -13,12 +18,17 @@
 
 	let Palette = $state<typeof import('./command-palette.svelte').default | null>(null);
 	let loadRequested = false;
-	const showHostedBilling =
-		typeof document !== 'undefined' &&
-		document.querySelector('meta[name="openpost-edition"]')?.getAttribute('content') === 'cloud';
+	const showHostedBilling = isHostedEdition();
+
+	// Downloaded once the page has settled, so the first ⌘K opens at once and keeps the first keys.
+	let settled = $state(false);
+	$effect(() => {
+		const timer = setTimeout(() => (settled = true), 2_500);
+		return () => clearTimeout(timer);
+	});
 
 	$effect(() => {
-		if (!commandPalette.isOpen || loadRequested) return;
+		if ((!commandPalette.isOpen && !settled) || loadRequested) return;
 		loadRequested = true;
 		void import('./command-palette.svelte')
 			.then((module) => (Palette = module.default))

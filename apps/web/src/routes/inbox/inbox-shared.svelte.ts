@@ -1,13 +1,17 @@
 import {
 	accountFeaturesQueryOptions,
 	inboxQueryKeys,
-	workspaceAccountsQueryOptions
+	workspaceAccountsQueryOptions,
+	type InboxSummary
 } from '@openpost/query-catalog';
 import { client, type SocialAccount } from '#lib/api/client.ts';
 import { m } from '#lib/paraglide/messages.js';
-import { formatSocialAccountName } from '#lib/utils.ts';
+import { formatSocialAccountName, getPlatformName } from '#lib/utils.ts';
 import { reconcileQueryMutation } from '#lib/query/mutation-reconciliation.ts';
-import { onDestroy, tick } from 'svelte';
+import { onDestroy, tick, untrack } from 'svelte';
+import { MediaQuery } from 'svelte/reactivity';
+import { goto } from '$app/navigation';
+import { page } from '$app/state';
 import { createQuery, type InfiniteData, type QueryKey } from '@tanstack/svelte-query';
 import { queryAPI } from '#lib/query/api.ts';
 import { queryClient } from '#lib/query/client.ts';
@@ -18,6 +22,7 @@ import {
 	queryMutationSessionIsCurrent,
 	type QueryMutationSession
 } from '#lib/query/authorization-boundary.ts';
+import { formatRelativeTime } from '#lib/relative-time.ts';
 
 export const initialInboxFilters = {
 	platform: '',
@@ -35,6 +40,14 @@ export function accountName(account: SocialAccount): string {
 		account.account_id ||
 		account.platform
 	);
+}
+
+/** Names the network too, because one handle is often used on several. */
+export function reconnectToReply(account: SocialAccount): string {
+	return m.inbox_reconnect_to_reply({
+		account: accountName(account),
+		platform: getPlatformName(account.platform)
+	});
 }
 
 export function inboxAccounts(workspaceId: () => string) {
@@ -81,6 +94,185 @@ export function relativeClock() {
 			return now;
 		}
 	};
+}
+
+/** A row's time: "5m ago", "3d ago", then the date. */
+export const compactTime = (value: string | undefined, now: number) =>
+	formatRelativeTime(value, now, 'narrow');
+
+/**
+ * The open conversation. Wide windows always keep one open beside the list and leave the
+ * address alone. Narrow ones open it over the list, in the address, so Back closes it.
+ */
+export function inboxSelection<T extends { id: string }>(param: string, items: () => T[]) {
+	const wide = new MediaQuery('(min-width: 64rem)');
+	const linked = $derived(page.url.searchParams.get(param) ?? '');
+	let id = $state(untrack(() => linked));
+	/** Keeps an answered item readable after it leaves the list. */
+	let held = $state.raw<T | undefined>();
+	let pushed = false;
+
+	const listed = $derived(items().find((item) => item.id === id));
+	const item = $derived(listed ?? (held?.id === id ? held : undefined));
+
+	$effect.pre(() => {
+		const next = linked;
+		untrack(() => {
+			if (next || !wide.current) id = next;
+			if (!next) pushed = false;
+		});
+	});
+	$effect.pre(() => {
+		if (listed) held = listed;
+	});
+	// Pin the first one, so new activity never swaps the conversation being read.
+	$effect.pre(() => {
+		if (wide.current && !id) id = items()[0]?.id ?? '';
+	});
+
+	function address(next: string, replace: boolean) {
+		const url = new URL(page.url.href);
+		if (next) url.searchParams.set(param, next);
+		else url.searchParams.delete(param);
+		return goto(url, { replace, reset: false });
+	}
+
+	return {
+		get id() {
+			return id;
+		},
+		get item() {
+			return item;
+		},
+		get wide() {
+			return wide.current;
+		},
+		/** The open item with a change the list has not caught up with. */
+		hold(item: T) {
+			if (item.id === id || !id) held = item;
+		},
+		open(next: string, item?: T) {
+			const replace = Boolean(id);
+			if (item) held = item;
+			if (id === next) return;
+			id = next;
+			if (wide.current) {
+				if (linked) void address('', true);
+				return;
+			}
+			pushed ||= !replace;
+			void address(next, replace);
+		},
+		/** Starts over in another view, at the item its address names, if any. */
+		reset() {
+			held = undefined;
+			id = linked;
+		},
+		/** Returns to the list. A wide window picks the first conversation again. */
+		close() {
+			id = '';
+			if (!linked) return;
+			if (pushed) history.back();
+			else void address('', true);
+		}
+	};
+}
+
+interface UndoEntry {
+	message: string;
+	run: () => void;
+}
+
+/** Everything here can be taken back: one quiet notice at a time, and U keeps going further. */
+export function inboxUndo() {
+	let entries: UndoEntry[] = [];
+	let notice = $state.raw<UndoEntry | undefined>();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	function show(entry: UndoEntry | undefined) {
+		clearTimeout(timer);
+		notice = entry;
+		if (entry) timer = setTimeout(() => (notice = undefined), 6000);
+	}
+	onDestroy(() => clearTimeout(timer));
+	return {
+		get message() {
+			return notice?.message;
+		},
+		offer(message: string, run: () => void) {
+			const entry = { message, run };
+			entries = [...entries.slice(-19), entry];
+			show(entry);
+		},
+		run() {
+			const entry = entries.at(-1);
+			if (!entry) return;
+			entries = entries.slice(0, -1);
+			show(undefined);
+			entry.run();
+		}
+	};
+}
+
+/** The unread badges count down with the work instead of after the next refresh. */
+export function adjustUnread(
+	workspaceId: string,
+	field: 'unread_comments' | 'unread_conversations',
+	by: number
+) {
+	queryClient.setQueryData<InboxSummary>(inboxQueryKeys.summary(workspaceId), (summary) =>
+		summary ? { ...summary, [field]: Math.max(0, summary[field] + by) } : summary
+	);
+}
+
+/** After an item leaves: the one below it, or the one above when it was last. */
+export function neighbour<T extends { id: string }>(
+	items: readonly T[],
+	id: string,
+	waiting: (item: T) => boolean = () => true
+): T | undefined {
+	const index = items.findIndex((item) => item.id === id);
+	return (
+		items.slice(index + 1).find(waiting) ?? items.slice(0, Math.max(0, index)).findLast(waiting)
+	);
+}
+
+/** The API sends Go's zero time for "never". */
+export function hasTimestamp(value: string | undefined): value is string {
+	return Boolean(value && !value.startsWith('0001-01-01'));
+}
+
+function rowElement(id: string) {
+	return document.querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(id)}"]`);
+}
+
+export function focusRow(id: string) {
+	const row = rowElement(id);
+	row?.focus({ preventScroll: true });
+	row?.scrollIntoView({ block: 'nearest' });
+}
+
+/** Whether the person is still working in the inbox. A row that went away leaves focus on the page. */
+export function focusIsInInbox() {
+	const focused = document.activeElement;
+	if (!focused || focused === document.body) return true;
+	return Boolean(focused.closest('[data-inbox-list], [data-inbox-conversation]'));
+}
+
+/**
+ * Keyboard focus for a row an undo brings back. A list that was read again in between has let
+ * the row go, so it takes the focus once it returns, unless the person moved on.
+ */
+export async function focusReturningRow(id: string, returned: Promise<unknown>) {
+	await tick();
+	focusRow(id);
+	const left = document.activeElement;
+	await returned;
+	await tick();
+	if (document.activeElement === left || document.activeElement === document.body) focusRow(id);
+}
+
+export function focusReply() {
+	document.querySelector<HTMLTextAreaElement>('[data-inbox-reply]')?.focus();
 }
 
 export interface InboxView {

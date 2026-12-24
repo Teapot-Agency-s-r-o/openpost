@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { client } from '#lib/api/client.ts';
-	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Switch } from '@openpost/ui/components/switch';
+	import ItemList from '#lib/components/item-list.svelte';
+	import ItemRow from '#lib/components/item-row.svelte';
 	import { Label } from '@openpost/ui/components/label';
 	import { ThemeIcon, ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { createQuery } from '@tanstack/svelte-query';
@@ -30,6 +32,7 @@
 	import PageContainer from '#lib/components/page-container.svelte';
 	import SectionHeading from '#lib/components/section-heading.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
+	import AppToast from '#lib/components/app-toast.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import ListSearch from '#lib/components/list-search.svelte';
 	import { toUserMessage } from '#lib/errors.ts';
@@ -302,15 +305,13 @@
 
 <PageContainer
 	title={m.sidebar_prompts()}
-	description={m.prompts_choose_to_start()}
-	themeIconRole="idea"
 	loading={routeLoading}
 	loadingMessage={m.common_loading()}
 	headerActionLayout="inline"
 >
 	{#snippet actions()}
 		{#if workspaceCtx.currentWorkspace?.can_edit}
-			<Button onclick={(event) => openPromptEditor(null, event)} class="gap-2">
+			<Button variant="outline" onclick={(event) => openPromptEditor(null, event)} class="gap-2">
 				<ThemeIcon role="add" class="size-4" />
 				{m.prompts_add()}
 			</Button>
@@ -362,7 +363,7 @@
 					class="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium"
 					for="show-examples"
 				>
-					<Checkbox id="show-examples" bind:checked={showExamples} />
+					<Switch id="show-examples" bind:checked={showExamples} />
 					{m.prompts_show_examples()}
 				</Label>
 				<Button
@@ -416,15 +417,21 @@
 			</section>
 		{/if}
 		{#if categoriesError}
-			<InlineNotice tone="error" message={categoriesError}>
-				{#snippet actions()}
-					<Button variant="outline" size="sm" onclick={() => void categoriesQuery.refetch()}>
-						{m.common_retry()}
-					</Button>
-				{/snippet}
-			</InlineNotice>
+			<AppToast
+				message={categoriesError}
+				tone="error"
+				actionLabel={m.common_retry()}
+				onAction={() => void categoriesQuery.refetch()}
+			/>
 		{/if}
-		{#if error}
+		{#if error && hasPromptData}
+			<AppToast
+				message={error}
+				tone="error"
+				actionLabel={m.common_retry()}
+				onAction={() => void promptsQuery.refetch()}
+			/>
+		{:else if error}
 			<InlineNotice tone="error" message={error}>
 				{#snippet actions()}
 					<Button variant="outline" size="sm" onclick={() => void promptsQuery.refetch()}>
@@ -452,54 +459,45 @@
 			{#each groups as [category, categoryPrompts] (category)}
 				<section>
 					<SectionHeading class="mb-2">{categoryLabel(category)}</SectionHeading>
-					<div class="divide-y rounded-lg border bg-card">
+					<ItemList>
 						{#each categoryPrompts as prompt (prompt.id)}
-							<article class="flex items-center gap-1 first:rounded-t-lg last:rounded-b-lg">
-								<button
-									type="button"
-									class="group flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-[inherit] px-4 py-3 text-start hover:bg-card-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-									onclick={() => usePrompt(prompt)}
-									aria-label={m.prompts_write_from({ prompt: prompt.text })}
-									title={m.common_new_post()}
+							{#snippet title()}
+								<span class="min-w-0 flex-1 font-normal wrap-anywhere">
+									<span dir="auto" class="block whitespace-pre-wrap">{prompt.text}</span>
+									{#if prompt.example && (showExamples || (query && !matchesPrompt(prompt)))}
+										<span
+											class="mt-2 block border-s-2 ps-3 whitespace-pre-wrap text-muted-foreground"
+											dir="auto">{prompt.example}</span
+										>
+									{/if}
+								</span>
+							{/snippet}
+							{#snippet actions()}
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									onclick={(event) => openPromptEditor(prompt, event)}
+									aria-label={m.prompts_edit_title()}
 								>
-									<span class="min-w-0 flex-1 text-sm leading-6 wrap-anywhere">
-										<span dir="auto" class="block whitespace-pre-wrap">{prompt.text}</span>
-										{#if prompt.example && (showExamples || (query && !matchesPrompt(prompt)))}
-											<span
-												class="mt-2 block border-s-2 ps-3 whitespace-pre-wrap text-muted-foreground"
-												dir="auto">{prompt.example}</span
-											>
-										{/if}
-									</span>
-									<ThemeIcon
-										role="arrow-right"
-										class="size-4 shrink-0 text-muted-foreground group-hover:text-foreground group-focus-visible:text-foreground"
-									/>
-								</button>
-								{#if canEditPrompt(prompt)}
-									<div class="flex items-center gap-1 pe-2">
-										<Button
-											variant="ghost"
-											size="icon-sm"
-											onclick={(event) => openPromptEditor(prompt, event)}
-											aria-label={m.prompts_edit_title()}
-										>
-											<ThemeIcon role="edit" class="size-4" />
-										</Button>
-										<Button
-											variant="ghost"
-											size="icon-sm"
-											class="text-muted-foreground hover:text-destructive"
-											onclick={() => requestDeletePrompt(prompt)}
-											aria-label={m.prompts_delete()}
-										>
-											<ThemeIcon role="delete" class="size-4" />
-										</Button>
-									</div>
-								{/if}
-							</article>
+									<ThemeIcon role="edit" class="size-4" />
+								</Button>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									onclick={() => requestDeletePrompt(prompt)}
+									aria-label={m.prompts_delete()}
+								>
+									<ThemeIcon role="delete" class="size-4" />
+								</Button>
+							{/snippet}
+							<ItemRow
+								{title}
+								actions={canEditPrompt(prompt) ? actions : undefined}
+								onclick={() => usePrompt(prompt)}
+								targetLabel={m.prompts_write_from({ prompt: prompt.text })}
+							/>
 						{/each}
-					</div>
+					</ItemList>
 				</section>
 			{/each}
 		{/if}
@@ -514,7 +512,7 @@
 				bind:ref={editorContent}
 				aria-describedby={undefined}
 				onCloseAutoFocus={restorePromptEditorFocus}
-				class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
+				class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg"
 			>
 				<form
 					onsubmit={(event) => {
@@ -526,49 +524,58 @@
 						<Dialog.Title>{editingPrompt ? m.prompts_edit_title() : m.prompts_add()}</Dialog.Title>
 					</Dialog.Header>
 					<div class="space-y-4 py-4">
-						<div class="space-y-2">
-							<label class="text-sm font-medium" for="prompt-text">{m.prompts_text()}</label>
-							<Textarea
-								id="prompt-text"
-								bind:value={newPromptText}
-								placeholder={m.prompts_text_placeholder()}
-								rows={3}
-							/>
-						</div>
-						<div class="space-y-2">
-							<label class="text-sm font-medium" for="prompt-example">{m.prompts_example()}</label>
+						<label class="sr-only" for="prompt-text">{m.prompts_text()}</label>
+						<Textarea
+							id="prompt-text"
+							unstyled
+							dir="auto"
+							bind:value={newPromptText}
+							placeholder={m.prompts_text_placeholder()}
+							rows={2}
+							class="field-sizing-content min-h-14 w-full resize-none border-0 bg-transparent p-0 text-xl leading-7 font-semibold text-pretty shadow-none outline-none placeholder:text-muted-foreground/70 focus:ring-0"
+						/>
+						<div class="border-s-2 ps-3 transition-colors focus-within:border-ring">
+							<label class="text-xs font-medium text-muted-foreground" for="prompt-example"
+								>{m.prompts_example()}</label
+							>
 							<Textarea
 								id="prompt-example"
+								unstyled
+								dir="auto"
 								aria-describedby="prompt-example-hint"
 								bind:value={newPromptExample}
 								placeholder={m.prompts_example_placeholder()}
-								rows={4}
+								rows={2}
+								class="mt-1 field-sizing-content min-h-12 w-full resize-none border-0 bg-transparent p-0 text-base leading-6 shadow-none outline-none placeholder:text-muted-foreground/70 focus:ring-0 md:text-sm md:leading-6"
 							/>
-							<p id="prompt-example-hint" class="text-xs text-muted-foreground">
-								{m.prompts_example_preview_hint()}
-							</p>
 						</div>
-						<div class="space-y-2">
-							<label class="text-sm font-medium" for="prompt-category">{m.common_category()}</label>
-							<Select.Root
-								type="single"
-								value={newPromptCategory}
-								onValueChange={(v) => (newPromptCategory = v)}
+						<p id="prompt-example-hint" class="text-xs text-muted-foreground">
+							{m.prompts_example_preview_hint()}
+						</p>
+					</div>
+					<Dialog.Footer>
+						<Select.Root
+							type="single"
+							value={newPromptCategory}
+							onValueChange={(v) => (newPromptCategory = v)}
+						>
+							<Select.Trigger
+								id="prompt-category"
+								class="w-full sm:me-auto sm:w-auto sm:max-w-52"
+								aria-label={m.common_category()}
 							>
-								<Select.Trigger id="prompt-category" class="w-full">
+								<span class="truncate">
 									{newPromptCategory
 										? categoryLabel(newPromptCategory)
 										: m.prompts_select_category()}
-								</Select.Trigger>
-								<Select.Content>
-									{#each categories as category (category)}
-										<Select.Item value={category}>{categoryLabel(category)}</Select.Item>
-									{/each}
-								</Select.Content>
-							</Select.Root>
-						</div>
-					</div>
-					<Dialog.Footer>
+								</span>
+							</Select.Trigger>
+							<Select.Content>
+								{#each categories as category (category)}
+									<Select.Item value={category}>{categoryLabel(category)}</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
 						<Button onclick={closePromptEditor} variant="outline">{m.common_cancel()}</Button>
 						<Button
 							type="submit"

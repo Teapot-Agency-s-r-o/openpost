@@ -848,7 +848,7 @@ type mcpOperationDefinition struct {
 
 func mcpOperationCatalog() []mcpOperationDefinition {
 	tools := append(mcpInboxTools(), mcpScratchpadTools()...)
-	tools = append(tools, mcpContentWeekTool())
+	tools = append(tools, mcpContentWeekTool(), mcpSearchWorkspaceTool())
 	tools = append(tools, mcpTrackedLinkTools()...)
 	return append(tools, []mcpOperationDefinition{
 		mcpListWorkspacesTool(),
@@ -920,12 +920,15 @@ func mcpOperationCatalog() []mcpOperationDefinition {
 		mcpMediaAnalysisCancelTool(),
 		mcpMediaFrameTool(),
 		mcpMediaStoryboardTool(),
+		mcpAudioAnalyzeTool(),
+		mcpMediaPartsTool(),
 		mcpSceneAnalyzeTool(),
 		mcpSceneAnalysisStatusTool(),
 		mcpSceneAnalysisCancelTool(),
 		mcpSceneSearchTool(),
 		mcpSceneInspectTool(),
 		mcpEditorPreviewTool(),
+		mcpEditorStoryboardPreviewTool(),
 		mcpEditorAudioPreviewTool(),
 		mcpEditorExportPreflightTool(),
 		mcpEditorExportStartTool(),

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { segments } from '@openpost/ui/motion';
+	import { getAuthenticatedMediaURL } from '#lib/media-url.ts';
 	import IconTooltip from './icon-tooltip.svelte';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { inspectImageEditorMediaAnimation } from '../media-ingestion';
@@ -169,6 +171,20 @@
 	let eyedropperKeyboardCursor = $state.raw<SelectionPoint | null>(null);
 	let brushPreview = $state.raw<SelectionPoint | null>(null);
 	let cursorPoint = $state.raw<SelectionPoint | null>(null);
+	let imageLoadingTimer: ReturnType<typeof setTimeout> | undefined;
+	let loadingImageID = $state('');
+	const loadingImage = $derived(
+		editor.activePage?.layers.find((layer) => layer.id === loadingImageID && layer.image) ?? null
+	);
+	/**
+	 * The Add panel already loaded this small copy. It is the photo's centre square, so fitting it
+	 * inside the frame puts it exactly where the original will draw. Cropped photos get the frame only.
+	 */
+	const loadingThumbnail = $derived.by(() => {
+		const image = loadingImage?.image;
+		if (!image || image.crop.width < 1 || image.crop.height < 1) return undefined;
+		return getAuthenticatedMediaURL(`/media/${image.media_id}/thumb/sm`);
+	});
 	let guideGesture = $state.raw<{
 		pointerID: number;
 		axis: 'horizontal' | 'vertical';
@@ -292,6 +308,12 @@
 				onMissingMedia(mediaID, layerID) {
 					onMissingMedia?.(mediaID, layerID);
 				},
+				onImageLoading(layerID) {
+					clearTimeout(imageLoadingTimer);
+					if (!layerID) loadingImageID = '';
+					// Cached pictures draw at once; only a wait worth explaining gets a stand-in.
+					else imageLoadingTimer = setTimeout(() => (loadingImageID = layerID), 120);
+				},
 				onRender(source, itemId) {
 					scheduleScope(source, itemId);
 				},
@@ -300,6 +322,9 @@
 				}
 			});
 			mountedAdapter = next;
+			// Fit first: photos can take seconds, and the page should not wait for them oversized.
+			editor.setViewportSize(viewportElement.clientWidth, viewportElement.clientHeight);
+			editor.fitZoom();
 			try {
 				await next.mount();
 				if (disposed) {
@@ -2293,7 +2318,8 @@
 					class="h-7 w-40 border-[var(--editor-border)] bg-[var(--editor-control)] text-[var(--editor-text)]"
 				/>
 				<div
-					class="flex items-center gap-0.5"
+					class="segments flex items-center gap-0.5 [--thumb-fill:var(--secondary)] [--thumb-shadow:none]"
+					{@attach segments}
 					role="group"
 					aria-label={m.image_editor_sample_from()}
 				>
@@ -2301,7 +2327,7 @@
 						{m.image_editor_sample_from()}
 					</span>
 					<Button
-						variant={!editor.sampleAllLayers ? 'secondary' : 'ghost'}
+						variant="ghost"
 						size="sm"
 						class="h-7 px-1.5 text-xs text-[var(--editor-text)] hover:text-[var(--editor-text)]"
 						aria-pressed={!editor.sampleAllLayers}
@@ -2310,7 +2336,7 @@
 						{m.image_editor_sample_active_layer()}
 					</Button>
 					<Button
-						variant={editor.sampleAllLayers ? 'secondary' : 'ghost'}
+						variant="ghost"
 						size="sm"
 						class="h-7 px-1.5 text-xs text-[var(--editor-text)] hover:text-[var(--editor-text)]"
 						aria-pressed={editor.sampleAllLayers}
@@ -2386,12 +2412,13 @@
 					{m.image_editor_apply_crop()}
 				</Button>
 				<div
-					class="flex items-center gap-1"
+					class="segments flex items-center gap-1 [--thumb-fill:var(--secondary)] [--thumb-shadow:none]"
+					{@attach segments}
 					role="group"
 					aria-label={m.image_editor_crop_interaction_mode()}
 				>
 					<Button
-						variant={crop.mode === 'frame' ? 'secondary' : 'ghost'}
+						variant="ghost"
 						size="sm"
 						class="h-7 px-1.5 text-xs text-[var(--editor-text)] hover:text-[var(--editor-text)] [@media(pointer:coarse)]:h-11"
 						aria-pressed={crop.mode === 'frame'}
@@ -2400,7 +2427,7 @@
 						{m.image_editor_crop_frame_mode()}
 					</Button>
 					<Button
-						variant={crop.mode === 'content' ? 'secondary' : 'ghost'}
+						variant="ghost"
 						size="sm"
 						class="h-7 px-1.5 text-xs text-[var(--editor-text)] hover:text-[var(--editor-text)] [@media(pointer:coarse)]:h-11"
 						aria-pressed={crop.mode === 'content'}
@@ -2492,13 +2519,14 @@
 				{/if}
 				{#if isAreaSelectionTool(editor.activeTool)}
 					<div
-						class="flex flex-wrap items-center gap-0.5"
+						class="segments flex flex-wrap items-center gap-0.5 [--thumb-fill:var(--secondary)] [--thumb-shadow:none]"
+						{@attach segments}
 						role="group"
 						aria-label={m.image_editor_selection_mode()}
 					>
 						{#each [{ value: 'replace', label: m.image_editor_selection_replace() }, { value: 'add', label: m.common_add() }, { value: 'subtract', label: m.image_editor_selection_subtract() }, { value: 'intersect', label: m.image_editor_selection_intersect() }] as mode (mode.value)}
 							<Button
-								variant={editor.selectionMode === mode.value ? 'secondary' : 'ghost'}
+								variant="ghost"
 								size="sm"
 								class="h-7 px-1.5 text-xs text-[var(--editor-text)] hover:text-[var(--editor-text)] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11"
 								aria-pressed={editor.selectionMode === mode.value}
@@ -3038,6 +3066,21 @@
 								canvasAnnouncement = message;
 							}}
 						/>
+						{#if loadingImage?.image && loadingImage.visible}
+							<!-- Holds the picture's place until the original arrives. -->
+							<div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+								<div
+									class="absolute origin-top-left bg-[color-mix(in_oklch,var(--canvas-selection)_12%,transparent)] bg-contain bg-center bg-no-repeat outline outline-[var(--canvas-selection)]"
+									data-testid="image-editor-loading-image"
+									style:left={`${loadingImage.transform.x * editor.zoom}px`}
+									style:top={`${loadingImage.transform.y * editor.zoom}px`}
+									style:width={`${loadingImage.transform.width * editor.zoom}px`}
+									style:height={`${loadingImage.transform.height * editor.zoom}px`}
+									style:transform={`rotate(${loadingImage.transform.rotation}deg)`}
+									style:background-image={loadingThumbnail && `url("${loadingThumbnail}")`}
+								></div>
+							</div>
+						{/if}
 						{#if editor.activeTool === 'crop' && crop.preview}
 							<div class="pointer-events-none absolute inset-0 z-25 overflow-hidden">
 								<div
@@ -3261,7 +3304,7 @@
 				}}>{m.common_retry()}</Button
 			>
 		</div>
-	{:else if !ready}
+	{:else if !ready && !loadingImage}
 		<div
 			class="absolute inset-0 flex items-center justify-center text-sm text-[var(--editor-muted)]"
 		>

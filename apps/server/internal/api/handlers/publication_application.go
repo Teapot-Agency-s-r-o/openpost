@@ -12,6 +12,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+	"github.com/openpost/backend/internal/api/middleware"
 	"github.com/openpost/backend/internal/capabilities"
 	"github.com/openpost/backend/internal/idempotency"
 	"github.com/openpost/backend/internal/jobregistry"
@@ -154,6 +155,12 @@ func (commands publicationApplication) List(
 	if err != nil {
 		return publicationservice.ListPage{}, err
 	}
+	// Results belong to analytics, so delegated and token reads of posts never carry them.
+	if !reviewOnly && middleware.GetSessionID(ctx) != "" {
+		if err := attachHeadlineMetrics(ctx, commands.handler.db, input.WorkspaceID, page.Body); err != nil {
+			return publicationservice.ListPage{}, err
+		}
+	}
 	return publicationservice.ListPage{
 		TotalCount: page.TotalCount, Limit: page.Limit, Offset: page.Offset,
 		NextOffset: page.NextOffset, NextCursor: page.NextCursor, HasMore: page.HasMore,
@@ -258,7 +265,7 @@ func (commands publicationApplication) CreateFromWorkflow(ctx context.Context, u
 	// No one picks destinations during a run, so a draft without them would
 	// only fail later at approval or open in the composer with its defaults.
 	if len(prepared.input.Renditions) == 0 {
-		return PublicationResponse{}, huma.Error400BadRequest("Select at least one destination")
+		return PublicationResponse{}, huma.Error400BadRequest("Choose at least one account")
 	}
 	publication := publicationModelFromCreate(prepared.input, userID, publicationCreationSource(ctx, userID), prepared.repostOverrideJSON, prepared.now)
 	request.ResourceID = publication.ID
@@ -1009,7 +1016,7 @@ func (commands publicationApplication) RetryRendition(
 // retryEligibilityError presents the lifecycle retry rule's refusals as
 // lifecycle-state errors and its read failures as temporary ones.
 func retryEligibilityError(err error) error {
-	for _, refusal := range []error{lifecycle.ErrRetryNotFailed, lifecycle.ErrRetryNeedsRecovery, lifecycle.ErrRetryNoSafeOutcome, lifecycle.ErrRetryOutcomeChanged} {
+	for _, refusal := range []error{lifecycle.ErrRetryNotFailed, lifecycle.ErrRetryNeedsRecovery, lifecycle.ErrRetryNoSafeOutcome, lifecycle.ErrRetryOutcomeChanged, lifecycle.ErrRetryCorrected} {
 		if errors.Is(err, refusal) {
 			return publicationservice.NewError(publicationservice.ErrorInvalidLifecycleState, refusal)
 		}

@@ -50,7 +50,7 @@ changes live in [Developer Docs](../../development/index.md).
 - [ ] Set `OPENPOST_BILLING_DISCORD_WEBHOOK_URL_FILE` to the encrypted Discord webhook when maintainer billing notifications are enabled.
 - [ ] Set the monthly and annual `OPENPOST_PADDLE_<PLAN>_<PERIOD>_PRICE_ID` values for Solo (`FOUNDER`), Team, and Agency.
 - [ ] Confirm the production API key and client token have live prefixes; never deploy sandbox credentials to the Hosted service.
-- [ ] Configure Paddle to send customer, subscription, and transaction lifecycle events to `/api/v1/billing/paddle/webhook`; send a signed test event and confirm it is stored once, reconciled through the billing job, and produces one Discord embed when billing notifications are enabled.
+- [ ] Configure Paddle to send customer, subscription, and transaction lifecycle events to `/api/v1/billing/paddle/webhook`; send a signed test event and confirm it is stored once and reconciled through the billing job. When billing notifications are enabled, a new trial produces one Discord message, however many events Paddle sends for it.
 - [ ] Set the minimum and maximum quantity to `1` for every Paddle plan price so buyers cannot add duplicate copies of a workspace subscription.
 - [ ] Before upgrading from Whop billing, migrate every active customer to Paddle and confirm the Paddle subscription is reconciled locally. Historical Whop rows do not grant entitlements after the upgrade.
 - [ ] Complete an embedded checkout smoke: plan and period selection, $0 trial start, return to OpenPost, local `trialing` status, and billing management URL.
@@ -84,7 +84,7 @@ changes live in [Developer Docs](../../development/index.md).
 - [ ] Create the first admin account.
 - [ ] Confirm email-and-password signup cannot create a session until the six-digit code is accepted, and confirm resend invalidates the prior code.
 - [ ] Confirm Google can create a new account, then link and unlink Google from an existing password account without email-based auto-linking.
-- [ ] Decide whether to set `OPENPOST_DISABLE_REGISTRATIONS=true`.
+- [ ] Confirm public registration stays closed after the first admin account (the self-hosted default), or explicitly set `OPENPOST_DISABLE_REGISTRATIONS=false` only if you want open signups.
 - [ ] Create a workspace.
 - [ ] Invite a second user, accept the link, and confirm both members appear in **Settings → Workspace → Members**.
 - [ ] Connect at least one social account.

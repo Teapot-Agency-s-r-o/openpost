@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { SocialAccount } from '#lib/api/client.ts';
-	import { accountContextLabel } from '#lib/components/account-presentation.ts';
+	import { destinationAccountLabel } from '#lib/components/account-presentation.ts';
 	import type { components } from '#lib/api/types.js';
 	import SocialAccountAvatar from '#lib/components/social-account-avatar.svelte';
 	import MediaPreviewImage from '#lib/components/media-preview-image.svelte';
@@ -69,12 +69,13 @@
 
 <div class="space-y-4">
 	{#if publication.renditions?.length}
-		<h4 class="text-xs font-medium text-muted-foreground">
-			{m.common_destinations()}
-		</h4>
+		{@const several = publication.renditions.length > 1}
+		{#if several}<h4 class="text-xs font-medium text-muted-foreground">
+				{m.common_destinations()}
+			</h4>{/if}
 		{#each publication.renditions as rendition (rendition.id)}
 			{@const account = accounts.find((account) => account.id === rendition.social_account_id)}
-			<article class="space-y-3 border-t pt-3">
+			<article class="space-y-3 {several ? 'border-t pt-3' : ''}">
 				<h5 class="flex items-center gap-2 text-sm font-medium">
 					<SocialAccountAvatar
 						name={rendition.account?.display_name ??
@@ -86,7 +87,7 @@
 					/><span class="min-w-0 break-words"
 						>{rendition.account?.display_name ??
 							(account
-								? accountContextLabel(account, [])
+								? destinationAccountLabel(account)
 								: getPlatformName(rendition.platform))}</span
 					>
 				</h5>

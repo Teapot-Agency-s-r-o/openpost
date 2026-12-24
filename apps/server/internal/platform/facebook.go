@@ -709,7 +709,7 @@ func (f *FacebookAdapter) publishVideo(ctx context.Context, accessToken, pageID 
 		"description":         facebookVideoDescription(req),
 		oauthParamAccessToken: accessToken,
 	}
-	if title := textutil.FirstNonEmpty(settingString(req.Settings, "video_title"), req.Title); title != "" {
+	if title := facebookVideoTitle(req); title != "" {
 		values["title"] = title
 	}
 	endpoint := f.graphURL(pageID + "/videos")
@@ -722,6 +722,12 @@ func (f *FacebookAdapter) publishVideo(ctx context.Context, accessToken, pageID 
 	}
 	// Comments, insights and preferred thumbnails all use the video ID.
 	return facebookPublishedObjectID("facebook video publish", respBody, true)
+}
+
+// facebookVideoTitle is only the title written for Facebook. req.Title falls
+// back to the name the post has inside OpenPost, which nobody meant to publish.
+func facebookVideoTitle(req *PublishRequest) string {
+	return strings.TrimSpace(settingString(req.Settings, "video_title"))
 }
 
 func facebookVideoDescription(req *PublishRequest) string {
@@ -1114,11 +1120,14 @@ func facebookVideoFinishRequest(req *PublishRequest) (string, string, map[string
 		"video_state": "PUBLISHED",
 		"description": facebookVideoDescription(req),
 	}
-	if title := textutil.FirstNonEmpty(settingString(req.Settings, "video_title"), req.Title); title != "" {
+	if title := facebookVideoTitle(req); title != "" {
 		finishValues["title"] = title
 	}
 	if _, exists := req.Settings["share_to_feed"]; exists {
 		finishValues["share_to_feed"] = strconv.FormatBool(settingBool(req.Settings, "share_to_feed"))
+	}
+	if settingBool(req.Settings, "is_ai_generated") {
+		finishValues["is_ai_generated"] = "true"
 	}
 	return "video_reels", "facebook reel", finishValues
 }

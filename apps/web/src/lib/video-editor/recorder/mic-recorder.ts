@@ -14,6 +14,10 @@ export interface MicRecorderOptions {
 	noiseSuppression?: boolean;
 	autoGainControl?: boolean;
 	onLevel?: (level: number) => void;
+	/** Receives the sound about once a second, for a caller that keeps it as it arrives. */
+	onChunk?: (chunk: Blob) => void;
+	/** The microphone went away: unplugged, revoked, or taken by a call. */
+	onInterrupted?: () => void;
 }
 
 export interface MicRecorderResult {
@@ -108,6 +112,8 @@ export function startMicLevelMeter(
 	const update = () => {
 		if (stopped) return;
 		animationFrame = requestAnimationFrame(update);
+		// A suspended context reads as silence, which is not the same as a quiet microphone.
+		if (context.state !== 'running') return;
 		const now = performance.now();
 		if (now - lastSampleAt < METER_SAMPLE_INTERVAL_MS) return;
 		lastSampleAt = now;
@@ -116,9 +122,14 @@ export function startMicLevelMeter(
 		for (const sample of samples) energy += sample * sample;
 		onLevel(Math.min(1, Math.sqrt(energy / samples.length) * 3));
 	};
+	// Browsers can hold audio back until the first press on a freshly loaded page.
+	const resume = () => void context.resume().catch(() => undefined);
+	resume();
+	globalThis.addEventListener('pointerdown', resume, { once: true });
 	update();
 	return () => {
 		stopped = true;
+		globalThis.removeEventListener('pointerdown', resume);
 		if (animationFrame !== null) cancelAnimationFrame(animationFrame);
 		source.disconnect();
 		analyser.disconnect();
@@ -175,8 +186,14 @@ export class MicRecorder {
 			this.mediaRecorder = recorder;
 			this.chunks = [];
 			recorder.addEventListener('dataavailable', (event) => {
-				if (event.data.size > 0) this.chunks.push(event.data);
+				if (event.data.size === 0) return;
+				this.chunks.push(event.data);
+				options.onChunk?.(event.data);
 			});
+			const { onInterrupted } = options;
+			if (onInterrupted)
+				for (const track of stream.getAudioTracks())
+					track.addEventListener('ended', onInterrupted, { once: true });
 			await new Promise<void>((resolve, reject) => {
 				const onStart = () => {
 					recorder.removeEventListener('error', onError);
@@ -240,6 +257,8 @@ export class MicRecorder {
 					// SAFETY: MediaRecorder error events carry an optional DOMException `error` when capture fails.
 					reject((event as Event & { error?: DOMException }).error ?? new Error('Capture failed.'));
 				};
+				// The browser stops the recorder by itself when the microphone goes away.
+				if (recorder.state === 'inactive') return onStop();
 				recorder.addEventListener('stop', onStop, { once: true });
 				recorder.addEventListener('error', onError, { once: true });
 				recorder.stop();

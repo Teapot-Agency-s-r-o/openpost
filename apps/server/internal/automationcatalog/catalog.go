@@ -163,6 +163,7 @@ var operations = []Operation{
 	readDisabled("preview-text-card"),
 	withSelectors(read("get-analytics-overview", ExposureAlpha), workspaceSelector()),
 	readDisabled("export-analytics"),
+	readDisabled("get-post-results"),
 	withSelectors(read("list-jobs", ExposureAlpha), workspaceSelector()),
 	withSelectors(read("list-notifications", ExposureAlpha), workspaceSelector()),
 	withSelectors(read("list-engagement", ExposureAlpha), workspaceSelector(), accountSelector()),
@@ -209,6 +210,10 @@ var operations = []Operation{
 	read("get-prompt-categories", ExposureAlpha),
 	readDisabled("list-posting-schedules"),
 	withSelectors(read("get-next-available-slot", ExposureAlpha), workspaceSelector()),
+	readDisabled("list-free-posting-times"),
+	readDisabled("get-today"),
+	withSelectors(read("search-workspace", ExposureAlpha), workspaceSelector()),
+	readDisabled("get-analytics-week"),
 	readResult("get-job", ExposureAlpha, ResultExtraction{IDPath: "$.id"}),
 	readDisabled("get-notification-preferences"),
 

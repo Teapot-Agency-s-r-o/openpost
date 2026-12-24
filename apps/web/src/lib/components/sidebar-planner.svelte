@@ -1,7 +1,6 @@
 <script lang="ts">
 	import TruncatedText from '#lib/components/truncated-text.svelte';
-	import { getLocaleTag } from '#lib/i18n.ts';
-	import { formatRelativeTime } from '#lib/format-relative-time.ts';
+	import { formatRelativeTime, formatDateTime } from '#lib/relative-time.ts';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
@@ -24,10 +23,9 @@
 	import type { components } from '#lib/api/types.js';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import { toUserMessage } from '#lib/errors.ts';
+	import { UserFacingError, toUserMessage } from '#lib/errors.ts';
 	import { auth } from '#lib/stores/auth.ts';
 	import type { DestructiveActionOutcome } from '#lib/destructive-action-outcome.ts';
-	import { Skeleton } from '@openpost/ui/components/skeleton';
 	import { publicationView } from '#lib/stores/publication-view.svelte.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { publicationInvalidationForWorkspace } from '#lib/publication-invalidation.ts';
@@ -40,7 +38,7 @@
 	import ObjectMenuEntries, {
 		type ObjectMenuEntry
 	} from '#lib/components/object-menu-entries.svelte';
-	import PlanDraftDialog from '#lib/calendar/plan-draft-dialog.svelte';
+	import { OnDemand } from '#lib/on-demand.svelte.ts';
 	import { draftDrag } from '#lib/calendar/draft-drag.svelte.ts';
 	import { DRAFT_DRAG_TYPE, type PlannableDraft } from '#lib/calendar/draft-plan.ts';
 
@@ -59,10 +57,10 @@
 		scheduledAt: string;
 	};
 
+	// A draft started in the composer takes its address through a shallow navigation.
+	const openPath = $derived((page.shallow?.url ?? page.url).pathname);
 	let drafts = $state.raw<PlannerDraft[]>([]);
-	let loadingDrafts = $state(true);
 	let draftsError = $state('');
-	let draftsDataReady = $state(false);
 	let deleteDraftDialogOpen = $state(false);
 	let draftPendingDelete = $state<PlannerDraft | null>(null);
 	let deletingDraftId = $state('');
@@ -81,6 +79,11 @@
 	/** One id at a time: opened from Shift+F10 / the ContextMenu key on a focused row. */
 	let draftMenuOpenId = $state('');
 	let planDialogOpen = $state(false);
+	const planDialogPart = new OnDemand(
+		() => import('#lib/calendar/plan-draft-dialog.svelte'),
+		() => planDialogOpen,
+		() => (planDialogOpen = false)
+	);
 	let draftToPlan = $state<PlannableDraft | null>(null);
 	const workspaceId = $derived(workspaceCtx.currentWorkspace?.id ?? '');
 	const canPlanDrafts = $derived(
@@ -184,8 +187,6 @@
 			drafts = [];
 			draftsWorkspaceId = '';
 			draftsError = '';
-			draftsDataReady = false;
-			loadingDrafts = false;
 			return;
 		}
 		const workspaceChanged = draftsWorkspaceId !== currentWorkspaceId;
@@ -196,10 +197,8 @@
 			deletingDraftId = '';
 			drafts = [];
 			draftsWorkspaceId = currentWorkspaceId;
-			draftsDataReady = false;
 		}
 		draftsError = '';
-		loadingDrafts = true;
 
 		try {
 			const options = schedulingPublicationsQueryOptions(schedulingQueryAPI, currentWorkspaceId, {
@@ -210,7 +209,6 @@
 			const cached = queryClient.getQueryData<Publication[]>(options.queryKey);
 			if (cached !== undefined && request === draftsRequest) {
 				drafts = plannerDrafts(cached);
-				draftsDataReady = true;
 			}
 			if (force) {
 				await queryClient.invalidateQueries({
@@ -222,12 +220,9 @@
 			const publications = await queryClient.query(options);
 			if (request !== draftsRequest) return;
 			drafts = plannerDrafts(publications);
-			draftsDataReady = true;
 		} catch (cause) {
 			if (request !== draftsRequest) return;
 			draftsError = toUserMessage(cause, m.sidebar_drafts_load_failed());
-		} finally {
-			if (request === draftsRequest) loadingDrafts = false;
 		}
 	}
 
@@ -273,12 +268,17 @@
 			const { error, response } = await client.DELETE('/publications/{id}', {
 				params: {
 					path: { id: view.draft.id },
-					query: { confirm: true, expected_revision: view.draft.revision }
+					query: { confirm: true, expected_revision: latestRevision(view.draft) }
 				}
 			});
 			settleQueryMutationSession(view.session, response);
 			if (error) {
 				if (!draftDeleteViewIsCurrent(view)) return { ok: false };
+				// Changed elsewhere. Trying again deletes the version the refreshed list shows.
+				if (response.status === 409) {
+					void loadDrafts(view.workspaceId, true);
+					throw new UserFacingError(m.sidebar_delete_draft_failed());
+				}
 				throw new Error(m.sidebar_delete_draft_failed(), { cause: error });
 			}
 
@@ -308,7 +308,7 @@
 				scopes: ['activity', 'calendar', 'drafts'],
 				activities: ['draft']
 			});
-			if (page.url.pathname === view.draft.href) onNavigate('/');
+			if (openPath === view.draft.href) onNavigate('/');
 			draftPendingDelete = null;
 			return {
 				ok: true,
@@ -326,6 +326,13 @@
 		}
 	}
 
+	// The list refreshes a moment after each autosave; the composer knows its own draft sooner.
+	function latestRevision(draft: PlannerDraft): number {
+		const open = ui.activeComposerDraft;
+		if (open?.id === draft.id) return open.revision;
+		return drafts.find((candidate) => candidate.id === draft.id)?.revision ?? draft.revision;
+	}
+
 	function draftDeleteViewIsCurrent(view: DraftDeleteView): boolean {
 		return (
 			view.sequence === draftMutationSequence &&
@@ -335,10 +342,10 @@
 	}
 </script>
 
-{#if loadingDrafts || drafts.length > 0 || draftsError}
+{#if drafts.length > 0 || draftsError}
 	<!-- Fits the header and one whole draft row before the sidebar scrolls. -->
 	<div class="flex min-h-24 flex-1 flex-col overflow-hidden" data-testid="desktop-sidebar-planner">
-		<section class="flex min-h-0 flex-1 flex-col pt-2">
+		<section class="flex min-h-0 flex-1 flex-col">
 			<div class="mb-1 flex h-7 shrink-0 items-center justify-between px-2">
 				<div class="flex items-center gap-1.5">
 					<span
@@ -377,103 +384,96 @@
 				</InlineNotice>
 			{/if}
 
-			{#if loadingDrafts && !draftsDataReady}
-				<div class="space-y-1 px-1 py-1" role="status" aria-label={m.sidebar_drafts_loading()}>
-					{#each [1, 2, 3] as placeholder (placeholder)}
-						<div class="flex h-9 items-center gap-2 px-1.5">
-							<Skeleton class="size-6 rounded-md" />
-							<Skeleton class="h-3 flex-1" />
-						</div>
-					{/each}
-				</div>
-			{:else if drafts.length > 0}
-				<ul
-					class="sidebar-planner-scrollbar min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pe-1"
-					data-testid="sidebar-draft-list"
-				>
-					{#each drafts as draft (draft.id)}
-						{@const activeDraft = page.url.pathname === draft.href}
-						<li class="group/draft-row relative">
-							<ContextMenu.Root>
-								<ContextMenu.Trigger>
-									{#snippet child({ props })}
-										<a
-											{...props}
-											href={resolve(draft.href as '/')}
-											class={[
-												'group/draft flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1 text-start hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none [@media(pointer:coarse)]:pe-12',
-												activeDraft && 'bg-sidebar-accent/60'
-											]}
-											onpointerenter={() => prefetchDraftComposerData(draft.id, workspaceId)}
-											onpointerdown={() => prefetchDraftComposerData(draft.id, workspaceId)}
-											onfocus={() => prefetchDraftComposerData(draft.id, workspaceId)}
-											onkeydown={(event) => openDraftMenuFromKeyboard(event, draft)}
-											draggable={canPlanDrafts ? 'true' : undefined}
-											ondragstart={(event) => startDraftDrag(event, draft)}
-											ondragend={endDraftDrag}
-											aria-label={m.sidebar_resume_draft({ title: draft.title })}
-											aria-current={activeDraft ? 'page' : undefined}
-										>
-											<span class="min-w-0 flex-1">
-												<TruncatedText
-													text={draft.title}
-													side="right"
-													class="text-xs leading-5 font-medium text-sidebar-foreground/88"
-												/>
-												<span
-													class="flex items-center gap-1 text-xs leading-4 text-sidebar-foreground/70"
-												>
-													{#if draft.scheduledAt}
-														<ThemeIcon role="calendar" class="size-3 shrink-0" />
-														<time datetime={draft.scheduledAt}
-															>{new Date(draft.scheduledAt).toLocaleString(getLocaleTag(), {
-																month: 'short',
-																day: 'numeric',
-																hour: 'numeric',
-																minute: '2-digit',
-																timeZone: planTimeZone
-															})}</time
-														>
-													{:else}<span>{formatRelativeTime(draft.createdAt)}</span>{/if}
-													{#if draft.isThread}
-														<span aria-hidden="true">·</span>
-														<span>{m.sidebar_thread_count({ count: draft.postCount })}</span>
-													{/if}
+			{#if drafts.length > 0}
+				<div class="draft-frame min-h-0 flex-1">
+					<ul
+						class="draft-list sidebar-planner-scrollbar snap-y snap-proximity space-y-0.5 overflow-y-auto overscroll-contain pe-1"
+						data-testid="sidebar-draft-list"
+					>
+						{#each drafts as draft (draft.id)}
+							{@const activeDraft = openPath === draft.href}
+							<li class="group/draft-row relative snap-start">
+								<ContextMenu.Root>
+									<ContextMenu.Trigger>
+										{#snippet child({ props })}
+											<a
+												{...props}
+												href={resolve(draft.href as '/')}
+												class={[
+													'group/draft flex h-11 w-full items-center gap-2 rounded-md px-2 py-1 text-start hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none [@media(pointer:coarse)]:pe-12',
+													activeDraft && 'bg-sidebar-accent/60'
+												]}
+												onpointerenter={() => prefetchDraftComposerData(draft.id, workspaceId)}
+												onpointerdown={() => prefetchDraftComposerData(draft.id, workspaceId)}
+												onfocus={() => prefetchDraftComposerData(draft.id, workspaceId)}
+												onkeydown={(event) => openDraftMenuFromKeyboard(event, draft)}
+												draggable={canPlanDrafts ? 'true' : undefined}
+												ondragstart={(event) => startDraftDrag(event, draft)}
+												ondragend={endDraftDrag}
+												aria-label={m.sidebar_resume_draft({ title: draft.title })}
+												aria-current={activeDraft ? 'page' : undefined}
+											>
+												<span class="min-w-0 flex-1">
+													<TruncatedText
+														text={draft.title}
+														side="right"
+														class="text-xs leading-5 font-medium text-sidebar-foreground/88"
+													/>
+													<span
+														class="flex items-center gap-1 text-xs leading-4 text-sidebar-foreground/70"
+													>
+														{#if draft.scheduledAt}
+															<ThemeIcon role="calendar" class="size-3 shrink-0" />
+															<time datetime={draft.scheduledAt}
+																>{formatDateTime(draft.scheduledAt, planTimeZone)}</time
+															>
+														{:else}<span>{formatRelativeTime(draft.createdAt)}</span>{/if}
+														{#if draft.isThread}
+															<span aria-hidden="true">·</span>
+															<span>{m.sidebar_thread_count({ count: draft.postCount })}</span>
+														{/if}
+													</span>
 												</span>
-											</span>
-											{#if draft.hasMedia}
-												<ThemeIcon
-													role="image"
-													class="size-3 shrink-0 text-sidebar-foreground/38"
-													aria-label={m.sidebar_has_media()}
-												/>
-											{/if}
-										</a>
-									{/snippet}
-								</ContextMenu.Trigger>
-								<ContextMenu.Content class="min-w-48">
-									<ObjectMenuEntries kind="context" entries={draftMenuEntries(draft)} />
-								</ContextMenu.Content>
-							</ContextMenu.Root>
-							<ObjectActionsMenu
-								label={m.sidebar_draft_actions({ title: draft.title })}
-								entries={draftMenuEntries(draft)}
-								bind:open={
-									() => draftMenuOpenId === draft.id,
-									(next) => (draftMenuOpenId = next ? draft.id : '')
-								}
-								contentClass="min-w-48"
-								class="absolute end-1 top-1/2 size-8 -translate-y-1/2 bg-sidebar-accent text-sidebar-foreground/70 opacity-0 group-focus-within/draft-row:opacity-100 group-hover/draft-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100"
-							/>
-						</li>
-					{/each}
-				</ul>
+												{#if draft.hasMedia}
+													<ThemeIcon
+														role="image"
+														class="size-3 shrink-0 text-sidebar-foreground/38"
+														aria-label={m.sidebar_has_media()}
+													/>
+												{/if}
+											</a>
+										{/snippet}
+									</ContextMenu.Trigger>
+									<ContextMenu.Content class="min-w-48">
+										<ObjectMenuEntries kind="context" entries={draftMenuEntries(draft)} />
+									</ContextMenu.Content>
+								</ContextMenu.Root>
+								<ObjectActionsMenu
+									label={m.sidebar_draft_actions({ title: draft.title })}
+									entries={draftMenuEntries(draft)}
+									bind:open={
+										() => draftMenuOpenId === draft.id,
+										(next) => (draftMenuOpenId = next ? draft.id : '')
+									}
+									contentClass="min-w-48"
+									class="absolute end-1 top-1/2 size-8 -translate-y-1/2 bg-sidebar-accent text-sidebar-foreground/70 opacity-0 group-focus-within/draft-row:opacity-100 group-hover/draft-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100"
+								/>
+							</li>
+						{/each}
+					</ul>
+				</div>
 			{/if}
 		</section>
 	</div>
 {/if}
 
-<PlanDraftDialog bind:open={planDialogOpen} draft={draftToPlan} timeZone={planTimeZone} />
+{#if planDialogPart.component}
+	<planDialogPart.component
+		bind:open={planDialogOpen}
+		draft={draftToPlan}
+		timeZone={planTimeZone}
+	/>
+{/if}
 
 <DestructiveConfirmDialog
 	bind:open={deleteDraftDialogOpen}
@@ -483,6 +483,15 @@
 />
 
 <style>
+	/* Only whole rows: a row is 2.75rem with a 0.125rem gap, and the last one has no gap. */
+	.draft-frame {
+		container-type: size;
+	}
+
+	.draft-list {
+		max-height: calc(round(down, 100cqh + 0.125rem, 2.875rem) - 0.125rem);
+	}
+
 	.sidebar-planner-scrollbar {
 		scrollbar-width: thin;
 		scrollbar-color: color-mix(in oklch, var(--sidebar-foreground) 22%, transparent) transparent;

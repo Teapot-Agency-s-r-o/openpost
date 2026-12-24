@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isHostedEdition } from '#lib/edition.ts';
 	import AppBrandingRuntime from '#lib/components/app-branding-runtime.svelte';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import './layout.css';
@@ -21,14 +22,19 @@
 	import AppLoading from '#lib/components/app-loading.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import { Button } from '@openpost/ui/components/button';
+	import AccountBar from '#lib/components/account-bar.svelte';
 	import StandaloneShell from '#lib/components/standalone-shell.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { provideUiMessages } from '@openpost/ui/messages';
+	import { closeLayersOnBack } from '#lib/back-to-close.svelte.ts';
 	import { onboardingPathForPlan, paddleTransactionIDFromSearchParams } from '#lib/billing.ts';
 	import { safeSameOriginRedirect } from '#lib/redirects.ts';
 	import { soundPreferences } from '#lib/stores/sound-preferences.svelte.ts';
 	import { feedbackDiagnostics } from '#lib/feedback-diagnostics.ts';
 	import ConnectivityNotice from '#lib/components/connectivity-notice.svelte';
+	import ConnectionWaiting from '#lib/components/connection-waiting.svelte';
+	import { serverConnection } from '#lib/server-connection.svelte.ts';
+	import { dropStartWriting, setStartWritingHidden } from '#lib/start-writing.ts';
 	import { captureWebReauthGrant } from '#lib/auth/reauth.ts';
 	import { client } from '#lib/api/client.ts';
 	import { Toaster } from '@openpost/ui/components/sonner';
@@ -37,11 +43,13 @@
 	import {
 		confinedApproverRedirect,
 		isConfinedApprover,
+		isAppRouteInFamily,
 		isEditorRoute,
-		isOrganizationOwnershipSettingsRoute
+		isOrganizationOwnershipSettingsRoute,
+		isPlanRequired
 	} from '#lib/app-navigation.ts';
 	import TelemetryConsent from '@openpost/ui/components/telemetry-consent';
-	import { QueryClientProvider } from '@tanstack/svelte-query';
+	import { onlineManager, QueryClientProvider } from '@tanstack/svelte-query';
 	import { queryClient } from '#lib/query/client.ts';
 	import ThemeAppShell from '#lib/components/themes/theme-app-shell.svelte';
 	import { createPublicationQueryInvalidationBridge } from '#lib/query/publication-invalidation.ts';
@@ -52,6 +60,7 @@
 	// page renders or queries, instead of the store doing it when imported, so importing the store
 	// elsewhere never takes over the process-wide boundary.
 	registerAuthQueryAuthorizationBoundary(auth);
+	closeLayersOnBack();
 	provideUiMessages({
 		editor_add_mention: m.editor_add_mention,
 		editor_search_characters: m.editor_search_characters,
@@ -103,6 +112,7 @@
 		color_picker_lightness: m.image_editor_lightness,
 		color_picker_opacity: m.common_opacity
 	});
+	const startTitle = appBranding.profile.display_name;
 	const unsavedChanges = setUnsavedChanges(new UnsavedChangesContext());
 	const publicationQueryInvalidationBridge = createPublicationQueryInvalidationBridge(queryClient);
 
@@ -192,9 +202,11 @@
 	];
 
 	const standaloneRoutes = [
+		'/approve',
 		'/connect',
 		'/draft-import',
 		'/onboarding',
+		'/onboarding/website',
 		'/checkout',
 		'/verify-email',
 		'/legal-acceptance',
@@ -242,6 +254,8 @@
 	$effect(() => {
 		if (!authState.isAuthenticated || isStandaloneRoute || shellLoadRequested) return;
 		shellLoadRequested = true;
+		// The page asks for its composer only once the shell shows it. Both download together.
+		if (currentPath === '/') void import('#lib/components/compose-shell.svelte').catch(() => {});
 		void import('#lib/components/workspace-shell.svelte')
 			.then((module) => {
 				WorkspaceShell = module.default;
@@ -281,12 +295,23 @@
 		void import('#lib/components/command-palette/command-palette-host.svelte')
 			.then((module) => {
 				CommandPaletteHost = module.default;
+				if (commandPaletteAsked) module.commandPalette.open();
 			})
 			.catch((error) => {
 				commandPaletteRequested = false;
 				captureClientException(error, { error_boundary: 'command_palette' });
 			});
 	});
+	// Until the palette's own listener is here, Ctrl+K would jump to the browser's address bar.
+	let commandPaletteAsked = false;
+	function askForCommandPalette(event: KeyboardEvent) {
+		if (CommandPaletteHost || !commandPaletteAvailable || event.defaultPrevented || event.repeat)
+			return;
+		if (event.key.toLowerCase() !== 'k' || event.altKey || event.shiftKey) return;
+		if (event.metaKey === event.ctrlKey) return;
+		event.preventDefault();
+		commandPaletteAsked = true;
+	}
 	let PublicHome = $state<typeof import('./_components/PublicHome.svelte').default | null>(null);
 	let publicHomeFailed = $state(false);
 	let publicHomeRequested = false;
@@ -316,7 +341,8 @@
 			Boolean(paddleTransactionIDFromSearchParams(page.url.searchParams))
 	);
 	let isPublicRoute = $derived(
-		currentPath === '/connect' ||
+		currentPath === '/approve' ||
+			currentPath === '/connect' ||
 			currentPath === '/' ||
 			currentPath === '/draft-import' ||
 			isErrorRoute ||
@@ -344,7 +370,8 @@
 	// The invite page joins a workspace itself; gating it on onboarding would
 	// remount it the moment the new workspace appears.
 	let routeSkipsWorkspaceBootstrap = $derived(
-		currentPath === '/connect' ||
+		currentPath === '/approve' ||
+			currentPath === '/connect' ||
 			currentPath === '/onboarding' ||
 			currentPath === '/invite' ||
 			currentPath === '/draft-import' ||
@@ -361,7 +388,8 @@
 			workspace?.sso_required ? 'required' : 'optional',
 			workspace?.sso_authenticated ? 'authenticated' : 'unauthenticated',
 			workspace?.sso_identity_linked ? 'linked' : 'unlinked',
-			workspace?.sso_provider_id ?? ''
+			workspace?.sso_provider_id ?? '',
+			workspace?.plan_required ? 'unpaid' : 'paid'
 		].join('\u0000');
 	});
 
@@ -399,6 +427,22 @@
 	function legalAcceptanceTarget() {
 		const redirect = `${currentPath}${page.url.search}`;
 		return `/legal-acceptance?redirect=${encodeURIComponent(redirect)}`;
+	}
+
+	const planRequired = $derived(isPlanRequired(workspaceCtx.currentWorkspace));
+	/** Pages for an account, a link someone was sent, or local work do not wait for a plan. */
+	const opensWithoutPlan = $derived(
+		routeSkipsWorkspaceBootstrap ||
+			isPublicImageEditorRoute ||
+			isPublicLocalEditorRoute ||
+			isAppRouteInFamily(currentPath, 'settings') ||
+			publicRoutes.some((route) => currentPath.startsWith(route))
+	);
+	function checkoutTarget() {
+		const destination = `${currentPath}${page.url.search}`;
+		return destination === '/'
+			? '/checkout'
+			: `/checkout?redirect=${encodeURIComponent(destination)}`;
 	}
 
 	let pendingRedirect = $derived.by(() => {
@@ -455,6 +499,7 @@
 		if (currentPath === '/login' || currentPath === '/register') {
 			return authenticatedPublicTarget();
 		}
+		if (planRequired && !opensWithoutPlan) return checkoutTarget();
 
 		return confinedApproverRedirect(
 			workspaceCtx.currentWorkspace,
@@ -469,24 +514,75 @@
 			!isErrorRoute &&
 			!pendingRedirect &&
 			!isConfinedApprover(workspaceCtx.currentWorkspace) &&
+			!planRequired &&
 			(!isStandaloneRoute || isEditorRoute(currentPath) || isWorkflowEditor || isThemeStudio)
 	);
+	const loadingApp = $derived(
+		authState.isLoading ||
+			Boolean(pendingRedirect) ||
+			ssoChallengeInFlight ||
+			(!isPublicProfileRoute &&
+				!routeSkipsWorkspaceBootstrap &&
+				authState.isAuthenticated &&
+				!authState.user?.legal_acceptance_required &&
+				(!onboardingChecked || onboardingCheckedActorID !== (authState.user?.id ?? '')))
+	);
+	// Local editors open without a server, so they never wait for one.
+	const waitsForServer = $derived(
+		!isPreviewRoute && !isErrorRoute && !isPublicLocalEditorRoute && !isPublicImageEditorRoute
+	);
+	const startFailed = $derived(Boolean(authState.initializationError));
+	const blockedByConnection = $derived(
+		waitsForServer && (startFailed || (loadingApp && serverConnection.status !== 'online'))
+	);
+
+	// Words typed before the app was here belong to the composer and to no other page.
+	$effect(() => {
+		if (authState.isLoading) return;
+		if (!authState.isAuthenticated || pendingRedirect || currentPath !== '/' || isErrorRoute)
+			dropStartWriting();
+	});
+	$effect(() => setStartWritingHidden(blockedByConnection || shellLoadFailed));
+
+	// Paused reads keep what is on screen and continue by themselves once OpenPost answers.
+	$effect(() => {
+		onlineManager.setOnline(!waitsForServer || serverConnection.status === 'online');
+	});
+	onMount(() => serverConnection.watch());
+
+	function startSession() {
+		return auth.initialize({
+			optional: isPublicRoute,
+			preferredWorkspaceID: workspaceCtx.preferredWorkspaceID()
+		});
+	}
+
+	// The first read gave up before the outage was confirmed, or OpenPost answered with an error.
+	$effect(() => {
+		if (!startFailed || serverConnection.status !== 'online') return;
+		const timer = setTimeout(() => void startSession(), startRetryDelay);
+		startRetryDelay = Math.min(startRetryDelay * 2, 15_000);
+		return () => clearTimeout(timer);
+	});
+	let startRetryDelay = 1_000;
+
+	async function retryConnection() {
+		await serverConnection.check();
+		if (startFailed && serverConnection.status === 'online') await startSession();
+	}
+
 	let showPublicHome = $derived(
 		currentPath === '/' && isManagedEdition && !authState.isLoading && !authState.isAuthenticated
 	);
 
 	onMount(() => {
 		if (isPreviewRoute) return;
-		isManagedEdition =
-			document.querySelector<HTMLMetaElement>('meta[name="openpost-edition"]')?.content === 'cloud';
+		isManagedEdition = isHostedEdition();
 		captureWebReauthGrant();
 		feedbackDiagnostics.initialize();
 		soundPreferences.initialize();
 		void initializeAppTelemetry();
-		auth.initialize({
-			optional: isPublicRoute,
-			preferredWorkspaceID: workspaceCtx.preferredWorkspaceID()
-		});
+		void startSession();
 	});
 
 	$effect(() => {
@@ -542,8 +638,8 @@
 			}
 		} catch {
 			if (!isCurrentRequest()) return;
-			// Fail safe: if we cannot verify workspace state, keep user in onboarding flow.
-			nextNeedsOnboarding = true;
+			// Without an answer, only someone this browser has never seen in a workspace is new.
+			nextNeedsOnboarding = !workspaceCtx.currentWorkspace;
 		} finally {
 			if (
 				requestSequence === onboardingCheckRequestSequence &&
@@ -702,8 +798,9 @@
 	});
 </script>
 
-<svelte:window onbeforeunload={warnBeforeUnload} />
-<svelte:head><title>{appBranding.profile.display_name}</title></svelte:head>
+<svelte:window onbeforeunload={warnBeforeUnload} onkeydown={askForCommandPalette} />
+<!-- Only until the page sets its own title: a later write here would replace that one. -->
+<svelte:head><title>{startTitle}</title></svelte:head>
 
 {#snippet standaloneLanguageSwitcher()}
 	<div class="absolute end-4 top-4 z-20">
@@ -739,7 +836,7 @@
 		{/if}
 		<ModeWatcher disableHeadScriptInjection themeColors={{ light: '#faf9f7', dark: '#251f1c' }} />
 		<!-- Touch dismisses toasts with a swipe, so the close button is for fine pointers. -->
-		<Toaster position="bottom-center" richColors closeButton={finePointer.current} />
+		<Toaster position="bottom-center" closeButton={finePointer.current} />
 		<TelemetryConsent
 			title={m.telemetry_consent_title()}
 			description={m.telemetry_consent_description()}
@@ -752,36 +849,16 @@
 			privacyHref="https://openpo.st/privacy"
 			closeLabel={m.common_close()}
 		/>
-		{#if !isPreviewRoute && !isErrorRoute}<ConnectivityNotice />{/if}
+		{#if !isPreviewRoute && !isErrorRoute && !blockedByConnection}<ConnectivityNotice />{/if}
 		{#key authState.user?.id ?? 'anonymous'}
 			{#if isPreviewRoute}
 				{@render children()}
-			{:else if authState.isLoading || pendingRedirect || ssoChallengeInFlight || (!isPublicProfileRoute && !routeSkipsWorkspaceBootstrap && authState.isAuthenticated && !authState.user?.legal_acceptance_required && (!onboardingChecked || onboardingCheckedActorID !== (authState.user?.id ?? '')))}
+			{:else if blockedByConnection}
+				<ConnectionWaiting onRetry={() => void retryConnection()} />
+			{:else if loadingApp}
 				<AppLoading label={m.common_loading()} />
-			{:else if authState.initializationError}
-				<div class="flex min-h-dvh items-center justify-center px-4 py-12">
-					<InlineNotice
-						tone="error"
-						message={authState.initializationError}
-						class="w-full max-w-lg"
-					>
-						{#snippet actions()}
-							<Button
-								variant="outline"
-								size="sm"
-								onclick={() =>
-									void auth.initialize({
-										optional: isPublicRoute,
-										preferredWorkspaceID: workspaceCtx.preferredWorkspaceID()
-									})}
-							>
-								{m.common_retry()}
-							</Button>
-						{/snippet}
-					</InlineNotice>
-				</div>
 			{:else if !authState.isAuthenticated}
-				{#if !isPublicProfileRoute && !(currentPath === '/' && isManagedEdition) && currentPath !== '/image-editor' && !currentPath.startsWith('/image-editor/') && !isPublicLocalEditorRoute}
+				{#if !isPublicProfileRoute && currentPath !== '/checkout' && !(currentPath === '/' && isManagedEdition) && currentPath !== '/image-editor' && !currentPath.startsWith('/image-editor/') && !isPublicLocalEditorRoute}
 					{@render standaloneLanguageSwitcher()}
 				{/if}
 				{#if currentPath === '/' && isManagedEdition && !publicHomeFailed}
@@ -805,10 +882,22 @@
 					{@render children()}
 				{/if}
 			{:else if isStandaloneRoute}
-				{#if !isWorkflowEditor && !isThemeStudio && !isPublicProfileRoute && currentPath !== '/image-editor' && !currentPath.startsWith('/image-editor/') && !isPublicLocalEditorRoute}
+				{#if !isWorkflowEditor && !isThemeStudio && !isPublicProfileRoute && currentPath !== '/checkout' && currentPath !== '/image-editor' && !currentPath.startsWith('/image-editor/') && !isPublicLocalEditorRoute}
 					{@render standaloneLanguageSwitcher()}
 				{/if}
 				{@render children()}
+			{:else if planRequired}
+				<!-- Settings on their own: the rest of the app waits for a plan. -->
+				<div class="min-h-dvh bg-background">
+					<AccountBar>
+						{#snippet actions()}
+							<Button size="sm" class="[@media(pointer:coarse)]:h-11" href={resolve('checkout')}
+								>{m.settings_choose_plan()}</Button
+							>
+						{/snippet}
+					</AccountBar>
+					<div id="main-content" class="mx-auto w-full max-w-5xl">{@render children()}</div>
+				</div>
 			{:else}
 				{#if WorkspaceShell}
 					<WorkspaceShell {children} />

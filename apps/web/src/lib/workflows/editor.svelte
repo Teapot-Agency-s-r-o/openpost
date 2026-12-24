@@ -2,8 +2,8 @@
 	import { z } from 'zod';
 	import { stringify } from 'safe-stable-stringify';
 	import { beforeNavigate, goto } from '$app/navigation';
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
-
+	import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { createQuery } from '@tanstack/svelte-query';
 	import {
 		workflowRunQueryOptions,
@@ -28,6 +28,7 @@
 		type Run
 	} from './api';
 	import {
+		actions,
 		availableReferences,
 		exampleSource,
 		findStep,
@@ -35,9 +36,9 @@
 		runModeLabel,
 		runStateLabel,
 		sourceLabel,
+		sources,
 		stepDisplayName
 	} from './catalog';
-	import Disclosure from '#lib/components/disclosure.svelte';
 	import Canvas from './canvas.svelte';
 	import { duplicateStep, locateStep } from './operations';
 	import { recipeSteps } from './recipes';
@@ -45,7 +46,13 @@
 	import StepFields from './step-fields.svelte';
 	import RunInspector from './run-inspector.svelte';
 	import NodePicker from './node-picker.svelte';
-	import DataView from './data-view.svelte';
+	import DataView, { type DataGroup } from './data-view.svelte';
+	import StepWorkspace, { type StepPane } from './step-workspace.svelte';
+	import TestData from './test-data.svelte';
+	import { formatDuration, formatStepTime } from './run-facts';
+	import { lastSource, readLastRuns } from './last-results';
+	import { provideVariableFields, VariableFields } from './variable-fields.svelte.ts';
+	import { referenceParts, referenceTokens } from './reference-path';
 	import BuildInspection from './build-inspection.svelte';
 	import GraphPreview from './graph-preview.svelte';
 	import { workflowIssues } from './validation';
@@ -56,26 +63,34 @@
 	import RouterFields from './router-fields.svelte';
 	import RouterResult from './router-result.svelte';
 	import { stepFields } from './fields';
-	import { connectionWouldLoop, type Port } from './graph';
+	import { connectionWouldLoop, neighbours, type Port } from './graph';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PageLoading from '#lib/components/page-loading.svelte';
 	import { readQueryErrorMessage } from '#lib/query/error-message.ts';
 	import { Button } from '@openpost/ui/components/button';
 	import * as Dialog from '@openpost/ui/components/dialog';
 	import { Tip } from '@openpost/ui/components/tooltip';
+	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
 	import * as Tabs from '@openpost/ui/components/tabs';
 	import { Input } from '@openpost/ui/components/input';
-	import { Textarea } from '@openpost/ui/components/textarea';
-	import { Label } from '@openpost/ui/components/label';
+	import { Switch } from '@openpost/ui/components/switch';
 	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	import { readCanvasPositions, writeCanvasPositions, type CanvasPositions } from './view-storage';
 	import { DraftSaveSession } from './draft-save-session.svelte.ts';
+	import { formatDateTime } from '#lib/relative-time.ts';
 	let {
 		initial,
 		accounts,
-		connections
-	}: { initial: Workflow; accounts: SocialAccount[]; connections: Connection[] } = $props();
+		connections,
+		startInRuns = false
+	}: {
+		initial: Workflow;
+		accounts: SocialAccount[];
+		connections: Connection[];
+		/** Opens on the run history, for links that ask for it. */
+		startInRuns?: boolean;
+	} = $props();
 
 	type ParsedSample = { value: WorkflowData[string]; error: string };
 	let record = $state.raw(untrack(() => initial));
@@ -103,9 +118,11 @@
 	let picker = $state(false),
 		inspector = $state(false),
 		addPort = $state<Port>('after');
-	let dataTab = $state<'input' | 'configure' | 'output'>('configure');
+	let pane = $state<StepPane>('settings');
 	let selectedID = $state('source'),
-		panel = $state<'configure' | 'test' | 'runs'>('configure');
+		panel = $state<'configure' | 'runs'>(untrack(() => (startInRuns ? 'runs' : 'configure')));
+	/** The earlier step an error asks to test first. */
+	let untested = $state('');
 	let error = $state(''),
 		busy = $state(false);
 	let positions = $state.raw<CanvasPositions>(
@@ -123,9 +140,17 @@
 	let sampleRejected = $state(false);
 	let selectedRun = $state('');
 	let canvas = $state<Canvas>();
-	let inspectorOrigin: HTMLElement | null = null;
-	let inspectorElement = $state<HTMLDivElement | null>(null);
+	let workspaceElement = $state<HTMLElement | null>(null);
+	/** Where the focus goes when a step opens. */
+	let landing: 'step' | 'field' | 'sample' = 'step';
+	let returnTo: HTMLElement | null = null;
+	let awaited = $state.raw<{ run: string; step: string }>();
 	let runContexts = $state.raw<Record<string, { definition: Definition; data: WorkflowData }>>({});
+	/** Values and settings are never side by side to drag between here. */
+	const tapping = new MediaQuery('(max-width: 639px), (pointer: coarse)');
+	const variables = new VariableFields();
+	variables.reveal = () => (pane = 'settings');
+	provideVariableFields(variables);
 	const canAdmin = $derived(workspaceCtx.currentWorkspace?.role === 'admin');
 	const dirty = $derived(draftSave.dirty);
 	const saving = $derived(draftSave.saving);
@@ -152,7 +177,10 @@
 			['queued', 'running', 'waiting', 'awaiting_approval'].includes(
 				query.state.data?.state ?? 'queued'
 			)
-				? 3000
+				? // Someone is looking at the step they just ran.
+					awaited?.run === selectedRun
+					? 600
+					: 3000
 				: false
 	}));
 	const inspectedRun = $derived(runQuery.data);
@@ -161,15 +189,41 @@
 	);
 	const inspectedStep = $derived(findStep(inspectedDefinition.steps, selectedID));
 	const inspectorTitle = $derived(
-		panel === 'test'
-			? m.workflows_test_data()
-			: selectedID === 'source'
-				? sourceLabel(inspectedDefinition.source.kind)
-				: inspectedStep && stepDisplayName(inspectedStep)
+		selectedID === 'source'
+			? sourceLabel(inspectedDefinition.source.kind)
+			: inspectedStep && stepDisplayName(inspectedStep)
 	);
-	const selectedResult = $derived(
-		inspectedRun?.steps?.find((result) => result.step_id === selectedID)
-	);
+	type StepResult = { run: Run; result: NonNullable<Run['steps']>[number] };
+	/** The last result of every step, so testing one step keeps what the others gave. */
+	type StepResults = Record<string, StepResult>;
+	let results = $state.raw<StepResults>({});
+	function withResults(run: Run, known: StepResults): StepResults {
+		// A test covers one step. A preview or live run replaces the whole picture.
+		const next = new Map(run.mode === 'test' ? Object.entries(known) : []);
+		for (const result of run.steps ?? []) next.set(result.step_id, { run, result });
+		return Object.fromEntries(next);
+	}
+	$effect(() => {
+		const run = inspectedRun;
+		if (run) untrack(() => (results = withResults(run, results)));
+	});
+	// Steps open with what they gave last time, so there are real values to work with at once.
+	onMount(async () => {
+		const example = sample;
+		const runs = await readLastRuns(initial.workspace_id, initial.id).catch(() => []);
+		// Whatever was run or typed in the meantime is newer.
+		if (selectedRun || sample !== example) return;
+		results = runs.reduce((known, run) => withResults(run, known), results);
+		const source = lastSource(runs.toReversed(), sourceKind);
+		if (source) sample = JSON.stringify(source, null, 2);
+	});
+	const shownResult = $derived.by((): StepResult | undefined => {
+		if (panel !== 'runs') return results[selectedID];
+		const result = inspectedRun?.steps?.find((item) => item.step_id === selectedID);
+		return inspectedRun && result && { run: inspectedRun, result };
+	});
+	const selectedResult = $derived(shownResult?.result);
+	const resultRun = $derived(shownResult?.run);
 	const selectedBuildID = $derived(
 		inspectedStep?.kind === 'build_draft'
 			? z.string().catch('').parse(selectedResult?.output?.build_id)
@@ -185,30 +239,43 @@
 			return { value: undefined, error: m.workflows_invalid_json() };
 		}
 	});
-	const inputData = $derived.by(() => {
-		const upstream = new Set(
-			availableReferences(doc.definition.steps ?? [], selectedID).map(
-				(reference) => reference.value.split('.')[0]
+	/** The trigger and earlier steps whose values this step may use, in order. */
+	const upstream = $derived([
+		...new Set(
+			availableReferences(inspectedDefinition.steps ?? [], selectedID).map(
+				(reference) => referenceParts(reference.value)?.[0] ?? reference.value
 			)
-		);
-		const priorInputs =
-			inspectedRun?.mode === 'test' ? runContexts[inspectedRun.id]?.data : undefined;
+		)
+	]);
+	const inputData = $derived.by(() => {
 		const data: WorkflowData = {
-			...Object.fromEntries(Object.entries(priorInputs ?? {}).filter(([id]) => upstream.has(id))),
 			source: panel === 'runs' ? (inspectedRun?.source ?? parsedSample.value) : parsedSample.value
 		};
-		for (const result of inspectedRun?.steps ?? []) {
-			if (result.step_id === selectedID) break;
-			if (result.state === 'succeeded') data[result.step_id] = result.output;
+		for (const id of upstream) {
+			const earlier =
+				panel === 'runs'
+					? inspectedRun?.steps?.find((item) => item.step_id === id)
+					: results[id]?.result;
+			if (earlier?.state === 'succeeded') data[id] = earlier.output;
 		}
 		return data;
 	});
+	/** The step was just run and its result is on the way. */
+	const resultPending = $derived(
+		panel !== 'runs' &&
+			awaited?.step === selectedID &&
+			awaited.run === selectedRun &&
+			['queued', 'running'].includes(
+				(inspectedRun?.steps?.find((item) => item.step_id === selectedID) ?? inspectedRun)?.state ??
+					'queued'
+			)
+	);
 	const outputOutdated = $derived.by(() => {
-		if (panel === 'runs' || !selectedResult || !inspectedRun) return false;
-		const context = runContexts[inspectedRun.id];
-		if (inspectedRun.mode === 'test') {
+		if (panel === 'runs' || !selectedResult || !resultRun) return false;
+		const context = runContexts[resultRun.id];
+		if (resultRun.mode === 'test') {
 			// Node tests snapshot one step and omit its branches; its output proves only the supplied inputs.
-			const testedStep = findStep(inspectedRun.definition.steps, selectedID);
+			const testedStep = findStep(resultRun.definition.steps, selectedID);
 			if (!step || !testedStep) return true;
 			const current = testConfiguration(step);
 			const tested = testConfiguration(testedStep);
@@ -220,8 +287,8 @@
 		}
 
 		return (
-			stringify(doc.definition) !== stringify(context?.definition ?? inspectedRun.definition) ||
-			stringify(parsedSample.value) !== stringify(context?.data.source ?? inspectedRun.source)
+			stringify(doc.definition) !== stringify(context?.definition ?? resultRun.definition) ||
+			stringify(parsedSample.value) !== stringify(context?.data.source ?? resultRun.source)
 		);
 	});
 	const issues = $derived(workflowIssues(doc.definition, inputData.source));
@@ -235,25 +302,23 @@
 		...issues,
 		...readiness.map((item) => ({ node: item.node, field: '', message: item.message }))
 	]);
-	const published = $derived(
-		record.enabled && record.revision === record.published_revision && !dirty && !saving
+	// Pausing counts as one revision of its own, so only a larger gap holds unpublished edits.
+	const unpublishedEdits = $derived(
+		dirty || saving || record.revision - (record.published_revision ?? 0) > (record.enabled ? 0 : 1)
 	);
 	const adminOnlyReason = $derived(canAdmin ? '' : m.tip_admins_only());
 	// Why Publish is off, for its tooltip. Busy and saving are momentary, so they stay silent.
 	const publishBlockedReason = $derived(
-		!canAdmin
-			? m.tip_admins_only()
-			: !doc.name.trim()
-				? m.tip_workflow_name_first()
-				: published
-					? m.workflows_no_unpublished_changes()
-					: ''
+		!canAdmin ? m.tip_admins_only() : !doc.name.trim() ? m.tip_workflow_name_first() : ''
 	);
 	let readinessConfirm = $state<'publish' | 'live' | null>(null);
 	function nodeName(id: string) {
 		const found = findStep(doc.definition.steps, id);
 		return found ? stepDisplayName(found) : '';
 	}
+	const untestedNotice = $derived(
+		untested !== '' && error === m.workflows_test_first({ step: nodeName(untested) })
+	);
 	const selectedError = $derived(
 		selectedResult?.error ? describeRunError(selectedResult.error) : undefined
 	);
@@ -262,12 +327,109 @@
 			? selectedResult.output
 			: undefined
 	);
+	const canTestNode = $derived(
+		step &&
+			!['create_draft', 'approval', 'schedule', 'reply', 'wait', 'metrics'].includes(step.kind)
+	);
+	/** Why there is nothing to show yet. */
+	const outputEmpty = $derived.by(() => {
+		if (resultPending) return '';
+		if (panel === 'runs' || awaited?.step !== selectedID || inspectedRun?.mode !== 'preview')
+			return canTestNode || panel === 'runs'
+				? m.workflows_no_output()
+				: m.workflows_no_preview_output();
+		const stopped = inspectedRun.steps?.find((item) => item.state === 'failed');
+		const stoppedAt = stopped && nodeName(stopped.step_id);
+		return stoppedAt
+			? m.workflows_stopped_at({ step: stoppedAt })
+			: m.workflows_preview_not_reached();
+	});
+	const outputCaption = $derived(
+		selectedResult && resultRun && !resultPending
+			? [
+					formatStepTime(selectedResult.completed_at),
+					formatDuration(selectedResult),
+					m.workflows_run_revision({ revision: resultRun.workflow_revision })
+				]
+					.filter(Boolean)
+					.join(' · ')
+			: ''
+	);
+	const output = $derived({
+		label: m.workflows_output(),
+		caption: outputCaption,
+		notice: outputOutdated && !resultPending ? m.workflows_output_outdated() : '',
+		empty: outputEmpty,
+		value:
+			selectedID === 'source'
+				? inputData.source
+				: selectedResult?.state === 'running' || selectedResult?.state === 'failed'
+					? undefined
+					: selectedResult?.output,
+		status: resultPending
+			? m.workflows_running()
+			: selectedResult
+				? runStateLabel(selectedResult.state)
+				: '',
+		error: resultPending ? '' : (selectedError?.message ?? ''),
+		fix: selectedError?.fix,
+		actions: selectedBuildID && !buildTestOutput ? inspectBuildAction : undefined,
+		preview: buildTestOutput
+			? buildTestPreview
+			: selectedResult?.kind === 'ai_router' && selectedResult.state === 'succeeded'
+				? routerPreview
+				: undefined
+	});
+	const saveStatus = $derived(
+		saving
+			? m.common_saving()
+			: dirty
+				? m.common_unsaved_changes()
+				: record.published_revision && unpublishedEdits
+					? m.workflows_saved_unpublished()
+					: m.image_editor_saved()
+	);
+	const stepIcon = $derived.by(() => {
+		if (inspectedStep)
+			return {
+				role: actions[inspectedStep.kind].icon,
+				category: actions[inspectedStep.kind].category
+			};
+		return { role: sources[inspectedDefinition.source.kind].icon, category: 'triggers' as const };
+	});
+	const stepKind = $derived.by(() => {
+		if (!inspectedStep) return m.workflows_trigger();
+		const kind = actions[inspectedStep.kind].label();
+		return kind === stepDisplayName(inspectedStep) ? '' : kind;
+	});
+	const beside = $derived(neighbours(inspectedDefinition, selectedID));
 	const references = $derived(
 		availableReferences(
 			doc.definition.steps ?? [],
 			selectedID,
 			sourceKind === 'interval' ? { id: '', published_at: '' } : inputData.source
 		)
+	);
+	const inputGroups = $derived(
+		upstream.map((id): DataGroup => {
+			const earlier = findStep(inspectedDefinition.steps, id);
+			const { icon, category } = earlier
+				? actions[earlier.kind]
+				: { icon: sources[inspectedDefinition.source.kind].icon, category: 'triggers' as const };
+			return {
+				id,
+				label: earlier ? stepDisplayName(earlier) : sourceLabel(inspectedDefinition.source.kind),
+				icon,
+				category,
+				value: inputData[id],
+				fields: references
+					.filter((reference) => referenceParts(reference.value)?.[0] === id)
+					.map((reference) => ({
+						reference: reference.value,
+						name: reference.value.slice(id.length + 1)
+					}))
+			};
+		})
 	);
 	const runsQuery = createQuery(() => ({
 		...workflowRunSummariesQueryOptions(workflowQueryAPI, initial.workspace_id, initial.id),
@@ -338,7 +500,7 @@
 		}
 		// Text editors own their history, including an empty undo stack.
 		if (
-			panel !== 'configure' ||
+			panel === 'runs' ||
 			target.isContentEditable ||
 			target.closest('input, textarea, select, [role="textbox"]')
 		)
@@ -355,11 +517,48 @@
 			if (target) edit(target);
 		});
 	}
-	function configure(id: string) {
+	function openStep(id: string, start: typeof landing = 'step') {
 		selectedID = id;
+		landing = start;
+		pane = start === 'sample' || panel === 'runs' ? 'output' : 'settings';
 		picker = false;
 		inspector = true;
+	}
+	function configure(id: string) {
 		panel = 'configure';
+		openStep(id);
+	}
+	/** The settings themselves take the focus, so the step's own shortcuts work before a field does. */
+	function placeFocus() {
+		const settings = workspaceElement?.querySelector<HTMLElement>('[data-step-settings]');
+		const target =
+			landing === 'sample'
+				? document.getElementById('workflow-sample-json')
+				: landing === 'field'
+					? settings?.querySelector<HTMLElement>(
+							':is(input, textarea, button, [contenteditable="true"]):not(:disabled)'
+						)
+					: undefined;
+		landing = 'step';
+		(target ?? (settings?.offsetParent ? settings : workspaceElement))?.focus({
+			preventScroll: true
+		});
+	}
+	function moveTo(id: string) {
+		selectedID = id;
+		error = '';
+		if (panel !== 'runs') canvas?.reveal(id);
+	}
+	function nodeElement() {
+		return document.querySelector<HTMLElement>(
+			`.svelte-flow__node[data-id="${CSS.escape(selectedID)}"]`
+		);
+	}
+	function returnFocus() {
+		if (picker) return;
+		const target = returnTo?.isConnected ? returnTo : nodeElement()?.querySelector('button');
+		returnTo = null;
+		(target ?? document.getElementById('workflow-name'))?.focus({ preventScroll: true });
 	}
 	function openPicker(id: string, port: Port) {
 		selectedID = id;
@@ -391,7 +590,8 @@
 					added.inputs.revision = { reference: previousPost.replace(/\.[^.]+$/, '.revision') };
 			}
 		});
-		configure(added.id);
+		panel = 'configure';
+		openStep(added.id, 'field');
 	}
 	function remove(id: string) {
 		change((next) => {
@@ -476,17 +676,22 @@
 			busy = false;
 		}
 	}
-	const canTestNode = $derived(
-		step &&
-			!['create_draft', 'approval', 'schedule', 'reply', 'wait', 'metrics'].includes(step.kind)
-	);
 	async function showSampleError(message: string) {
 		sampleRejected = true;
 		error = message;
-		panel = 'test';
-		inspector = true;
+		panel = 'configure';
+		openStep('source', 'sample');
 		await tick();
-		document.getElementById('workflow-sample-json')?.focus();
+		if (workspaceElement) placeFocus();
+	}
+	/** An earlier step whose values this one uses but that has not given any yet. */
+	function missingStep(target: Step): string | undefined {
+		const used = [...JSON.stringify(Object.values(target.inputs ?? {})).matchAll(referenceTokens())]
+			.map((match) => match[1])
+			.concat(Object.values(target.inputs ?? {}).map((value) => value.reference ?? ''));
+		return used
+			.map((reference) => referenceParts(reference)?.[0])
+			.find((id) => id && upstream.includes(id) && inputData[id] === undefined);
 	}
 	async function executeNode() {
 		if (!step) return;
@@ -497,7 +702,7 @@
 			const origin = document.activeElement;
 			const stepID = step.id;
 			error = field ? `${field.label}: ${issue.message}` : issue.message;
-			dataTab = 'configure';
+			pane = 'settings';
 			await tick();
 			if (
 				inspector &&
@@ -507,6 +712,12 @@
 				document.activeElement === origin
 			)
 				document.getElementById(`workflow-${issue.field}`)?.focus();
+			return;
+		}
+		const missing = missingStep(step);
+		if (missing) {
+			error = m.workflows_test_first({ step: nodeName(missing) });
+			untested = missing;
 			return;
 		}
 		sampleRejected = false;
@@ -519,7 +730,8 @@
 			const run = await testNode(initial.workspace_id, initial.id, record.revision, step.id, data);
 			runContexts = { ...runContexts, [run.id]: { definition, data } };
 			selectedRun = run.id;
-			dataTab = 'output';
+			awaited = { run: run.id, step: step.id };
+			pane = 'output';
 		} catch (cause) {
 			error = cause instanceof Error ? cause.message : m.workflows_operation_failed();
 		} finally {
@@ -584,6 +796,11 @@
 				);
 				runContexts = { ...runContexts, [run.id]: { definition, data: { source: parsed.data } } };
 				selectedRun = run.id;
+				if (kind === 'preview' && inspector && selectedID !== 'source') {
+					awaited = { run: run.id, step: selectedID };
+					pane = 'output';
+					return;
+				}
 				inspector = false;
 				panel = 'runs';
 			}
@@ -614,6 +831,27 @@
 			</span>
 		{/snippet}
 	</Tip>
+{/snippet}
+
+{#snippet errorNotice()}
+	<div id="workflow-inspector-error" class="border-b p-2">
+		<InlineNotice tone="error" message={error}
+			>{#snippet actions()}{#if draftSave.failed}<Button
+						size="sm"
+						variant="outline"
+						onclick={() => void save().catch(() => {})}>{m.workflows_retry_save()}</Button
+					><Button size="sm" variant="ghost" onclick={reloadSaved}
+						>{m.workflows_reload_saved()}</Button
+					>{:else if untestedNotice}<Button
+						size="sm"
+						variant="outline"
+						onclick={() => {
+							moveTo(untested);
+							void tick().then(placeFocus);
+						}}>{m.workflows_open_step({ step: nodeName(untested) })}</Button
+					>{/if}{/snippet}</InlineNotice
+		>
+	</div>
 {/snippet}
 
 {#snippet historyButton(label: string, disabled: boolean, run: () => void, icon: 'undo' | 'redo')}
@@ -652,13 +890,7 @@
 			oninput={(event) => change((next) => (next.name = event.currentTarget.value))}
 		/>
 		{#if !inspector}<span class="shrink-0 text-xs text-muted-foreground" aria-live="polite"
-				>{saving
-					? m.common_saving()
-					: dirty
-						? m.common_unsaved_changes()
-						: record.enabled && record.revision !== record.published_revision
-							? m.workflows_saved_unpublished()
-							: m.image_editor_saved()}</span
+				>{saveStatus}</span
 			>{/if}
 		<div class="col-span-3 flex flex-wrap items-center justify-between gap-2 sm:contents">
 			<div class="flex items-center gap-1 sm:ms-auto">
@@ -687,36 +919,41 @@
 						busy
 					)}
 				{/if}
-				{#if record.enabled}<Button
-						size="sm"
-						variant="outline"
-						disabled={!canAdmin || busy}
-						onclick={() => action('pause')}>{m.workflows_pause()}</Button
-					>{/if}
-				{@render guardedAction(
-					record.enabled ? m.workflows_publish_changes() : m.workflows_publish(),
-					publishBlockedReason,
-					() => action('publish'),
-					'default',
-					busy || saving
-				)}
+				{#if record.published_revision}
+					<Tip label={adminOnlyReason}>
+						{#snippet trigger(tipProps)}
+							<label
+								{...tipProps}
+								class="flex min-h-8 items-center gap-2 px-1 text-sm [@media(pointer:coarse)]:min-h-11"
+							>
+								<Switch
+									disabled={!canAdmin || busy}
+									aria-label={m.workflows_active()}
+									bind:checked={() => record.enabled, (on) => void action(on ? 'publish' : 'pause')}
+								/>
+								<span class={record.enabled ? '' : 'text-muted-foreground'} aria-hidden="true"
+									>{record.enabled ? m.workflows_active() : m.workflows_paused()}</span
+								>
+							</label>
+						{/snippet}
+					</Tip>
+				{/if}
+				{#if !record.published_revision || unpublishedEdits}
+					{@render guardedAction(
+						record.published_revision ? m.workflows_publish_changes() : m.workflows_publish(),
+						publishBlockedReason,
+						() => action('publish'),
+						'default',
+						busy || saving
+					)}
+				{/if}
 			</div>
 		</div>
 	</header>
 	{#if record.source_error}<div class="border-b p-2">
 			<InlineNotice tone="error" message={record.source_error} />
 		</div>{/if}
-	{#if error && !inspector}<div class="border-b p-2">
-			<InlineNotice tone="error" message={error}
-				>{#snippet actions()}{#if draftSave.failed}<Button
-							size="sm"
-							variant="outline"
-							onclick={() => void save().catch(() => {})}>{m.workflows_retry_save()}</Button
-						><Button size="sm" variant="ghost" onclick={reloadSaved}
-							>{m.workflows_reload_saved()}</Button
-						>{/if}{/snippet}</InlineNotice
-			>
-		</div>{/if}
+	{#if error && !inspector}{@render errorNotice()}{/if}
 	<main class="relative min-h-0 flex-1">
 		<div class="contents" inert={inspector}>
 			{#if panel === 'runs'}
@@ -755,7 +992,7 @@
 									<span>·</span>
 									<span>{m.workflows_run_revision({ revision: run.workflow_revision })}</span>
 								</span><span class="block text-xs text-muted-foreground"
-									>{new Date(run.created_at).toLocaleString()}</span
+									>{formatDateTime(run.created_at)}</span
 								>{#if run.state === 'failed' && run.error}<span
 										class="mt-1 line-clamp-2 block text-xs text-destructive"
 										>{describeRunError(run.error).message}</span
@@ -779,10 +1016,7 @@
 										{selectedID}
 										{run}
 										readonly
-										onselect={(id) => {
-											selectedID = id;
-											inspector = true;
-										}}
+										onselect={openStep}
 									/>{/each}
 							</div>
 							<div class="mt-4">
@@ -858,9 +1092,9 @@
 					<Button
 						variant="ghost"
 						size="sm"
-						onclick={() => {
-							panel = 'test';
-							inspector = true;
+						onclick={(event) => {
+							returnTo = event.currentTarget;
+							openStep('source', 'sample');
 						}}>{m.workflows_test_data()}</Button
 					><Button
 						size="sm"
@@ -897,234 +1131,44 @@
 					configure('source');
 				}}
 			/>{/if}
-		<Dialog.Root bind:open={inspector}>
-			<Dialog.Content
-				bind:ref={inspectorElement}
-				data-workflow-inspector
-				showCloseButton={false}
-				mobileLayout="sheet"
-				class="flex h-[calc(100dvh-0.75rem)] max-h-none flex-col gap-0 overflow-hidden p-0 sm:h-[min(900px,calc(100dvh-3rem))] sm:max-h-none sm:w-[calc(100vw-3rem)] sm:max-w-[1600px]"
-				onOpenAutoFocus={(event) => {
-					// A delayed initial focus can interrupt typing in a field the user already chose.
-					event.preventDefault();
-					dataTab = panel === 'runs' ? 'output' : 'configure';
-					if (inspectorElement?.contains(document.activeElement)) return;
-					inspectorOrigin =
-						document.activeElement instanceof HTMLElement ? document.activeElement : null;
-					inspectorElement
-						?.querySelector<HTMLElement>(
-							'input:not([disabled]), textarea:not([disabled]), button:not([disabled]), [contenteditable="true"]'
-						)
-						?.focus();
-				}}
-				onCloseAutoFocus={(event) => {
-					event.preventDefault();
-					(inspectorOrigin?.isConnected
-						? inspectorOrigin
-						: document.getElementById('workflow-name')
-					)?.focus();
-				}}
-			>
-				<Dialog.Description class="sr-only">{m.workflows_details()}</Dialog.Description>
-				<header class="flex items-center gap-2 border-b bg-card px-3 py-2 sm:gap-3">
-					<Dialog.Title class="sr-only">{inspectorTitle}</Dialog.Title>
-
-					<div class="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-3">
-						{#if panel === 'configure' && step && canAdmin}
-							<Input
-								aria-label={m.workflows_step_name()}
-								value={stepDisplayName(step)}
-								maxlength={100}
-								class="min-w-0 flex-1 border-transparent bg-transparent px-2 text-sm font-medium shadow-none hover:border-input focus-visible:border-input"
-								oninput={(event) => editStep((target) => (target.name = event.currentTarget.value))}
-							/>
-						{:else}<span class="min-w-0 flex-1 truncate text-sm font-medium"
-								>{inspectorTitle}
-							</span>
-						{/if}
-
-						{#if panel !== 'runs'}<span
-								class="shrink-0 px-2 text-xs text-muted-foreground sm:px-0"
-								aria-live="polite"
-							>
-								{saving
-									? m.common_saving()
-									: dirty
-										? m.common_unsaved_changes()
-										: m.image_editor_saved()}
-							</span>{/if}
-					</div>
-					{#if panel === 'configure' || (panel === 'test' && canTestNode)}
-						{@render guardedAction(
-							canTestNode ? m.workflows_test_node() : m.workflows_run_preview(),
-							adminOnlyReason,
-							() => (canTestNode ? executeNode() : action('preview')),
-							'outline',
-							busy
-						)}
-					{/if}
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						aria-label={m.workflows_close_node()}
-						onclick={() => (inspector = false)}><ThemeIcon role="close" class="size-4" /></Button
-					>
-				</header>
-				{#if error}<div id="workflow-inspector-error" class="border-b p-3">
-						<InlineNotice tone="error" message={error} />
-					</div>{/if}
-				<Tabs.Root
-					value={dataTab}
-					onValueChange={(next) => (dataTab = next as typeof dataTab)}
-					class="border-b lg:hidden"
-				>
-					<Tabs.List class="w-full">
-						<Tabs.Trigger value="input">{m.workflows_input()}</Tabs.Trigger>
-						<Tabs.Trigger value="configure">{m.workflows_configure()}</Tabs.Trigger>
-						<Tabs.Trigger value="output">{m.workflows_output()}</Tabs.Trigger>
-					</Tabs.List>
-				</Tabs.Root>
-				<div
-					class="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(340px,420px)_minmax(0,1fr)]"
-				>
-					<div
-						class="min-h-0 overflow-hidden bg-muted/20 {dataTab === 'input'
-							? 'block'
-							: 'hidden lg:block'}"
-					>
-						<DataView
-							label={m.workflows_input()}
-							value={inputData}
-							draggable
-							empty={m.workflows_input_help()}
-						/>
-					</div>
-					<div
-						class="min-h-0 overflow-y-auto border-x bg-card p-4 {dataTab === 'configure'
-							? 'block'
-							: 'hidden lg:block'}"
-					>
-						{#if panel === 'test'}<div class="space-y-4">
-								<p class="text-sm leading-6 text-muted-foreground">{m.workflows_preview_help()}</p>
-								<Label for="workflow-sample-json">{m.workflows_sample_json()}</Label><Textarea
-									id="workflow-sample-json"
-									rows={14}
-									bind:value={sample}
-									aria-invalid={Boolean(parsedSample.error) || sampleRejected}
-									aria-describedby={sampleRejected ? 'workflow-inspector-error' : undefined}
-									oninput={() => {
-										error = '';
-										sampleRejected = false;
-									}}
-								/>
-								<div class="flex flex-wrap gap-2">
-									{#if doc.definition.source.kind !== 'manual'}<Button
-											variant="outline"
-											disabled={busy}
-											onclick={() => action('sample')}>{m.workflows_fetch_sample()}</Button
-										>{/if}<Button
-										disabled={!canAdmin || busy || saving}
-										onclick={() => action('preview')}>{m.workflows_run_preview()}</Button
-									>
-								</div>
-								<Disclosure summary={m.workflows_live()} class="border-t pt-4">
-									<p class="my-3 text-sm leading-6 text-muted-foreground">
-										{m.workflows_live_help()}
-									</p>
-									<Button
-										variant="outline"
-										disabled={!canAdmin || busy || saving}
-										onclick={() => action('live')}>{m.workflows_run_live()}</Button
-									>
-								</Disclosure>
-							</div>
-						{:else if panel === 'runs'}<DataView
-								label={m.workflows_configure()}
-								value={selectedID === 'source'
-									? inspectedRun?.definition.source
-									: selectedResult?.inputs}
-							/>{:else}<fieldset disabled={!canAdmin} class="min-w-0 space-y-5">
-								{#if selectedID === 'source'}<SourceFields
-										source={doc.definition.source}
-										{connections}
-										{accounts}
-										onchange={(source) => change((next) => (next.definition.source = source))}
-									/>
-								{:else if step}{#each stepReadiness as item (item.message)}<InlineNotice
-											tone="warning"
-											message={item.message}
-											>{#snippet actions()}<Button
-													size="sm"
-													variant="outline"
-													href={item.fix.href}
-													target={item.fix.external ? '_blank' : undefined}
-													rel={item.fix.external ? 'noopener noreferrer' : undefined}
-													>{item.fix.label}</Button
-												>{/snippet}</InlineNotice
-										>{/each}{#key step.id}
-										<StepFields
-											workspaceID={initial.workspace_id}
-											{step}
-											{references}
-											readonly={!canAdmin}
-											data={inputData}
-											oninputs={(inputs) =>
-												editStep((target) => (target.inputs = { ...target.inputs, ...inputs }))}
-											{accounts}
-											{connections}
-										/>
-										{#if step.kind === 'ai_router'}<RouterFields
-												{step}
-												comment={doc.definition.source.kind === 'comment_received'}
-												onchange={editStep}
-											/>{/if}
-									{/key}
-
-									<div class="flex flex-wrap gap-2 border-t pt-4">
-										<Button
-											variant="outline"
-											size="sm"
-											onclick={() => openPicker(selectedID, 'after')}
-											>{m.workflows_add_after()}</Button
-										><Button variant="ghost" size="sm" onclick={() => remove(selectedID)}
-											>{m.workflows_remove_step()}</Button
-										>
-									</div>{/if}
-							</fieldset>{/if}
-					</div>
-					<div
-						class="min-h-0 overflow-hidden bg-muted/20 {dataTab === 'output'
-							? 'block'
-							: 'hidden lg:block'}"
-					>
-						<DataView
-							label={m.workflows_output()}
-							caption={selectedResult && inspectedRun
-								? m.workflows_run_revision({ revision: inspectedRun.workflow_revision })
-								: ''}
-							notice={outputOutdated ? m.workflows_output_outdated() : ''}
-							empty={inspectedStep?.kind === 'wait' && !selectedResult
-								? m.workflows_no_preview_output()
-								: m.workflows_no_output()}
-							value={selectedID === 'source'
-								? inputData.source
-								: selectedResult?.state === 'running'
-									? undefined
-									: selectedResult?.output}
-							status={selectedResult ? runStateLabel(selectedResult.state) : ''}
-							error={selectedError?.message ?? ''}
-							fix={selectedError?.fix}
-							actions={selectedBuildID && !buildTestOutput ? inspectBuildAction : undefined}
-							preview={buildTestOutput
-								? buildTestPreview
-								: selectedResult?.kind === 'ai_router' && selectedResult.state === 'succeeded'
-									? routerPreview
-									: undefined}
-						/>
-					</div>
-				</div>
-			</Dialog.Content>
-		</Dialog.Root>
+		<StepWorkspace
+			bind:element={workspaceElement}
+			bind:pane
+			open={inspector}
+			stepID={selectedID}
+			origin={nodeElement}
+			title={inspectorTitle ?? ''}
+			icon={stepIcon}
+			kind={stepKind}
+			status={panel === 'runs' ? '' : saveStatus}
+			previous={beside.previous}
+			next={beside.next}
+			run={panel === 'runs'
+				? undefined
+				: {
+						label: canTestNode ? m.workflows_test_node() : m.workflows_run_preview(),
+						reason: adminOnlyReason,
+						busy: busy || resultPending,
+						start: () => void (canTestNode ? executeNode() : action('preview'))
+					}}
+			outputLabel={selectedID === 'source' && panel !== 'runs'
+				? m.workflows_test_data()
+				: m.workflows_output()}
+			flush={panel === 'runs'}
+			onmove={moveTo}
+			onadd={panel === 'configure' && canAdmin ? (port) => openPicker(selectedID, port) : undefined}
+			onrename={panel === 'configure' && step && canAdmin
+				? (name) => editStep((target) => (target.name = name))
+				: undefined}
+			onclose={() => (inspector = false)}
+			onstart={placeFocus}
+			onclosed={returnFocus}
+			menu={panel === 'configure' && step && canAdmin ? stepMenu : undefined}
+			notice={error ? errorNotice : undefined}
+			input={selectedID === 'source' ? undefined : stepInput}
+			settings={stepSettings}
+			output={selectedID === 'source' && panel !== 'runs' ? testData : stepOutput}
+		/>
 		<Dialog.Root
 			open={readinessConfirm !== null}
 			onOpenChange={(open) => {
@@ -1158,7 +1202,7 @@
 						</li>{/each}
 				</ul>
 				<Dialog.Footer>
-					<Button variant="ghost" onclick={() => (readinessConfirm = null)}
+					<Button variant="outline" onclick={() => (readinessConfirm = null)}
 						>{m.common_cancel()}</Button
 					><Button
 						variant="outline"
@@ -1176,7 +1220,7 @@
 
 {#snippet routerPreview()}
 	{#if selectedResult}<RouterResult
-			step={inspectedRun && findStep(inspectedRun.definition.steps, selectedID)}
+			step={resultRun && findStep(resultRun.definition.steps, selectedID)}
 			output={selectedResult.output}
 		/>{/if}
 {/snippet}
@@ -1189,4 +1233,95 @@
 			workspaceID={initial.workspace_id}
 			buildID={selectedBuildID}
 		/>{/key}
+{/snippet}
+
+{#snippet stepInput(heading?: Snippet)}
+	<DataView
+		label={m.workflows_input()}
+		value={inputData}
+		groups={inputGroups}
+		references={panel === 'configure' && canAdmin && variables.current ? references : undefined}
+		hint={panel !== 'configure' || !canAdmin || !variables.current
+			? ''
+			: tapping.current
+				? m.workflows_insert_hint_touch({ field: variables.current.label })
+				: m.workflows_insert_hint({ field: variables.current.label })}
+		{heading}
+	/>
+{/snippet}
+
+{#snippet stepOutput(heading?: Snippet)}
+	<DataView {...output} {heading} />
+{/snippet}
+
+{#snippet testData()}
+	<TestData
+		bind:value={sample}
+		rejected={sampleRejected}
+		invalid={Boolean(parsedSample.error)}
+		disabled={busy || saving}
+		readonly={!canAdmin}
+		onedit={() => {
+			error = '';
+			sampleRejected = false;
+		}}
+		onfetch={doc.definition.source.kind === 'manual' ? undefined : () => void action('sample')}
+		onlive={() => void action('live')}
+	/>
+{/snippet}
+
+{#snippet stepSettings()}
+	{#if panel === 'runs'}<DataView
+			label={m.common_settings()}
+			value={selectedID === 'source' ? inspectedRun?.definition.source : selectedResult?.inputs}
+		/>
+	{:else}<fieldset disabled={!canAdmin} class="min-w-0 space-y-5">
+			{#if selectedID === 'source'}<SourceFields
+					source={doc.definition.source}
+					{connections}
+					{accounts}
+					onchange={(source) => change((next) => (next.definition.source = source))}
+				/>
+			{:else if step}{#each stepReadiness as item (item.message)}<InlineNotice
+						tone="warning"
+						message={item.message}
+						>{#snippet actions()}<Button
+								size="sm"
+								variant="outline"
+								href={item.fix.href}
+								target={item.fix.external ? '_blank' : undefined}
+								rel={item.fix.external ? 'noopener noreferrer' : undefined}>{item.fix.label}</Button
+							>{/snippet}</InlineNotice
+					>{/each}{#key step.id}
+					<StepFields
+						workspaceID={initial.workspace_id}
+						{step}
+						{references}
+						readonly={!canAdmin}
+						data={inputData}
+						oninputs={(inputs) =>
+							editStep((target) => (target.inputs = { ...target.inputs, ...inputs }))}
+						{accounts}
+						{connections}
+					/>
+					{#if step.kind === 'ai_router'}<RouterFields
+							{step}
+							comment={doc.definition.source.kind === 'comment_received'}
+							onchange={editStep}
+						/>{/if}
+				{/key}{/if}
+		</fieldset>{/if}
+{/snippet}
+
+{#snippet stepMenu()}
+	<DropdownMenu.Item onSelect={() => openPicker(selectedID, 'after')}
+		><ThemeIcon role="add" class="size-4" />{m.workflows_add_after()}</DropdownMenu.Item
+	>
+	<DropdownMenu.Item onSelect={() => duplicate(selectedID)}
+		><ThemeIcon role="copy" class="size-4" />{m.common_duplicate()}</DropdownMenu.Item
+	>
+	<DropdownMenu.Separator />
+	<DropdownMenu.Item variant="destructive" onSelect={() => remove(selectedID)}
+		><ThemeIcon role="delete" class="size-4" />{m.workflows_remove_step()}</DropdownMenu.Item
+	>
 {/snippet}

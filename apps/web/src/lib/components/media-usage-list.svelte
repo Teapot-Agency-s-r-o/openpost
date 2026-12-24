@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { Button } from '@openpost/ui/components/button';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
-	import PageLoading from '#lib/components/page-loading.svelte';
-	import { getLocaleTag } from '#lib/i18n.ts';
+	import { Skeleton } from '@openpost/ui/components/skeleton';
 	import { m } from '#lib/paraglide/messages.js';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import {
@@ -11,6 +10,7 @@
 		type MediaItem,
 		type MediaUsage
 	} from '#lib/media-presentation.ts';
+	import { formatDateTime } from '#lib/relative-time.ts';
 
 	interface Props {
 		usages: MediaUsage[];
@@ -26,8 +26,8 @@
 		$props();
 </script>
 
-<div class="space-y-2 py-4">
-	<h3 class="text-sm font-semibold">{m.media_used_by()}</h3>
+<div class="space-y-1.5">
+	<h3 class="text-sm font-semibold">{m.links_used_in()}</h3>
 	{#snippet usageErrorNotice()}
 		<InlineNotice tone="error" message={usagesError}>
 			{#snippet actions()}
@@ -38,8 +38,9 @@
 		</InlineNotice>
 	{/snippet}
 	{#if usagesLoading && !usagesReady}
-		<div class="py-4">
-			<PageLoading layout="list" label={m.common_loading()} items={3} />
+		<div role="status">
+			<span class="sr-only">{m.common_loading()}</span>
+			<Skeleton class="h-10 rounded-lg" />
 		</div>
 	{:else if usagesError && !usagesReady}
 		{@render usageErrorNotice()}
@@ -51,7 +52,7 @@
 			{@render usageErrorNotice()}
 		{/if}
 		{#if usages.length === 0}
-			<p class="py-8 text-center text-sm text-muted-foreground">
+			<p class="text-xs text-muted-foreground">
 				{m.media_usage_empty()}
 			</p>
 		{:else}
@@ -64,9 +65,9 @@
 					this={href ? 'a' : 'div'}
 					{href}
 					class={[
-						'block rounded-lg border px-3 py-2.5',
+						'-mx-2 block rounded-lg px-2 py-1.5',
 						href &&
-							'hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+							'hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
 					]}
 				>
 					<p class="line-clamp-2 text-sm font-medium" dir="auto">{usage.label || usage.content}</p>
@@ -81,11 +82,7 @@
 						{#if usage.scheduled_at}
 							<span aria-hidden="true">·</span>
 							<time datetime={usage.scheduled_at}
-								>{new Date(usage.scheduled_at).toLocaleString(getLocaleTag(), {
-									timeZone,
-									dateStyle: 'medium',
-									timeStyle: 'short'
-								})}</time
+								>{formatDateTime(usage.scheduled_at, timeZone)}</time
 							>
 						{/if}
 					</p>

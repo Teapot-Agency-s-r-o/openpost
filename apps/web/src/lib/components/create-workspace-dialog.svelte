@@ -2,7 +2,8 @@
 	import { onDestroy } from 'svelte';
 	import * as Dialog from '@openpost/ui/components/dialog';
 	import { Button } from '@openpost/ui/components/button';
-	import { Input } from '@openpost/ui/components/input';
+	import HeadlineInput from '#lib/components/headline-input.svelte';
+	import WorkspaceStage from '#lib/components/workspace-stage.svelte';
 	import FormField from '#lib/components/form-field.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
@@ -14,6 +15,7 @@
 	import { workspaceCreationCachePlan } from '@openpost/query-catalog';
 	import { executeQueryCachePlan } from '#lib/query/cache-plan.ts';
 	import { queryClient } from '#lib/query/client.ts';
+	import { apiProblem, toUserMessage } from '#lib/errors.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
 	interface Props {
@@ -69,10 +71,9 @@
 		const isSelectionCurrent = () => isSameActor();
 		try {
 			const organizationID = workspaceCtx.currentWorkspace?.organization_id?.trim() ?? '';
-			const { data, error: responseError } = await submit(actorID, name, organizationID);
-			if (responseError || !data?.id) {
-				throw new Error(responseError?.detail || m.onboarding_create_failed());
-			}
+			const result = await submit(actorID, name, organizationID);
+			if (result.error || !result.data?.id) throw apiProblem(result);
+			const { data } = result;
 			if (!isSameActor()) return;
 			await executeQueryCachePlan(queryClient, workspaceCreationCachePlan());
 			const projection = auth.captureUserProjection(actorID);
@@ -86,8 +87,7 @@
 			reset();
 		} catch (cause) {
 			if (isCurrentRequest()) {
-				error =
-					cause instanceof Error && cause.message ? cause.message : m.onboarding_create_failed();
+				error = toUserMessage(cause, m.onboarding_create_failed());
 			}
 		} finally {
 			if (isCurrentRequest()) pending = false;
@@ -111,8 +111,9 @@
 		aria-busy={pending}
 		showCloseButton={false}
 		mobileLayout="sheet"
-		class="max-sm:p-[min(1rem,5vw)] max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
+		class="max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-md"
 	>
+		<WorkspaceStage {name} {pending} />
 		<form onsubmit={createWorkspace} class="min-w-0 space-y-4 wrap-anywhere">
 			<Dialog.Header>
 				<Dialog.Title>{m.common_create_workspace()}</Dialog.Title>
@@ -122,14 +123,14 @@
 			<FormField
 				id="new-workspace-name"
 				label={m.common_workspace_name()}
+				hideLabel
 				error={nameError}
 				touched={Boolean(workspaceName)}
 				required
 			>
 				{#snippet children({ id, describedBy, invalid })}
-					<Input
+					<HeadlineInput
 						{id}
-						class="max-md:min-h-11"
 						aria-describedby={describedBy}
 						aria-invalid={invalid}
 						bind:value={workspaceName}
@@ -146,23 +147,11 @@
 				<InlineNotice tone="error" size="compact" message={error} />
 			{/if}
 
-			<Dialog.Footer class="flex-row flex-wrap justify-end">
-				<Button
-					type="button"
-					multiline
-					class="min-h-11 max-w-full py-2 md:min-h-[var(--theme-control-height)]"
-					variant="ghost"
-					disabled={pending}
-					onclick={close}
-				>
+			<Dialog.Footer>
+				<Button type="button" variant="outline" disabled={pending} onclick={close}>
 					{m.common_cancel()}
 				</Button>
-				<Button
-					type="submit"
-					multiline
-					class="min-h-11 max-w-full gap-2 py-2 max-sm:grow md:min-h-[var(--theme-control-height)]"
-					disabled={!canCreate}
-				>
+				<Button type="submit" disabled={!canCreate}>
 					{#if pending}<ProtectedIcon
 							icon="loading"
 							class="size-4 animate-spin motion-reduce:animate-none"

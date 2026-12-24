@@ -3,7 +3,7 @@
 	import type { components } from '#lib/api/types.js';
 	import PublicationReviewControl from '#lib/components/publication-review-control.svelte';
 	import { Button } from '@openpost/ui/components/button';
-	import * as Sheet from '@openpost/ui/components/sheet';
+	import * as Panel from '@openpost/ui/components/panel';
 	import { m } from '#lib/paraglide/messages.js';
 	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import ComposerRepostControl from '../composer-repost-control.svelte';
@@ -56,63 +56,28 @@
 	}
 </script>
 
-<Sheet.Root bind:open>
-	<Sheet.Content
-		side="right"
-		class="w-full! gap-0 overflow-y-auto p-0 sm:max-w-lg!"
+<Panel.Root bind:open>
+	<!-- A few short choices: the card is as tall as they are, up to the window. -->
+	<Panel.Content
+		size="sm"
+		class="sm:bottom-auto sm:max-h-[calc(100dvh-1.5rem)]"
 		data-testid="composer-settings-sheet"
 	>
-		<Sheet.Header class="border-b px-5 py-5 pe-16 text-start">
-			<Sheet.Title>{m.compose_post_settings()}</Sheet.Title>
-		</Sheet.Header>
-		{#if onOpenVersionHistory || onCopyAsDraft}
-			<div class="grid gap-1 border-b p-3">
-				{#if onOpenVersionHistory}
-					<Button
-						type="button"
-						variant="ghost"
-						class="h-11 w-full justify-start gap-3 px-3"
-						onclick={openVersionHistory}
-					>
-						<ThemeIcon role="history" class="size-4 text-muted-foreground" />
-						{m.common_version_history()}
-					</Button>
-				{/if}
-				{#if onCopyAsDraft}
-					<Button
-						type="button"
-						variant="ghost"
-						class="h-11 w-full justify-start gap-3 px-3"
-						onclick={onCopyAsDraft}
-						disabled={copyingDraft}
-					>
-						{#if copyingDraft}
-							<ProtectedIcon
-								icon="loading"
-								class="size-4 animate-spin text-muted-foreground motion-reduce:animate-none"
-							/>
-							{m.publication_copying()}
-						{:else}
-							<ThemeIcon role="copy" class="size-4 text-muted-foreground" />
-							{m.publication_copy_as_draft()}
-						{/if}
-					</Button>
-				{/if}
-			</div>
-		{/if}
-		{#if showReview}
-			<div class="px-5">
-				<PublicationReviewControl
-					{workspaceId}
-					{publicationId}
-					{reviewState}
-					prepare={prepareReview}
-					onChanged={onReviewChanged}
-					bind:openRequest={reviewRequested}
-				/>
-			</div>
-		{/if}
-		<div class="p-5">
+		<Panel.Header title={m.compose_post_settings()} />
+		<Panel.Body class="grid content-start gap-4">
+			<!-- The review control draws nothing in workspaces without client reviews. -->
+			{#if showReview}
+				<div class="hidden has-[>button]:block">
+					<PublicationReviewControl
+						{workspaceId}
+						{publicationId}
+						{reviewState}
+						prepare={prepareReview}
+						onChanged={onReviewChanged}
+						bind:openRequest={reviewRequested}
+					/>
+				</div>
+			{/if}
 			<ComposerRepostControl
 				workspaceID={workspaceId}
 				{sourcePlatforms}
@@ -120,6 +85,41 @@
 				disabled={!workspaceId || busy}
 				onChange={onRepostChange}
 			/>
-		</div>
-	</Sheet.Content>
-</Sheet.Root>
+			{#if onOpenVersionHistory || onCopyAsDraft}
+				<div class="-mx-3 grid gap-0.5 border-t pt-2">
+					{#if onOpenVersionHistory}
+						<Button
+							type="button"
+							variant="ghost"
+							class="h-11 w-full justify-start gap-3 px-3"
+							onclick={openVersionHistory}
+						>
+							<ThemeIcon role="history" class="size-4 text-muted-foreground" />
+							{m.common_version_history()}
+						</Button>
+					{/if}
+					{#if onCopyAsDraft}
+						<Button
+							type="button"
+							variant="ghost"
+							class="h-11 w-full justify-start gap-3 px-3"
+							onclick={onCopyAsDraft}
+							disabled={copyingDraft}
+						>
+							{#if copyingDraft}
+								<ProtectedIcon
+									icon="loading"
+									class="size-4 animate-spin text-muted-foreground motion-reduce:animate-none"
+								/>
+								{m.publication_copying()}
+							{:else}
+								<ThemeIcon role="copy" class="size-4 text-muted-foreground" />
+								{m.publication_copy_as_draft()}
+							{/if}
+						</Button>
+					{/if}
+				</div>
+			{/if}
+		</Panel.Body>
+	</Panel.Content>
+</Panel.Root>

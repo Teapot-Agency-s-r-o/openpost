@@ -4,13 +4,15 @@
 	completion toasts. The shell owns saving and status announcements.
 -->
 <script lang="ts" generics="MutationView">
+	import { segments } from '@openpost/ui/motion';
 	import { onDestroy, untrack } from 'svelte';
 	import { captureTelemetryEvent } from '@openpost/telemetry';
 	import { goto } from '$app/navigation';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { abortable } from '#lib/abortable.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { formatPercent } from '#lib/i18n.ts';
+	import { formatPercent, getLocaleTag } from '#lib/i18n.ts';
+	import { formatBytes } from '#lib/byte-size.ts';
 	import * as Dialog from '@openpost/ui/components/dialog';
 	import * as RadioGroup from '@openpost/ui/components/radio-group';
 	import { Button } from '@openpost/ui/components/button';
@@ -109,6 +111,7 @@
 		pageIDsKey: string;
 		pages: ImageEditorRenderedPage[];
 		objectURLs: string[];
+		totalBytes: number;
 	} | null>(null);
 	let exportPreviewBusy = $state(false);
 	let exportPreviewError = $state('');
@@ -178,7 +181,13 @@
 						count: exportPages.length,
 						format: exportFormatLabel
 					});
-		return [files, exportSizeLabel].filter(Boolean).join(' · ');
+		// The encoded preview is rebuilt for every format, quality and scale change, so
+		// its size is the feedback for those choices. A PDF wraps re-encoded pages.
+		const bytes =
+			exportPreview && !exportAsPdf
+				? formatBytes(exportPreview.totalBytes, { locale: getLocaleTag() })
+				: undefined;
+		return [files, exportSizeLabel, bytes].filter(Boolean).join(' · ');
 	});
 	let resumedPageCount = $derived(Object.keys(exportSuccessfulByPage).length);
 
@@ -234,7 +243,8 @@
 				document,
 				pageIDsKey,
 				pages,
-				objectURLs
+				objectURLs,
+				totalBytes: pages.reduce((total, page) => total + page.blob.size, 0)
 			};
 		} catch (cause) {
 			if (
@@ -688,7 +698,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="flex flex-col overflow-hidden sm:max-w-2xl">
+	<Dialog.Content class="flex flex-col overflow-hidden sm:max-w-3xl">
 		<Dialog.Header class="shrink-0">
 			<Dialog.Title>
 				{exportPages.length > 1
@@ -697,12 +707,14 @@
 			</Dialog.Title>
 			<Dialog.Description class="tabular-nums">{exportSummary}</Dialog.Description>
 		</Dialog.Header>
-		<div class="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-1">
+		<div
+			class="-mx-1 grid min-h-0 flex-1 gap-4 overflow-y-auto px-1 pb-1 sm:grid-cols-[minmax(0,1fr)_17rem] sm:gap-5"
+		>
 			<section
 				class="overflow-hidden rounded-xl border bg-muted/45"
 				aria-label={m.compose_preview()}
 			>
-				<div class="grid min-h-32 place-items-center p-3 sm:min-h-52">
+				<div class="grid h-full min-h-32 place-items-center p-3 sm:min-h-80">
 					{#if exportPreviewBusy}
 						<div
 							class="grid justify-items-center gap-2 text-sm text-muted-foreground"
@@ -736,8 +748,8 @@
 										class={[
 											'rounded-md object-contain shadow-xs ring-1 ring-border/70',
 											exportPreview.objectURLs.length > 1
-												? 'max-h-32 sm:max-h-44'
-												: 'max-h-36 max-w-full sm:max-h-56'
+												? 'max-h-32 sm:max-h-56'
+												: 'max-h-36 max-w-full sm:max-h-80'
 										]}
 									/>
 								</li>
@@ -746,262 +758,265 @@
 					{/if}
 				</div>
 			</section>
-			{#if exportBudget && !exportBudget.allowed}
-				<InlineNotice tone="error" message={m.image_editor_export_budget_exceeded()} />
-			{/if}
-			{#if resumedPageCount > 0 && !exportBusy && exportMode !== 'download'}
-				<p class="text-sm text-muted-foreground" role="status">
-					{m.image_editor_export_resume_ready({
-						done: resumedPageCount,
-						total: exportPages.length
-					})}
-				</p>
-			{/if}
-
-			{#if (editor.document?.pages.length ?? 0) > 1 && !singleAttachment}
-				<div class="space-y-2 rounded-lg border p-3">
-					<label class="flex min-h-7 cursor-pointer items-center gap-2">
-						<Checkbox
-							checked={exportAllPages}
-							onCheckedChange={(checked) => {
-								exportAllPages = Boolean(checked);
-								if (exportAllPages) excludedPageIDs = [];
-							}}
-						/>
-						<span class="text-sm">
-							{exportAllPages && excludedPageIDs.length > 0
-								? m.image_editor_export_pages_subset({
-										count: exportPages.length,
-										total: editor.document?.pages.length ?? 0
-									})
-								: m.image_editor_export_all_pages({ count: editor.document?.pages.length ?? 0 })}
-						</span>
-					</label>
-					{#if exportAllPages && editor.document}
-						<div class="flex flex-wrap gap-1.5 pt-1">
-							{#each editor.document.pages as page, index (page.id)}
-								{@const included = !excludedPageIDs.includes(page.id)}
-								<button
-									type="button"
-									class="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs transition-colors {included
-										? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-										: 'border-border text-muted-foreground hover:bg-muted'}"
-									aria-pressed={included}
-									onclick={() => togglePageIncluded(page.id)}
+			<div class="min-w-0 space-y-4">
+				{#if !guestMode}
+					<div class="space-y-2">
+						<p id="image-editor-export-destination" class="text-sm font-medium">
+							{m.image_editor_export_destination()}
+						</p>
+						<RadioGroup.Root
+							bind:value={exportMode}
+							aria-labelledby="image-editor-export-destination"
+							class="grid gap-1.5"
+						>
+							{#if returnToken}
+								<label
+									class="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-50"
 								>
-									<span class="tabular-nums">{index + 1}</span>
-									{#if page.name && page.name !== `Page ${index + 1}`}
-										<span class="max-w-20 truncate">· {page.name}</span>
-									{/if}
-								</button>
-							{/each}
-						</div>
-					{/if}
-				</div>
-			{/if}
-
-			<div class="grid gap-3 sm:grid-cols-2">
-				<label class="grid gap-1.5 text-sm">
-					<span class="font-medium">{m.video_editor_export_container()}</span>
-					<AppSelect
-						value={exportFormat}
-						ariaLabel={m.video_editor_export_container()}
-						disabled={!editor.canEdit}
-						onValueChange={(value) => {
-							if (value === 'pdf') {
-								exportAsPdf = true;
-								// PDF pages embed still frames; a GIF render would embed the first animation frame.
-								if (editor.document?.export_defaults.format === 'gif') {
-									editor.mutate('Change export format', (document) => {
-										document.export_defaults.format = 'png';
-									});
-								}
-								loadExportResumeLedger();
-								return;
-							}
-							if (exportAsPdf) {
-								exportAsPdf = false;
-								loadExportResumeLedger();
-							}
-							editor.mutate('Change export format', (document) => {
-								document.export_defaults.format = value as 'png' | 'jpeg' | 'webp' | 'gif';
-							});
-						}}
-						options={[
-							{ value: 'png', label: 'PNG', hint: m.image_editor_format_png_hint() },
-							{ value: 'jpeg', label: 'JPEG', hint: m.image_editor_format_jpeg_hint() },
-							...(!(coverHandoff && exportMode === 'attach')
-								? [
-										{ value: 'webp', label: 'WebP', hint: m.image_editor_format_webp_hint() },
-										...(!singleAttachment
-											? [{ value: 'pdf', label: 'PDF', hint: m.image_editor_format_pdf_hint() }]
-											: []),
-										{
-											value: 'gif',
-											label: 'GIF',
-											disabled: !exportAnimates,
-											hint: exportAnimates
-												? m.image_editor_format_gif_hint()
-												: m.image_editor_animation_add_layer()
-										}
-									]
-								: [])
-						]}
-						class="h-10 w-full"
-					/>
-				</label>
-				{#if exportFormat !== 'gif'}
-					<div class="grid gap-1.5 text-sm">
-						<span class="font-medium">{m.common_scale()}</span>
-						<div
-							class="grid h-10 grid-cols-2 gap-1 rounded-md border bg-muted/30 p-1"
-							role="group"
-							aria-label={m.common_scale()}
-						>
-							{#each [1, 2] as scaleOption (scaleOption)}
-								<button
-									type="button"
-									class="rounded text-sm font-medium tabular-nums transition-colors {exportScale ===
-									scaleOption
-										? 'bg-background text-foreground shadow-xs'
-										: 'text-muted-foreground hover:text-foreground'}"
-									aria-pressed={exportScale === scaleOption}
-									onclick={() => {
-										exportScale = scaleOption as 1 | 2;
-										loadExportResumeLedger();
-									}}
-								>
-									{scaleOption}x
-								</button>
-							{/each}
-						</div>
-					</div>
-				{/if}
-				{#if exportFormat === 'jpeg' || exportFormat === 'webp' || exportFormat === 'pdf'}
-					<label class="grid gap-1.5 text-sm">
-						<span class="font-medium">
-							{m.image_editor_quality({
-								quality: formatPercent(editor.document?.export_defaults.quality ?? 0.92)
-							})}
-						</span>
-						<Slider
-							class="h-10"
-							min={0.5}
-							max={1}
-							step={0.01}
-							value={editor.document?.export_defaults.quality ?? 0.92}
-							disabled={!editor.canEdit}
-							ariaLabel={m.image_editor_quality({
-								quality: formatPercent(editor.document?.export_defaults.quality ?? 0.92)
-							})}
-							onValueChange={(quality) => {
-								if (!editor.document) return;
-								const nextQuality = Number(quality.toFixed(EXPORT_QUALITY_DECIMAL_PLACES));
-								const currentQuality = Number(
-									editor.document.export_defaults.quality.toFixed(EXPORT_QUALITY_DECIMAL_PLACES)
-								);
-								if (nextQuality === currentQuality) return;
-								editor.mutate(
-									'Change export quality',
-									(document) => {
-										document.export_defaults.quality = nextQuality;
-									},
-									'export-quality'
-								);
-							}}
-						/>
-					</label>
-				{/if}
-			</div>
-
-			{#if exportHasTransparency && !exportSupportsTransparency}
-				<InlineNotice tone="warning">
-					<div class="grid gap-2">
-						<p class="text-sm leading-relaxed">{m.image_editor_export_transparency_warning()}</p>
-						<ColorPicker
-							label={m.common_background_color()}
-							value={editor.document?.export_defaults.matte_color ?? '#ffffff'}
-							disabled={!editor.canEdit}
-							brandColors={editor.brandKit?.colors ?? []}
-							recentColors={editor.recentColors}
-							onChange={(matteColor) =>
-								editor.mutate(
-									'Change export matte color',
-									(document) => {
-										document.export_defaults.matte_color = matteColor;
-									},
-									'export-matte-color'
-								)}
-							onCommit={(color) => editor.rememberColor(color)}
-						/>
-					</div>
-				</InlineNotice>
-			{/if}
-
-			{#if !guestMode}
-				<div class="space-y-2">
-					<p id="image-editor-export-destination" class="text-sm font-medium">
-						{m.image_editor_export_destination()}
-					</p>
-					<RadioGroup.Root
-						bind:value={exportMode}
-						aria-labelledby="image-editor-export-destination"
-						class="grid gap-2 sm:grid-cols-3"
-					>
-						<label
-							class="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5"
-						>
-							<RadioGroup.Item value="download" aria-label={m.common_download()} />
-							<span class="text-sm font-medium">{m.common_download()}</span>
-						</label>
-						<label
-							class="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-50"
-						>
-							<RadioGroup.Item
-								value="media"
-								disabled={!editor.canEdit}
-								aria-label={m.common_media()}
-							/>
-							<span class="text-sm font-medium">{m.common_media()}</span>
-						</label>
-						<label
-							class="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-50"
-						>
-							<RadioGroup.Item
-								value="post"
-								disabled={!editor.canEdit}
-								aria-label={m.common_new_post()}
-							/>
-							<span class="text-sm font-medium">{m.common_new_post()}</span>
-						</label>
-						{#if returnToken}
+									<RadioGroup.Item
+										value="attach"
+										disabled={!editor.canEdit}
+										aria-label={attachLabel}
+									/>
+									<span class="text-sm font-medium">{attachLabel}</span>
+								</label>
+							{/if}
 							<label
-								class="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-50 sm:col-span-3"
+								class="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5"
+							>
+								<RadioGroup.Item value="download" aria-label={m.common_download()} />
+								<span class="text-sm font-medium">{m.common_download()}</span>
+							</label>
+							<label
+								class="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-50"
 							>
 								<RadioGroup.Item
-									value="attach"
+									value="media"
 									disabled={!editor.canEdit}
-									aria-label={attachLabel}
+									aria-label={m.common_media()}
 								/>
-								<span class="text-sm font-medium">{attachLabel}</span>
+								<span class="text-sm font-medium">{m.common_media()}</span>
 							</label>
+							<label
+								class="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-50"
+							>
+								<RadioGroup.Item
+									value="post"
+									disabled={!editor.canEdit}
+									aria-label={m.common_new_post()}
+								/>
+								<span class="text-sm font-medium">{m.common_new_post()}</span>
+							</label>
+						</RadioGroup.Root>
+					</div>
+				{/if}
+				{#if exportBudget && !exportBudget.allowed}
+					<InlineNotice tone="error" message={m.image_editor_export_budget_exceeded()} />
+				{/if}
+				{#if resumedPageCount > 0 && !exportBusy && exportMode !== 'download'}
+					<p class="text-sm text-muted-foreground" role="status">
+						{m.image_editor_export_resume_ready({
+							done: resumedPageCount,
+							total: exportPages.length
+						})}
+					</p>
+				{/if}
+
+				{#if (editor.document?.pages.length ?? 0) > 1 && !singleAttachment}
+					<div class="space-y-2 rounded-lg border p-3">
+						<label class="flex min-h-7 cursor-pointer items-center gap-2">
+							<Checkbox
+								checked={exportAllPages}
+								onCheckedChange={(checked) => {
+									exportAllPages = Boolean(checked);
+									if (exportAllPages) excludedPageIDs = [];
+								}}
+							/>
+							<span class="text-sm">
+								{exportAllPages && excludedPageIDs.length > 0
+									? m.image_editor_export_pages_subset({
+											count: exportPages.length,
+											total: editor.document?.pages.length ?? 0
+										})
+									: m.image_editor_export_all_pages({ count: editor.document?.pages.length ?? 0 })}
+							</span>
+						</label>
+						{#if exportAllPages && editor.document}
+							<div class="flex flex-wrap gap-1.5 pt-1">
+								{#each editor.document.pages as page, index (page.id)}
+									{@const included = !excludedPageIDs.includes(page.id)}
+									<button
+										type="button"
+										class="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs transition-colors {included
+											? 'border-primary/40 bg-primary/10 font-medium text-foreground'
+											: 'border-border text-muted-foreground hover:bg-muted'}"
+										aria-pressed={included}
+										onclick={() => togglePageIncluded(page.id)}
+									>
+										<span class="tabular-nums">{index + 1}</span>
+										{#if page.name && page.name !== `Page ${index + 1}`}
+											<span class="max-w-20 truncate">· {page.name}</span>
+										{/if}
+									</button>
+								{/each}
+							</div>
 						{/if}
-					</RadioGroup.Root>
+					</div>
+				{/if}
+
+				<div class="grid gap-3">
+					<label class="grid gap-1.5 text-sm">
+						<span class="font-medium">{m.video_editor_export_container()}</span>
+						<AppSelect
+							value={exportFormat}
+							ariaLabel={m.video_editor_export_container()}
+							disabled={!editor.canEdit}
+							onValueChange={(value) => {
+								if (value === 'pdf') {
+									exportAsPdf = true;
+									// PDF pages embed still frames; a GIF render would embed the first animation frame.
+									if (editor.document?.export_defaults.format === 'gif') {
+										editor.mutate('Change export format', (document) => {
+											document.export_defaults.format = 'png';
+										});
+									}
+									loadExportResumeLedger();
+									return;
+								}
+								if (exportAsPdf) {
+									exportAsPdf = false;
+									loadExportResumeLedger();
+								}
+								editor.mutate('Change export format', (document) => {
+									document.export_defaults.format = value as 'png' | 'jpeg' | 'webp' | 'gif';
+								});
+							}}
+							options={[
+								{ value: 'png', label: 'PNG', hint: m.image_editor_format_png_hint() },
+								{ value: 'jpeg', label: 'JPEG', hint: m.image_editor_format_jpeg_hint() },
+								...(!(coverHandoff && exportMode === 'attach')
+									? [
+											{ value: 'webp', label: 'WebP', hint: m.image_editor_format_webp_hint() },
+											...(!singleAttachment
+												? [{ value: 'pdf', label: 'PDF', hint: m.image_editor_format_pdf_hint() }]
+												: []),
+											{
+												value: 'gif',
+												label: 'GIF',
+												disabled: !exportAnimates,
+												hint: exportAnimates
+													? m.image_editor_format_gif_hint()
+													: m.image_editor_animation_add_layer()
+											}
+										]
+									: [])
+							]}
+							class="h-10 w-full"
+						/>
+					</label>
+					{#if exportFormat !== 'gif'}
+						<div class="grid gap-1.5 text-sm">
+							<span class="font-medium">{m.common_scale()}</span>
+							<div
+								{@attach segments}
+								class="segments grid h-10 grid-cols-2 gap-1 rounded-md bg-muted p-1 [@media(pointer:coarse)]:h-auto"
+								role="group"
+								aria-label={m.common_scale()}
+							>
+								{#each [1, 2] as scaleOption (scaleOption)}
+									<button
+										type="button"
+										class="rounded text-sm font-medium tabular-nums transition-colors {exportScale ===
+										scaleOption
+											? 'text-foreground'
+											: 'text-muted-foreground hover:text-foreground'}"
+										aria-pressed={exportScale === scaleOption}
+										onclick={() => {
+											exportScale = scaleOption as 1 | 2;
+											loadExportResumeLedger();
+										}}
+									>
+										{scaleOption}x
+									</button>
+								{/each}
+							</div>
+						</div>
+					{/if}
+					{#if exportFormat === 'jpeg' || exportFormat === 'webp' || exportFormat === 'pdf'}
+						<label class="grid gap-1.5 text-sm">
+							<span class="font-medium">
+								{m.image_editor_quality({
+									quality: formatPercent(editor.document?.export_defaults.quality ?? 0.92)
+								})}
+							</span>
+							<Slider
+								class="h-10"
+								min={0.5}
+								max={1}
+								step={0.01}
+								value={editor.document?.export_defaults.quality ?? 0.92}
+								disabled={!editor.canEdit}
+								ariaLabel={m.image_editor_quality({
+									quality: formatPercent(editor.document?.export_defaults.quality ?? 0.92)
+								})}
+								onValueChange={(quality) => {
+									if (!editor.document) return;
+									const nextQuality = Number(quality.toFixed(EXPORT_QUALITY_DECIMAL_PLACES));
+									const currentQuality = Number(
+										editor.document.export_defaults.quality.toFixed(EXPORT_QUALITY_DECIMAL_PLACES)
+									);
+									if (nextQuality === currentQuality) return;
+									editor.mutate(
+										'Change export quality',
+										(document) => {
+											document.export_defaults.quality = nextQuality;
+										},
+										'export-quality'
+									);
+								}}
+							/>
+						</label>
+					{/if}
 				</div>
-			{/if}
-			{#if exportError}
-				<p class="rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">
-					{exportError}
-				</p>
-			{/if}
+
+				{#if exportHasTransparency && !exportSupportsTransparency}
+					<InlineNotice tone="warning">
+						<div class="grid gap-2">
+							<p class="text-sm leading-relaxed">{m.image_editor_export_transparency_warning()}</p>
+							<ColorPicker
+								label={m.common_background_color()}
+								value={editor.document?.export_defaults.matte_color ?? '#ffffff'}
+								disabled={!editor.canEdit}
+								brandColors={editor.brandKit?.colors ?? []}
+								recentColors={editor.recentColors}
+								onChange={(matteColor) =>
+									editor.mutate(
+										'Change export matte color',
+										(document) => {
+											document.export_defaults.matte_color = matteColor;
+										},
+										'export-matte-color'
+									)}
+								onCommit={(color) => editor.rememberColor(color)}
+							/>
+						</div>
+					</InlineNotice>
+				{/if}
+
+				{#if exportError}
+					<p class="rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">
+						{exportError}
+					</p>
+				{/if}
+			</div>
 		</div>
-		<Dialog.Footer class="shrink-0 border-t pt-3 sm:items-center">
+		<Dialog.Footer class="shrink-0 border-t pt-3">
 			{#if exportStatus}
 				<p class="text-sm text-muted-foreground tabular-nums sm:me-auto" aria-live="polite">
 					{exportStatus}
 				</p>
 			{/if}
-			<Button variant="ghost" onclick={() => (exportBusy ? cancelExport() : (open = false))}>
+			<Button variant="outline" onclick={() => (exportBusy ? cancelExport() : (open = false))}>
 				{m.common_cancel()}
 			</Button>
 			<Button
@@ -1033,7 +1048,6 @@
 	<AppToast
 		message={m.image_editor_export_downloaded()}
 		tone="success"
-		dismissLabel={m.common_dismiss()}
 		onDismiss={() => (toastVisible = false)}
 		actionLabel={guestMode ? m.common_save_to_openpost() : undefined}
 		onAction={guestMode ? onsaveguest : undefined}

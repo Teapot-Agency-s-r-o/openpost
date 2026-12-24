@@ -1,10 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BufferTarget, Mp4OutputFormat, Output, VideoSample, VideoSampleSource } from 'mediabunny';
+import {
+	ALL_FORMATS,
+	BlobSource,
+	BufferTarget,
+	Input,
+	Mp4OutputFormat,
+	Output,
+	VideoSample,
+	VideoSampleSink,
+	VideoSampleSource
+} from 'mediabunny';
 import { renderMultiTrackVideoArtifact, TimelineFrameRenderer } from './render-export';
 import { ResilientVideoFrameDecoder } from './render-video-decoder';
 import { mediaPool } from './pool.svelte';
 import type { Project } from '../project/types';
 import { ItemRasterizer } from './item-rasterizer';
+import { PlanarCanvasReader } from './planar-canvas-reader';
+import { VIDEO_COLOR_SPACE, type PicturePatch } from './planar-picture';
+import {
+	untouchedVideoFrame,
+	VideoPictureComposer,
+	type PictureLayer
+} from './video-picture-composer';
 
 const FPS = 30;
 const FRAME_COUNT = 60;
@@ -293,12 +310,12 @@ describe('timeline rendering', () => {
 			// first clip. The renderer must release the inactive decoder before its own
 			// dispose, while the still-active source keeps rendering real frames.
 			const disposesBeforeRelease = dispose.mock.calls.length;
-			const closesBeforeRelease = close.mock.calls.length;
 			await renderer.render(32);
 			await vi.waitFor(() =>
 				expect(dispose.mock.calls.length).toBeGreaterThan(disposesBeforeRelease)
 			);
-			await vi.waitFor(() => expect(close.mock.calls.length).toBeGreaterThan(closesBeforeRelease));
+			// Possibly before the release: a decoder closes itself after the last frame of its clip.
+			await vi.waitFor(() => expect(close).toHaveBeenCalled());
 			const activeFrame = (await renderer.render(33)).getContext('2d')!;
 			expect(Math.abs(activeFrame.getImageData(8, 32, 1, 1).data[0]! - 33 * 4)).toBeLessThan(5);
 			renderer.dispose();
@@ -447,6 +464,340 @@ describe('timeline rendering', () => {
 	);
 });
 
+type AnyIterable<Value> = Iterable<Value> | AsyncIterable<Value>;
+
+const SIZE = 64;
+
+/** Camera-like video: the brightness names the frame and the chroma is a fixed blue. */
+function cameraFrame(frame: number): VideoFrame {
+	const data = new Uint8Array((SIZE * SIZE * 3) / 2)
+		.fill(150, SIZE * SIZE)
+		.fill(110, (SIZE * SIZE * 5) / 4);
+	for (let y = 0; y < SIZE; y++) data.fill(60 + frame * 2 + (y >> 3), y * SIZE, (y + 1) * SIZE);
+	return new VideoFrame(data, {
+		format: 'I420',
+		codedWidth: SIZE,
+		codedHeight: SIZE,
+		timestamp: 0,
+		colorSpace: VIDEO_COLOR_SPACE
+	});
+}
+
+async function cameraVideo(): Promise<Blob> {
+	const target = new BufferTarget();
+	const output = new Output({ format: new Mp4OutputFormat(), target });
+	const source = new VideoSampleSource({ codec: 'avc', bitrate: 2_000_000, keyFrameInterval: 2 });
+	output.addVideoTrack(source, { frameRate: FPS });
+	await output.start();
+	for (let frame = 0; frame < FRAME_COUNT; frame++) {
+		const sample = new VideoSample(cameraFrame(frame), {
+			timestamp: frame / FPS,
+			duration: 1 / FPS
+		});
+		await source.add(sample);
+		sample.close();
+	}
+	source.close();
+	await output.finalize();
+	return new Blob([target.buffer!], { type: 'video/mp4' });
+}
+
+async function planesOf(frame: VideoFrame): Promise<Uint8Array> {
+	const planes = new Uint8Array(frame.allocationSize());
+	await frame.copyTo(planes);
+	return planes;
+}
+
+async function decodedFrames(blob: Blob): Promise<VideoFrame[]> {
+	const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+	const frames: VideoFrame[] = [];
+	for await (const sample of new VideoSampleSink((await input.getPrimaryVideoTrack())!).samples()) {
+		frames.push(sample.toVideoFrame());
+		sample.close();
+	}
+	input.dispose();
+	return frames;
+}
+
+describe('pictures for a software encoder', () => {
+	async function withCamera(
+		test: (project: Project, source: VideoFrame[]) => Promise<void>
+	): Promise<void> {
+		const blob = await cameraVideo();
+		const source = await decodedFrames(blob);
+		const url = URL.createObjectURL(blob);
+		mediaPool.upsert(
+			{
+				id: 'source',
+				storageType: 'cloud',
+				remoteUrl: url,
+				fileName: 'source.mp4',
+				fileSize: blob.size,
+				mimeType: blob.type,
+				duration: 2,
+				width: SIZE,
+				height: SIZE,
+				fps: FPS,
+				codec: 'avc',
+				bitrate: 1_000_000,
+				tags: []
+			},
+			'ready'
+		);
+		try {
+			await test(sourceProject(), source);
+		} finally {
+			for (const frame of source) frame.close();
+			URL.revokeObjectURL(url);
+		}
+	}
+
+	it('passes a full-frame clip on with exactly its decoded pixels', async () => {
+		await withCamera(async (project, source) => {
+			const renderer = new TimelineFrameRenderer(project);
+			try {
+				for (const frame of [0, 1, 2, 30, 59]) {
+					const picture = await renderer.renderPicture(frame);
+					expect(picture.colorSpace.toJSON()).toEqual(VIDEO_COLOR_SPACE);
+					expect(await planesOf(picture)).toEqual(await planesOf(source[frame]!));
+					picture.close();
+				}
+			} finally {
+				renderer.dispose();
+			}
+		});
+	});
+
+	it('draws two clips of one recording that are a fraction of a microsecond apart', async () => {
+		await withCamera(async (project) => {
+			const { items, tracks } = project.timeline!;
+			tracks.unshift({ ...tracks[0]!, id: 'above', order: -1 });
+			items.push({
+				...items[0]!,
+				id: 'copy',
+				trackId: 'above',
+				sourceStart: 0.4e-6 * FPS,
+				transform: { width: 32, height: 32 }
+			});
+			const renderer = new TimelineFrameRenderer(project);
+			try {
+				for (let frame = 2; frame < 6; frame++) await renderer.render(frame);
+			} finally {
+				renderer.dispose();
+			}
+		});
+	});
+
+	it('changes only the pixels under a cover, and follows it when it changes', async () => {
+		await withCamera(async (project, source) => {
+			project.timeline!.tracks.push({ ...project.timeline!.tracks[0]!, id: 'top', order: -1 });
+			const box = { type: 'shape', trackId: 'top', label: 'Box', shapeType: 'rectangle' } as const;
+			const transform = { x: -16, y: 8, width: 16, height: 16 };
+			project.timeline!.items.push(
+				{ ...box, id: 'red', from: 0, durationInFrames: 10, fillColor: '#ff0000', transform },
+				{ ...box, id: 'blue', from: 10, durationInFrames: 10, fillColor: '#0000ff', transform }
+			);
+			const renderer = new TimelineFrameRenderer(project);
+			try {
+				for (const [frame, luma] of [
+					[8, 63],
+					[9, 63],
+					[10, 32],
+					[20, null]
+				] as const) {
+					const picture = await renderer.renderPicture(frame);
+					const actual = await planesOf(picture);
+					const expected = await planesOf(source[frame]!);
+					picture.close();
+					const inside = (x: number, y: number) =>
+						luma !== null && x >= 8 && x < 24 && y >= 32 && y < 48;
+					for (let y = 0; y < SIZE; y++)
+						for (let x = 0; x < SIZE; x++) {
+							const value = actual[y * SIZE + x]!;
+							if (!inside(x, y)) {
+								if (value !== expected[y * SIZE + x]) expect.fail(`Pixel ${x},${y} of ${frame}`);
+							} else if (Math.abs(value - luma!) > 1)
+								expect.fail(`Cover ${x},${y} of ${frame} is ${value}`);
+						}
+				}
+			} finally {
+				renderer.dispose();
+			}
+			expect(source).toHaveLength(FRAME_COUNT);
+		});
+	});
+
+	it.each(['disc', 'ring', 'numbers'] as const)(
+		'follows a %s timer exactly while it paints only what changes',
+		async (style) => {
+			const project = sourceProject();
+			project.metadata = { ...project.metadata, width: 480, height: 400 };
+			project.timeline!.tracks.push({ ...project.timeline!.tracks[0]!, id: 'top', order: -1 });
+			project.timeline!.items.push({
+				id: 'timer',
+				type: 'text',
+				trackId: 'top',
+				label: 'Timer',
+				from: 0,
+				durationInFrames: 90,
+				text: '',
+				fontFamily: 'sans-serif',
+				fontSize: 60,
+				color: '#4b4c4e',
+				timer: { style, direction: 'down', format: 'seconds' },
+				// An odd corner, so its pixels do not line up with the chroma samples.
+				transform: { x: -41, y: 21, width: 200, height: 200 }
+			});
+			const renderer = new TimelineFrameRenderer(project);
+			const seen = new Set<PicturePatch>();
+			let last: PicturePatch[] = [];
+			try {
+				for (let frame = 0; frame < 45; frame++) {
+					const patches = (await renderer.coverPatches(frame, 'clip'))!;
+					expect(patches).toHaveLength(1);
+					seen.add(patches[0]!);
+					renderer.recyclePatches(last);
+					last = patches;
+					if (frame % 11 !== 0 && frame !== 1) continue;
+					const fresh = new TimelineFrameRenderer(project);
+					const [expected] = (await fresh.coverPatches(frame, 'clip'))!;
+					fresh.dispose();
+					expect(patches[0], `frame ${frame}`).toEqual(expected);
+				}
+			} finally {
+				renderer.dispose();
+			}
+			// The digits change after a second; the disc's knob and the ring move in every frame.
+			expect(seen.size).toBe(style === 'numbers' ? 2 : 45);
+		}
+	);
+
+	it('keeps colour and timing the same where drawn and untouched frames meet', async () => {
+		await withCamera(async (project, source) => {
+			const [clip] = project.timeline!.items;
+			project.timeline!.items = [
+				{ ...clip!, id: 'before', durationInFrames: 20 },
+				{
+					...clip!,
+					id: 'larger',
+					from: 20,
+					durationInFrames: 20,
+					sourceStart: 20,
+					transform: { width: 80, height: 80 }
+				},
+				{ ...clip!, id: 'after', from: 40, durationInFrames: 20, sourceStart: 40 }
+			];
+			const { blob } = await renderMultiTrackVideoArtifact(project, {
+				format: 'mp4',
+				codec: 'avc'
+			});
+			const frames = await decodedFrames(blob);
+			try {
+				expect(frames).toHaveLength(FRAME_COUNT);
+				const canvas = new OffscreenCanvas(SIZE, SIZE);
+				const context = canvas.getContext('2d', { willReadFrequently: true })!;
+				const center = (frame: VideoFrame): number[] => {
+					context.drawImage(frame, 0, 0);
+					return [...context.getImageData(32, 32, 1, 1).data.slice(0, 3)];
+				};
+				for (const frame of [0, 19, 20, 21, 39, 40, 59]) {
+					const expected = center(source[frame]!);
+					center(frames[frame]!).forEach((value, channel) =>
+						expect(Math.abs(value - expected[channel]!), `frame ${frame}`).toBeLessThanOrEqual(4)
+					);
+				}
+			} finally {
+				for (const frame of frames) frame.close();
+			}
+		});
+	});
+
+	it('converts a drawn canvas the same with and without WebGL', async () => {
+		// Not a multiple of four either way, so the packed bytes wrap inside a row.
+		const canvas = new OffscreenCanvas(54, 38);
+		const context = canvas.getContext('2d')!;
+		for (const [index, color] of ['#ff0000', '#00ff00', '#0000ff', '#ffffff'].entries()) {
+			context.fillStyle = color;
+			context.fillRect((index % 2) * 27, index < 2 ? 0 : 19, 27, 19);
+		}
+		const convert = async () => {
+			const composer = new VideoPictureComposer(canvas.width, canvas.height, () => {
+				throw new Error('Nothing to paint here');
+			});
+			const picture = composer.fromCanvas(canvas);
+			composer.dispose();
+			const planes = await planesOf(picture);
+			picture.close();
+			return planes;
+		};
+		const create = vi.spyOn(PlanarCanvasReader, 'create');
+		const withGpu = await convert();
+		expect(create.mock.results[0]!.value).toBeInstanceOf(PlanarCanvasReader);
+		create.mockReturnValue(null);
+		const withoutGpu = await convert();
+		// Studio luma of red, green, blue and white.
+		for (const [x, y, luma] of [
+			[4, 4, 63],
+			[50, 4, 173],
+			[4, 34, 32],
+			[50, 34, 235]
+		] as const)
+			expect(Math.abs(withoutGpu[y * canvas.width + x]! - luma)).toBeLessThanOrEqual(1);
+		expect(withGpu).toHaveLength(withoutGpu.length);
+		const difference = withGpu.reduce(
+			(most, value, index) => Math.max(most, Math.abs(value - withoutGpu[index]!)),
+			0
+		);
+		expect(difference).toBeLessThanOrEqual(1);
+	});
+
+	it('draws a clip as soon as anything about it needs drawing', () => {
+		const frame = cameraFrame(0);
+		const fullRange = new VideoFrame(new Uint8Array((SIZE * SIZE * 3) / 2), {
+			format: 'I420',
+			codedWidth: SIZE,
+			codedHeight: SIZE,
+			timestamp: 0,
+			colorSpace: { ...VIDEO_COLOR_SPACE, fullRange: true }
+		});
+		const item = sourceProject().timeline!.items[0]!;
+		const layer = (change: Partial<PictureLayer['item']> = {}, source = frame): PictureLayer => ({
+			item: { ...item, ...change },
+			source: { source, width: SIZE, height: SIZE },
+			alpha: 1
+		});
+		const untouched = (candidate: PictureLayer) => untouchedVideoFrame(candidate, SIZE, SIZE);
+		try {
+			expect(untouched(layer())).toBe(frame);
+			expect(untouched(layer({ transform: { x: 0, y: 0, width: SIZE, height: SIZE } }))).toBe(
+				frame
+			);
+			const effect = { id: 'e', type: 'gpu', effectId: 'gpu-grayscale', params: {} } as const;
+			expect(untouched(layer({ effects: [{ ...effect, enabled: false }] }))).toBe(frame);
+
+			expect(untouched(layer({ effects: [{ ...effect, enabled: true }] }))).toBeNull();
+			for (const transform of [
+				{ x: 1 },
+				{ width: SIZE + 2, height: SIZE + 2 },
+				{ rotation: 1 },
+				{ flipHorizontal: true },
+				{ scaleX: 1.1 },
+				{ cornerRadius: 4 }
+			])
+				expect(untouched(layer({ transform })), JSON.stringify(transform)).toBeNull();
+			expect(untouched(layer({ crop: { left: 0.1, right: 0, top: 0, bottom: 0 } }))).toBeNull();
+			expect(untouched(layer({ blendMode: 'multiply' }))).toBeNull();
+			expect(untouched({ ...layer(), alpha: 0.99 })).toBeNull();
+			expect(untouched({ ...layer(), masks: [item] })).toBeNull();
+			expect(untouched(layer({}, fullRange))).toBeNull();
+			expect(untouchedVideoFrame(layer(), SIZE * 2, SIZE * 2)).toBeNull();
+		} finally {
+			frame.close();
+			fullRange.close();
+		}
+	});
+});
+
 function sampleAt(timestamp: number, size = 2): VideoSample {
 	const canvas = new OffscreenCanvas(size, size);
 	canvas.getContext('2d')!.fillRect(0, 0, size, size);
@@ -457,13 +808,16 @@ describe('ResilientVideoFrameDecoder', () => {
 	it('retries WebCodecs decoding failures with software decoding', async () => {
 		const preferences: string[] = [];
 		const sample = sampleAt(0, 1);
+		const samplesAtTimestamps = vi.fn();
 		const hardwareSink = {
+			samplesAtTimestamps,
 			samples: vi.fn(async function* () {
 				await Promise.reject(new Error('Decoding error'));
 				yield sample;
 			})
 		};
 		const softwareSink = {
+			samplesAtTimestamps,
 			samples: vi.fn(async function* () {
 				yield sample;
 			})
@@ -472,14 +826,13 @@ describe('ResilientVideoFrameDecoder', () => {
 		const decoder = new ResilientVideoFrameDecoder(
 			(hardwareAcceleration) => {
 				preferences.push(hardwareAcceleration);
-				const sink = hardwareAcceleration === 'prefer-software' ? softwareSink : hardwareSink;
-				return { ...sink, samplesAtTimestamps: sink.samples };
+				return hardwareAcceleration === 'prefer-software' ? softwareSink : hardwareSink;
 			},
 			{ width: 1, height: 1 }
 		);
 
 		try {
-			const rendered = await decoder.getFrame(0);
+			const rendered = await decoder.getFrame(0, () => [1]);
 			expect(rendered?.source.displayWidth).toBe(1);
 			expect(await decoder.getFrame(1)).toBe(rendered);
 			expect(preferences).toEqual(['no-preference', 'prefer-software']);
@@ -513,11 +866,7 @@ describe('ResilientVideoFrameDecoder', () => {
 			}),
 			{ width: 2, height: 2, reverse: true }
 		);
-		const upcoming = (function* () {
-			yield 0.5;
-			yield 0.25;
-			yield 0;
-		})();
+		const upcoming = () => [0.5, 0.25, 0];
 		try {
 			const first = await decoder.getFrame(0.75, upcoming);
 			expect(first?.timestamp).toBe(0.75);
@@ -535,32 +884,60 @@ describe('ResilientVideoFrameDecoder', () => {
 		}
 	});
 
+	/** Two seconds with a frame every quarter, and the ones that were decoded. */
+	function quarterSink() {
+		const decoded: VideoSample[] = [];
+		const samples = vi.fn(async function* (start = 0, end = Infinity) {
+			for (let at = Math.floor(start * 4) / 4; at < Math.min(end, 2); at += 0.25) {
+				const sample = sampleAt(at);
+				decoded.push(sample);
+				yield sample;
+			}
+		});
+		return { decoded, samples, samplesAtTimestamps: vi.fn() };
+	}
+
 	it('closes skipped and replaced samples while retaining the final frame until disposal', async () => {
-		const samples = [0, 0.25, 0.5].map((timestamp) => sampleAt(timestamp));
-		const decoder = new ResilientVideoFrameDecoder(
-			() => ({
-				samplesAtTimestamps: vi.fn(),
-				samples: async function* () {
-					yield* samples;
-				}
-			}),
-			{ width: 2, height: 2 }
-		);
+		const sink = quarterSink();
+		const decoder = new ResilientVideoFrameDecoder(() => sink, { width: 2, height: 2 });
 		try {
-			const first = (await decoder.getFrame(0))!;
+			const first = (await decoder.getFrame(0, () => [0.25, 0.5, 0.6]))!;
 			expect(first.source.displayWidth).toBe(2);
 			const last = (await decoder.getFrame(0.5))!;
 			expect(first.source.displayWidth).toBe(0);
-			for (const skipped of samples.slice(0, 2))
+			for (const skipped of sink.decoded.slice(0, 2))
 				expect(() => skipped.toVideoFrame()).toThrow(/closed/i);
 			expect(await decoder.getFrame(0.6)).toBe(last);
 			expect(last.source.displayWidth).toBe(2);
+			expect(sink.samples).toHaveBeenCalledOnce();
 			decoder.dispose();
 			expect(last.source.displayWidth).toBe(0);
-			expect(() => samples[2]!.toVideoFrame()).toThrow(/closed/i);
+			for (const sample of sink.decoded) expect(() => sample.toVideoFrame()).toThrow(/closed/i);
 		} finally {
 			decoder.dispose();
-			for (const sample of samples) sample.close();
+			for (const sample of sink.decoded) sample.close();
+		}
+	});
+
+	it('decodes no more than was announced, and starts again for later and earlier times', async () => {
+		const sink = quarterSink();
+		const decoder = new ResilientVideoFrameDecoder(() => sink, { width: 2, height: 2 });
+		try {
+			const read = async (timestamp: number, upcoming: number[] = []) =>
+				(await decoder.getFrame(timestamp, () => upcoming))?.timestamp;
+			expect(await read(0, [0.25, 0.5])).toBe(0);
+			expect(await read(0.25)).toBe(0.25);
+			expect(await read(0.5)).toBe(0.5);
+			expect(sink.decoded.map(({ timestamp }) => timestamp)).toEqual([0, 0.25, 0.5]);
+			expect(await read(0.75, [1, 1.25])).toBe(0.75);
+			expect(await read(1.1)).toBe(1);
+			expect(await read(0.25)).toBe(0.25);
+			// The last frame stays after the end.
+			expect(await read(1.9, [2.1, 2.5])).toBe(1.75);
+			expect(await read(2.5)).toBe(1.75);
+		} finally {
+			decoder.dispose();
+			for (const sample of sink.decoded) sample.close();
 		}
 	});
 });

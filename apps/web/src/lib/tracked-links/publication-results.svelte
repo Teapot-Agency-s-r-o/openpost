@@ -1,4 +1,4 @@
-<!-- Network activity and tracked clicks for one published post. -->
+<!-- Tracked clicks for one published post. -->
 <script lang="ts">
 	import { createQuery } from '@tanstack/svelte-query';
 	import { Badge } from '@openpost/ui/components/badge';
@@ -12,6 +12,8 @@
 	import ClickReport from './click-report.svelte';
 	import { linkReportQuery, type TrackedLinkPlacement } from '#lib/query/tracked-links.ts';
 	import { formatClicks, shortLabel } from './format.ts';
+	import type { ReportDays } from './report-labels.ts';
+	import { NO_VALUE } from '#lib/format-number.ts';
 
 	interface Props {
 		workspaceId: string;
@@ -34,7 +36,7 @@
 	}: Props = $props();
 
 	const uid = $props.id();
-	let days = $state(30);
+	let days = $state<ReportDays>(30);
 	const query = createQuery(() => ({
 		...linkReportQuery(workspaceId, { publication_id: publicationId, days }),
 		placeholderData: (previous) => previous
@@ -46,15 +48,6 @@
 	const attributable = $derived(
 		Boolean(report?.has_attributable_links) || placements.some((placement) => !placement.shared)
 	);
-	const network = $derived(report?.network ?? []);
-	const hasNetworkMetrics = $derived(
-		network.some(
-			(item) =>
-				item.impressions !== undefined || item.likes !== undefined || item.clicks !== undefined
-		)
-	);
-	const metric = (value: number | undefined) => (value === undefined ? '-' : formatClicks(value));
-
 	function destination(placement: { account_id: string; platform: string }) {
 		return accountLabel(placement.account_id) || getPlatformName(placement.platform);
 	}
@@ -63,40 +56,6 @@
 		return link ? shortLabel(link) : '';
 	}
 </script>
-
-{#if network.length && hasNetworkMetrics}
-	<section aria-labelledby={`${uid}-network`}>
-		<SectionHeading id={`${uid}-network`} class="mb-2">{m.links_network_stats()}</SectionHeading>
-		<table class="w-full text-sm">
-			<thead class="text-muted-foreground">
-				<tr class="border-b">
-					<th scope="col" class="py-2 text-start font-normal">{m.common_account()}</th>
-					<th scope="col" class="py-2 ps-2 text-end font-normal">{m.analytics_impressions()}</th>
-					<th scope="col" class="py-2 ps-2 text-end font-normal">{m.analytics_likes()}</th>
-					<th scope="col" class="py-2 ps-2 text-end font-normal">{m.common_clicks()}</th>
-				</tr>
-			</thead>
-			<tbody class="divide-y">
-				{#each network as item, index (`${item.account_id}:${index}`)}
-					<tr>
-						<th scope="row" class="max-w-0 py-2.5 text-start font-normal">
-							<span class="flex min-w-0 items-center gap-2">
-								<PlatformIcon platform={item.platform} class="size-4 shrink-0" />
-								<span class="truncate">{destination(item)}</span>
-							</span>
-						</th>
-						<td class="w-24 py-2.5 ps-2 text-end tabular-nums">{metric(item.impressions)}</td>
-						<td class="w-16 py-2.5 ps-2 text-end tabular-nums">{metric(item.likes)}</td>
-						<td class="w-16 py-2.5 ps-2 text-end tabular-nums">{metric(item.clicks)}</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
-		{#if attributable && network.some((item) => item.clicks !== undefined)}
-			<p class="mt-2 text-sm text-muted-foreground">{m.links_click_counts()}</p>
-		{/if}
-	</section>
-{/if}
 
 {#if placements.length || (hasLinks && !report && (query.isPending || query.isError))}
 	<ClickReport
@@ -108,6 +67,9 @@
 		filename={`post-${publicationId}`}
 		attributable={attributable || !report}
 	/>
+	{#if attributable && report?.network.some((item) => item.clicks !== undefined)}
+		<p class="text-sm text-muted-foreground">{m.links_click_counts()}</p>
+	{/if}
 	{#if placements.length}
 		<section aria-labelledby={`${uid}-placements`}>
 			<SectionHeading id={`${uid}-placements`} class="mb-2"
@@ -134,7 +96,7 @@
 							{:else}
 								<span class="text-sm font-medium tabular-nums"
 									>{report?.partial && placement.clicks === 0
-										? '-'
+										? NO_VALUE
 										: formatClicks(placement.clicks)}</span
 								>
 							{/if}

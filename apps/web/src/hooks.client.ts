@@ -4,9 +4,11 @@ import { captureXMessagingCallback } from '#lib/auth/x-messaging.ts';
 
 import { installMaintainerDiagnosticsCapture } from '#lib/diagnostics-report.ts';
 import { installCryptoRandomUUID } from '#lib/crypto-random-uuid.ts';
+import { hasStartWriting } from '#lib/start-writing.ts';
 import { configureProfiling } from '#lib/performance/profiling.ts';
 import { getLocale, getTextDirection } from '#lib/paraglide/runtime.js';
 import { m } from '#lib/paraglide/messages.js';
+import { loadLanguage } from 'virtual:openpost-language';
 import {
 	captureClientException,
 	chunkFailureDiagnostics,
@@ -22,7 +24,8 @@ function createAppChunkRecovery() {
 		// unsaved changes, chunk failures fall back to the error boundary's
 		// explicit retry instead of an automatic reload.
 		canAutoReload: () =>
-			typeof document === 'undefined' || document.documentElement.dataset.unsavedChanges !== '1',
+			typeof document === 'undefined' ||
+			(document.documentElement.dataset.unsavedChanges !== '1' && !hasStartWriting()),
 		scheduleReload: (delayMs) => {
 			window.setTimeout(() => {
 				const doReload = () => window.location.reload();
@@ -118,6 +121,8 @@ async function init() {
 	// never message text, and only when the instance switch is on and no
 	// browser privacy signal refuses.
 	installMaintainerDiagnosticsCapture();
+	// Nothing renders before this, so no page appears in English first.
+	await loadLanguage(locale);
 	if (import.meta.env.DEV && new URLSearchParams(location.search).get('renderScan') === '1') {
 		void import('#lib/performance/render-scan.ts');
 	}

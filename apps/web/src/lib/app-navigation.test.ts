@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+	appEntryPath,
 	confinedApproverRedirect,
 	isConfinedApprover,
 	isMoreNavigationRoute,
 	isNavigationItemActive,
 	isNavigationItemAvailable,
-	overviewNavigation,
+	otherNavigation,
 	primaryNavigation
 } from './app-navigation.ts';
 
@@ -43,17 +44,33 @@ function availableIDs(workspace: typeof admin) {
 
 const everythingButReview = [
 	'new',
+	'today',
 	'publications',
 	'communications',
 	'analytics',
 	'links',
-	'ideate',
+	'ideas',
 	'studio',
 	'media',
 	'workflows',
 	'accounts',
 	'settings'
 ];
+
+describe('where the app opens', () => {
+	it('opens away from the composer on Today unless someone chose Posts', () => {
+		expect(appEntryPath(admin, 'today')).toBe('/today');
+		expect(appEntryPath(viewer, 'today')).toBe('/today');
+		expect(appEntryPath(viewer, 'compose')).toBe('/today');
+		expect(appEntryPath(admin, 'posts')).toBe('/publications');
+	});
+
+	it('opens on Review for someone who approves', () => {
+		expect(appEntryPath(approver, 'today')).toBe('/review');
+		expect(appEntryPath(approver, 'compose')).toBe('/review');
+		expect(appEntryPath(confinedApprover, 'posts')).toBe('/review');
+	});
+});
 
 describe('review-only approver access', () => {
 	it('confines only an approver whose workspace turned it on', () => {
@@ -73,9 +90,10 @@ describe('review-only approver access', () => {
 		expect(availableIDs(viewer)).toEqual(everythingButReview);
 		expect(availableIDs(approver)).toEqual([
 			'new',
+			'today',
 			'publications',
 			'review',
-			...everythingButReview.slice(2)
+			...everythingButReview.slice(3)
 		]);
 	});
 
@@ -102,6 +120,7 @@ describe('review-only approver access', () => {
 	it('sends a confined approver from every other workspace route to review', () => {
 		for (const [path, tab] of [
 			['/', null],
+			['/today', null],
 			['/calendar', null],
 			['/inbox/engagement', null],
 			['/inbox/messages', null],
@@ -109,7 +128,7 @@ describe('review-only approver access', () => {
 			['/analytics', null],
 			['/analytics/links', null],
 			['/analytics/links/clicks', null],
-			['/ideate', null],
+			['/ideas', null],
 			['/studio', null],
 			['/image-editor/abc', null],
 			['/video-editor', null],
@@ -147,7 +166,7 @@ describe('Links destination', () => {
 	}
 
 	it('sits directly below Analytics on the desktop sidebar', () => {
-		const ids = overviewNavigation.map((item) => item.id);
+		const ids = otherNavigation.map((item) => item.id);
 		expect(ids.indexOf('links')).toBe(ids.indexOf('analytics') + 1);
 	});
 

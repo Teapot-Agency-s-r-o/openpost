@@ -1,17 +1,64 @@
+<script lang="ts" module>
+	// Loaded once, then rendered synchronously, so switching accounts never flashes a loading state.
+	let previewModule = $state.raw<typeof import('@openpost/social-preview') | null>(null);
+	let previewRequest: Promise<void> | undefined;
+
+	function loadPreview(): Promise<void> {
+		previewRequest ??= import('@openpost/social-preview').then(
+			(module) => {
+				previewModule = module;
+			},
+			(cause) => {
+				previewRequest = undefined;
+				throw cause;
+			}
+		);
+		return previewRequest;
+	}
+</script>
+
 <script lang="ts">
 	import type { PreviewModel, PreviewEditing } from '@openpost/social-preview';
 	import { createQueries } from '@tanstack/svelte-query';
+	import { onMount } from 'svelte';
+	import { prefersReducedMotion } from 'svelte/motion';
 
 	import { previewCardURLs, withLinkMetadata, type LinkMetadata } from '#lib/compose-preview.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { previewLabels } from '#lib/preview-labels.ts';
 	import { linkPreviewQuery } from '#lib/query/link-previews.ts';
 
-	let { model, editor }: { model: PreviewModel; editor?: PreviewEditing } = $props();
+	let {
+		model,
+		editor,
+		activeSegmentId,
+		guest = false
+	}: {
+		model: PreviewModel;
+		editor?: PreviewEditing;
+		/** The post being written; its place in a thread preview is kept in view. */
+		activeSegmentId?: string;
+		/** Someone without an account is looking, so nothing here may call the signed-in API. */
+		guest?: boolean;
+	} = $props();
+	let section: HTMLElement;
+	$effect(() => {
+		if (!activeSegmentId || !previewModule) return;
+		section
+			.querySelector(`[data-preview-segment="${CSS.escape(activeSegmentId)}"]`)
+			?.scrollIntoView({
+				block: 'nearest',
+				behavior: prefersReducedMotion.current ? 'instant' : 'smooth'
+			});
+	});
 	const labels = $derived(previewLabels());
+	let failed = $state(false);
+	onMount(() => {
+		loadPreview().catch(() => (failed = true));
+	});
 	// Link cards show the linked page's own title and image, as the network scrapes them.
 	// Settle on a URL before reading it, so typing one does not fetch every prefix.
-	const nextCardURLs = $derived(previewCardURLs(model));
+	const nextCardURLs = $derived(guest ? [] : previewCardURLs(model));
 	let cardURLs = $state<string[]>([]);
 	$effect(() => {
 		const next = nextCardURLs;
@@ -29,12 +76,17 @@
 	});
 </script>
 
-<section class="min-w-0" aria-label={m.compose_preview()} data-testid="composer-account-preview">
-	{#await import('@openpost/social-preview')}
-		<p class="py-8 text-center text-sm text-muted-foreground" role="status">{m.common_loading()}</p>
-	{:then module}
-		<module.SocialPreview model={previewModel} {editor} {labels} />
-	{:catch}
+<section
+	bind:this={section}
+	class="min-w-0"
+	aria-label={m.compose_preview()}
+	data-testid="composer-account-preview"
+>
+	{#if previewModule}
+		<previewModule.SocialPreview model={previewModel} {editor} {labels} />
+	{:else if failed}
 		<p class="text-sm text-muted-foreground" role="status">{m.preview_load_failed()}</p>
-	{/await}
+	{:else}
+		<p class="sr-only" role="status">{m.common_loading()}</p>
+	{/if}
 </section>

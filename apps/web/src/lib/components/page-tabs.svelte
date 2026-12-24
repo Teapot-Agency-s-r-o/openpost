@@ -3,6 +3,7 @@
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { formatUnreadBadge } from '#lib/query/inbox.ts';
 	import { m } from '#lib/paraglide/messages.js';
+	import { glide, segments } from '@openpost/ui/motion';
 
 	interface PageTab {
 		id: T;
@@ -10,6 +11,8 @@
 		label: string;
 		/** Unread or pending items, shown as a badge when above zero. */
 		count?: number;
+		/** Says what the count is, when it is not unread items. */
+		countLabel?: string;
 	}
 
 	interface Props {
@@ -30,7 +33,15 @@
 </script>
 
 <!-- Route-backed peers of the shared Tabs primitive. Both follow the same theme recipe. -->
-<nav aria-label={label} data-testid={testId} data-slot="tabs-list" class="flex min-w-0 gap-1">
+<nav
+	aria-label={label}
+	data-testid={testId}
+	data-slot="tabs-list"
+	data-segments={label}
+	class="segments flex w-fit max-w-full min-w-0 gap-1 overflow-x-auto rounded-lg bg-navigation-hover p-[3px]"
+	{@attach glide({ within: '[data-theme-tabs="underline"]', name: label })}
+	{@attach segments}
+>
 	{#each tabs as tab (tab.id)}
 		<a
 			href={resolveAppPath(tab.href)}
@@ -38,10 +49,10 @@
 			data-state={active === tab.id ? 'active' : 'inactive'}
 			data-cuelume-toggle="toggle"
 			onclick={(event) => navigate(event, tab.href)}
-			class="relative inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-foreground max-sm:px-1.5!"
+			class="relative inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:bg-card data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-sm max-sm:px-1.5! md:min-h-8"
 			aria-current={active === tab.id ? 'page' : undefined}
 			aria-label={tab.count
-				? m.nav_unread_label({ label: tab.label, count: tab.count })
+				? (tab.countLabel ?? m.nav_unread_label({ label: tab.label, count: tab.count }))
 				: undefined}
 		>
 			{tab.label}

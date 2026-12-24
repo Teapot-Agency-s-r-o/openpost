@@ -1,44 +1,53 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { observeBrowserConnection } from '#lib/browser-connection.ts';
-	import InlineNotice from '#lib/components/inline-notice.svelte';
+	import { serverConnection } from '#lib/server-connection.svelte.ts';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
-	import { cn } from '#lib/utils.ts';
 
-	interface Props {
-		/** Deterministic override for embedded and test consumers. */
-		online?: boolean;
-		class?: string;
-	}
-
-	let { online: onlineOverride, class: className }: Props = $props();
-	let browserOnline = $state(true);
-	let mounted = $state(false);
-	let wasOnline = $state(true);
-	let announcement = $state('');
-	const online = $derived(onlineOverride ?? browserOnline);
-
-	onMount(() => {
-		const stop = observeBrowserConnection((online) => (browserOnline = online));
-		wasOnline = onlineOverride ?? navigator.onLine;
-		mounted = true;
-		return stop;
-	});
+	const BACK_ONLINE_MS = 2_000;
+	let returned = $state(false);
+	let wasAway = false;
 
 	$effect(() => {
-		if (!mounted) return;
-		if (online && !wasOnline) announcement = m.app_back_online();
-		if (!online) announcement = '';
-		wasOnline = online;
+		if (serverConnection.status !== 'online') {
+			wasAway = true;
+			returned = false;
+			return;
+		}
+		if (!wasAway) return;
+		wasAway = false;
+		returned = true;
+		const timer = setTimeout(() => (returned = false), BACK_ONLINE_MS);
+		return () => clearTimeout(timer);
 	});
+
+	const message = $derived(
+		serverConnection.status === 'offline'
+			? m.app_offline_line()
+			: serverConnection.status === 'unreachable'
+				? m.app_unreachable_line()
+				: returned
+					? m.app_back_online()
+					: ''
+	);
 </script>
 
-{#if announcement}
-	<p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</p>
-{/if}
-{#if !online}
-	<InlineNotice tone="warning" class={cn('mx-4 mt-4 sm:mx-6 lg:mx-8', className)}>
-		<p class="font-medium">{m.app_offline_title()}</p>
-		<p class="text-current/80">{m.app_offline_banner_description()}</p>
-	</InlineNotice>
-{/if}
+<!-- Hangs from the top edge, in the space above every page header, so nothing moves or is covered. -->
+<div
+	class="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+3rem)] z-50 flex justify-center px-4 md:top-0"
+	role="status"
+	aria-live="polite"
+	data-testid="connectivity-notice"
+>
+	{#if message}
+		<p
+			class="flex max-w-full items-center gap-2 rounded-b-md border border-t-0 bg-popover px-3 py-0.5 text-xs/4 font-medium text-popover-foreground shadow-sm"
+		>
+			{#if returned}
+				<ThemeIcon role="check" class="size-3.5 shrink-0 text-primary" />
+			{:else}
+				<span class="size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true"></span>
+			{/if}
+			<span class="min-w-0">{message}</span>
+		</p>
+	{/if}
+</div>

@@ -196,8 +196,10 @@ type Config struct {
 	DisabledProviders             []string
 	ProviderCertificationEnforced bool
 
-	StorageDriver     string
-	MediaPath         string
+	StorageDriver string
+	MediaPath     string
+	// RecentPagesPath holds page code from recent versions. Empty keeps none.
+	RecentPagesPath   string
 	MediaURL          string
 	S3Endpoint        string
 	S3Region          string
@@ -432,6 +434,7 @@ func Load() *Config {
 
 		StorageDriver:     getEnvEnum("OPENPOST_STORAGE_DRIVER", StorageDriverLocal, StorageDriverLocal, StorageDriverS3),
 		MediaPath:         getEnvDefault("OPENPOST_MEDIA_PATH", "./media"),
+		RecentPagesPath:   getEnvDefault("OPENPOST_RECENT_PAGES_PATH", ""),
 		MediaURL:          getEnvDefault("OPENPOST_MEDIA_URL", "/media"),
 		S3Endpoint:        getEnvDefault("OPENPOST_S3_ENDPOINT", ""),
 		S3Region:          getEnvDefault("OPENPOST_S3_REGION", ""),
@@ -462,6 +465,7 @@ func Load() *Config {
 		APIKey:            strings.TrimSpace(getEnvDefault("OPENPOST_ZERNIO_API_KEY", "")),
 		InstanceAPIKey:    strings.TrimSpace(getEnvDefault("OPENPOST_ZERNIO_INSTANCE_API_KEY", "")),
 		InstancePlatforms: parseStringList(getEnvDefault("OPENPOST_ZERNIO_INSTANCE_PLATFORMS", "")),
+		Hosted:            edition == EditionCloud,
 	}
 	cfg.registrationsClosedByDefault = edition != EditionCloud && !envValueSet("OPENPOST_DISABLE_REGISTRATIONS")
 	finalizeLoadedConfig(cfg, encryptionKeyIDErr)

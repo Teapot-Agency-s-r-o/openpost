@@ -2,6 +2,7 @@
 	import { createInfiniteQuery, createQueries, createQuery } from '@tanstack/svelte-query';
 	import { mode } from 'mode-watcher';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { getAuthenticatedMediaURL } from '#lib/media-url.ts';
 	import {
@@ -136,7 +137,8 @@
 
 	let busy = $state(false);
 	let actionError = $state('');
-	let createOpen = $state(false);
+	// Settings links here with `?new` to start a theme right away.
+	let createOpen = $state(page.url.searchParams.has('new'));
 	let deleteCandidate = $state<ThemeSummary | null>(null);
 	let deleteOpen = $state(false);
 	let lockOpen = $state(false);
@@ -329,7 +331,6 @@
 									<ThemeThumbnail
 										preview={manifest?.schemes[scheme] ??
 											manifest?.schemes[manifest.supportedSchemes[0] ?? 'light']}
-										class="h-36"
 									/>
 								</a>
 								<div class="flex items-start gap-2 border-t border-border px-3 py-2.5">
@@ -393,6 +394,7 @@
 											<DropdownMenu.Item
 												variant="destructive"
 												disabled={Boolean(guard)}
+												reason={guard || undefined}
 												onclick={() => {
 													deleteCandidate = summary;
 													deleteOpen = true;
@@ -400,9 +402,6 @@
 											>
 												<ThemeIcon role="delete" class="size-4" />{m.common_delete()}
 											</DropdownMenu.Item>
-											{#if guard}
-												<p class="px-2 pb-1.5 text-xs text-muted-foreground">{guard}</p>
-											{/if}
 										</DropdownMenu.Content>
 									</DropdownMenu.Root>
 								</div>
@@ -585,6 +584,7 @@
 
 <DestructiveConfirmDialog
 	bind:open={lockOpen}
+	mark="stop"
 	title={m.theme_library_lock_title()}
 	description={m.theme_library_lock_confirm_description()}
 	confirmLabel={m.theme_library_lock_confirm()}

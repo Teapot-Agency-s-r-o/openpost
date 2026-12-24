@@ -11,6 +11,9 @@ declare global {
 			show(title: string, retry: string): void;
 		};
 		openPostConnection?: { state?: string; token?: string };
+		openPostReviewLink?: string;
+		openPostStart?: { composing: boolean; files: File[] };
+		openPostBootstrap?: { workspace: string; response: Promise<Response> };
 	}
 
 	namespace App {
@@ -19,6 +22,8 @@ declare global {
 		// interface PageData {}
 		interface PageState {
 			workflowApprovalLink?: string;
+			/** Open dialogs, panels and sheets under this entry (lib/back-to-close.svelte.ts). */
+			layers?: number;
 		}
 		// interface Platform {}
 	}

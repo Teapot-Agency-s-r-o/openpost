@@ -112,7 +112,9 @@ import (
 	"github.com/openpost/backend/internal/services/usage"
 	"github.com/openpost/backend/internal/services/videoprocessing"
 	"github.com/openpost/backend/internal/services/waitlist"
+	"github.com/openpost/backend/internal/services/websitestart"
 	"github.com/openpost/backend/internal/services/workflows"
+	"github.com/openpost/backend/internal/services/workspaceaccess"
 	"github.com/openpost/backend/internal/services/workspaceteam"
 	"github.com/openpost/backend/internal/services/youtubeprofile"
 	"github.com/openpost/backend/internal/sqliteimport"
@@ -383,10 +385,12 @@ func main() {
 			billing.PaddlePriceIDs{Monthly: cfg.PaddleAgencyMonthlyPriceID, Annual: cfg.PaddleAgencyAnnualPriceID},
 		),
 	})
+	billingService.SetTelemetry(telemetryRecorder)
 	entitlementService := entitlements.Service(entitlements.NewSelfHostedService())
 	if cfg.Edition == config.EditionCloud {
 		entitlementService = entitlements.NewSubscriptionService(db, entitlements.NewCloudBootstrapService())
 	}
+	workspaceaccess.RequirePlans(cfg.Edition == config.EditionCloud)
 	authenticator := apimiddleware.NewCompositeServiceWithSessions(authService, apiTokenService, sessionService)
 	cliAuthService := cliauth.NewService(db, apiTokenService)
 	mcpOAuthService := mcpoauth.NewService(db, apiTokenService)
@@ -777,6 +781,7 @@ func main() {
 			fatalfWithDiagnostics(diagnosticsReporter, "failed to initialize AI post builder: %v", err)
 		}
 		posts.SetContentReview(contentChecks)
+		posts.SetUsage(aiusage.NewService(db))
 		postBuilder = posts
 		log.Printf(
 			"AI post builder enabled with model %s provider %s zero_data_retention=%t",
@@ -786,12 +791,19 @@ func main() {
 		)
 	}
 
+	websiteLoader, err := sourcecontext.New(sourcecontext.Config{})
+	if err != nil {
+		fatalfWithDiagnostics(diagnosticsReporter, "failed to initialize website loader: %v", err)
+	}
+	websiteReader := websitestart.New(db, websiteLoader, contentGenerator, cfg.TextGenerationModel)
+
 	repurposeSuggestions := repurpose.New(db, contentGenerator, cfg.TextGenerationModel)
 	var imageProvider ai.ImageProvider
 	if cfg.FalAPIKey != "" {
 		imageProvider = ai.NewFalImages(cfg.FalAPIKey)
 	}
 	imageGeneration := imagegeneration.New(db, imageProvider, storage, mediaHandler)
+	imageGeneration.SetNotifier(notificationService)
 	var publicSourceLoader sourcecontext.Loader
 	var publicationBuilderApplication *publicationbuilder.Application
 	var publicationBuilderService *publicationbuilder.Service
@@ -813,6 +825,7 @@ func main() {
 				Model:        cfg.TextGenerationModel,
 				SourceLoader: publicSourceLoader,
 				AssetLoader:  publicationbuilder.NewMediaAssetLoader(db, storage),
+				Notifier:     notificationService,
 			},
 		)
 		if err != nil {
@@ -828,6 +841,7 @@ func main() {
 	}
 
 	planningRuns := planningruns.New(db)
+	planningRuns.SetNotifier(notificationService)
 	if publicationBuilderService != nil {
 		planningRuns.Register(planningruns.KindAngles, publicationbuilder.AnglePlanExecutor(publicationBuilderApplication, publicationBuilderService), "AI directions could not be created. Try again.")
 	}
@@ -904,6 +918,7 @@ func main() {
 	linkConfig.Plans = entitlementService
 	linkConfig.StopSharedIssuance = cfg.LinkStopIssuance
 	publicationDeps := apiroutes.RouteDeps{
+		MediaSigner:          mediaSigner,
 		PublicationPreflight: publicationpreflight.New(db, decisionGenerator, cfg.EffectiveDecisionModel()),
 		TokenEncryptor:       tokenEncryptor, Zernio: cfg.Zernio,
 		TrackedLinks: linkConfig,
@@ -1115,6 +1130,7 @@ func main() {
 			MemeProvider:              memeProvider,
 			MemeSuggester:             memeSuggester,
 			PostBuilder:               postBuilder,
+			WebsiteReader:             websiteReader,
 			EditorAgentGenerator:      contentGenerator,
 			EditorAgentModel:          cfg.EditorAgentModel,
 			ContentBuilderEnabled:     publicationBuilderApplication != nil,
@@ -1194,7 +1210,7 @@ func main() {
 		})
 		apiroutes.FinalizeOpenAPIContract(api)
 
-		RegisterSpaRoutes(e, db, cfg.PublicURL, cfg.Edition == config.EditionCloud, cfg.PublicProfilesEnabled)
+		RegisterSpaRoutes(e, db, cfg.PublicURL, cfg.Edition == config.EditionCloud, cfg.PublicProfilesEnabled, newRecentPages(cfg.RecentPagesPath))
 	}
 
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
@@ -1507,6 +1523,11 @@ func observeHTTPFailures(recorder telemetry.Recorder, reporter *diagnostics.Repo
 			captureAPIMutation(recorder, c)
 			status := c.Response().Status
 			if !c.Response().Committed || status < http.StatusInternalServerError {
+				return err
+			}
+			// Someone left the page mid-request, so nobody received this answer
+			// and the failure behind it is only the canceled work.
+			if errors.Is(c.Request().Context().Err(), context.Canceled) {
 				return err
 			}
 			if recorder != nil && recorder.Enabled() {

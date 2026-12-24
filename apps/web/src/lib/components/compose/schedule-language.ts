@@ -154,6 +154,8 @@ function nextWeekday(
 		const candidate = applyTime(base, time, 9, useUTC);
 		if (forceNext || candidate.getTime() <= base.getTime())
 			daysUntil = daysUntil === 0 ? 7 : daysUntil;
+		// Nobody says "next Thursday" on a Wednesday and means tomorrow.
+		if (forceNext && daysUntil <= 2) daysUntil += 7;
 	}
 	const next = new Date(base);
 	if (useUTC) next.setUTCDate(base.getUTCDate() + daysUntil);
@@ -192,7 +194,17 @@ export function parseNaturalScheduleInput(
 	now = new Date(),
 	timeZone?: string
 ): ParsedScheduleInput | null {
-	const normalized = input.trim().toLowerCase().replace(/[,]+/g, ' ').replace(/\s+/g, ' ');
+	const normalized = input
+		.trim()
+		.toLowerCase()
+		.replace(/[,]+/g, ' ')
+		.replace(/\s+/g, ' ')
+		.replace(/\b(?:tom|tmr|tmrw)\b/g, 'tomorrow')
+		// "24 December" reads the same as "December 24".
+		.replace(
+			/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)([a-z]*)\b/g,
+			'$2$3 $1'
+		);
 	if (!normalized) return null;
 	const useUTC = Boolean(timeZone);
 	const referenceNow = timeZone ? workspaceWallClock(now, timeZone) : now;

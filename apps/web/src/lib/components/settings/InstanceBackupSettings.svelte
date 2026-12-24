@@ -12,6 +12,8 @@
 	import { Input } from '@openpost/ui/components/input';
 	import { Label } from '@openpost/ui/components/label';
 	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
+	import HeadlineInput from '#lib/components/headline-input.svelte';
+	import RemoveMark from '#lib/components/remove-mark.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PageLoading from '#lib/components/page-loading.svelte';
 	import SectionHeader from '#lib/components/section-header.svelte';
@@ -34,6 +36,8 @@
 	import { formatBytes as formatByteSize } from '#lib/byte-size.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
+	import { formatRecordTime } from '#lib/relative-time.ts';
+	import { NO_VALUE } from '#lib/format-number.ts';
 
 	type Phase =
 		| 'idle'
@@ -90,14 +94,7 @@
 	});
 
 	function formatBytes(value: number) {
-		return formatByteSize(value, { locale: getLocaleTag(), base: 'iec' }) ?? '—';
-	}
-
-	function formatDateTime(value: string) {
-		return new Intl.DateTimeFormat(getLocaleTag(), {
-			dateStyle: 'medium',
-			timeStyle: 'short'
-		}).format(new Date(value));
+		return formatByteSize(value, { locale: getLocaleTag(), base: 'iec' }) ?? NO_VALUE;
 	}
 
 	function failureMessage(code: BackupErrorCode) {
@@ -219,7 +216,7 @@
 	}
 </script>
 
-<div class="@container space-y-4" data-testid="instance-backup">
+<div id="instance-backup" class="@container scroll-mt-24 space-y-4" data-testid="instance-backup">
 	<SectionHeader title={m.settings_backup_title()} />
 
 	{#if loadError}
@@ -280,7 +277,7 @@
 						<p class="font-medium">{m.settings_backup_ready_title()}</p>
 						<p class="mt-1">
 							{m.settings_backup_ready_body({
-								date: formatDateTime(pending.created_at),
+								date: formatRecordTime(pending.created_at),
 								files: pending.media_files,
 								size: formatBytes(pending.database_bytes + pending.media_bytes)
 							})}
@@ -338,7 +335,7 @@
 					{#each status.restore_points as point (point.name)}
 						<li class="flex items-center justify-between gap-3 py-2">
 							<span class="min-w-0 text-sm">
-								{formatDateTime(point.created_at)}
+								{formatRecordTime(point.created_at)}
 								<span class="block text-muted-foreground @lg:inline">
 									<span class="me-1 hidden @lg:inline">·</span>{formatBytes(point.bytes)}
 								</span>
@@ -361,18 +358,23 @@
 
 <Dialog.Root bind:open={confirmOpen}>
 	<Dialog.Content aria-busy={phase === 'confirming'} showCloseButton={false} class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title>{m.settings_backup_confirm_title()}</Dialog.Title>
-			<Dialog.Description>{m.settings_backup_confirm_body()}</Dialog.Description>
-		</Dialog.Header>
+		<div class="flex gap-4 max-sm:flex-col">
+			<RemoveMark kind="stop" armed={confirmMatches} pending={phase === 'confirming'} />
+			<Dialog.Header class="min-w-0 flex-1">
+				<Dialog.Title>{m.settings_backup_confirm_title()}</Dialog.Title>
+				<Dialog.Description>{m.settings_backup_confirm_body()}</Dialog.Description>
+			</Dialog.Header>
+		</div>
 		<div class="space-y-2">
 			<Label for="backup-restore-confirmation">
 				{m.settings_backup_confirm_prompt({ word: RESTORE_CONFIRMATION_WORD })}
 			</Label>
-			<Input
+			<HeadlineInput
 				id="backup-restore-confirmation"
 				bind:value={confirmText}
+				ghost={RESTORE_CONFIRMATION_WORD}
 				autocomplete="off"
+				spellcheck={false}
 				onkeydown={(event) => {
 					if (event.key === 'Enter') void startRestore();
 				}}

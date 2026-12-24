@@ -400,8 +400,7 @@
 	// A confined client cannot read the workspace's connected accounts.
 	const accountsQuery = createQuery(() => {
 		const options = workspaceAccountsQueryOptions(queryAPI, currentWorkspaceID);
-		return confinedClient ? { ...options, enabled: false }
-			: options;
+		return confinedClient ? { ...options, enabled: false } : options;
 	});
 	// Derived from isFetching: true during background refetches too. Never pass
 	// this to PageContainer `loading` (use `initialLoading`); it would flash the
@@ -1243,12 +1242,16 @@
 												size="icon-sm"
 												class="ms-auto -me-1.5 shrink-0 text-muted-foreground hover:text-foreground"
 												onclick={() => goto(resolveAppPath(post.href))}
-												aria-label={!canEditPosts || post.status === 'published' || post.status === 'publishing'
+												aria-label={!canEditPosts ||
+												post.status === 'published' ||
+												post.status === 'publishing'
 													? m.activity_view_post({ title: truncate(postActionTitle(post), 40) })
 													: m.activity_edit_post({ title: truncate(postActionTitle(post), 40) })}
 											>
 												<ThemeIcon
-													role={!canEditPosts || post.status === 'published' || post.status === 'publishing'
+													role={!canEditPosts ||
+													post.status === 'published' ||
+													post.status === 'publishing'
 														? 'eye'
 														: 'edit'}
 													class="size-4"
@@ -1391,7 +1394,9 @@
 												size="icon-sm"
 												class="shrink-0 [@media(pointer:coarse)]:size-11"
 												onclick={() => goto(resolveAppPath(post.href))}
-												aria-label={!canEditPosts || post.status === 'published' || post.status === 'publishing'
+												aria-label={!canEditPosts ||
+												post.status === 'published' ||
+												post.status === 'publishing'
 													? m.activity_view_post({ title: truncate(postActionTitle(post), 40) })
 													: m.activity_edit_post({ title: truncate(postActionTitle(post), 40) })}
 											>
@@ -1432,7 +1437,6 @@
 	<PageContainer
 		title={m.common_posts()}
 		headerActionLayout={selecting ? 'responsive' : 'inline'}
-		themeIconRole="publications"
 		loading={initialLoading}
 		loadingLayout={inventoryView === 'grid' ? 'grid' : 'list'}
 		loadingMessage={offlinePaused ? m.app_offline_title() : m.common_loading()}

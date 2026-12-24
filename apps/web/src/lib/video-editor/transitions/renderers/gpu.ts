@@ -456,6 +456,107 @@ const blurDissolveDef: TransitionDefinition = {
 	]
 };
 
+let bokehScratch: OffscreenCanvas | null = null;
+
+function getBokehScratch(width: number, height: number): OffscreenCanvas {
+	if (!bokehScratch) bokehScratch = new OffscreenCanvas(width, height);
+	if (bokehScratch.width !== width) bokehScratch.width = width;
+	if (bokehScratch.height !== height) bokehScratch.height = height;
+	return bokehScratch;
+}
+
+const bokehBlurRenderer: TransitionRenderer = {
+	gpuTransitionId: 'bokehBlur',
+	renderCanvas(ctx, leftCanvas, rightCanvas, progress, _direction, canvas, properties) {
+		// Canvas 2D fallback: a round blur with the same focus pull, lift and switch at the middle.
+		const { p, w, h } = getCanvasTransitionFrame(leftCanvas, progress, canvas);
+		const focusLoss = smoothStep(0, 1, 1 - Math.abs(2 * p - 1));
+		const blur = (getNumericProperty(properties, 'radius', 7) / 100) * h * 0.5 * focusLoss;
+		const lift = 1 + getNumericProperty(properties, 'brightness', 0.06) * focusLoss;
+		const t = smoothStep(0.46, 0.54, p);
+		// Heavy Gaussian blurs have no high-frequency detail; blurring at half scale avoids
+		// blowing the frame budget on the Canvas2D fallback while keeping the same look.
+		if (blur > 6 && w >= 320 && h >= 180) {
+			const sw = Math.max(1, Math.round(w / 2));
+			const sh = Math.max(1, Math.round(h / 2));
+			const halfBlur = blur / 2;
+			const halfReach = halfBlur * 2;
+			const scratch = getBokehScratch(sw, sh);
+			const sctx = scratch.getContext('2d');
+			if (sctx) {
+				const drawHalf = (source: OffscreenCanvas) =>
+					sctx.drawImage(source, -halfReach, -halfReach, sw + halfReach * 2, sh + halfReach * 2);
+				sctx.save();
+				sctx.filter = `blur(${halfBlur.toFixed(2)}px) brightness(${lift.toFixed(3)})`;
+				sctx.globalCompositeOperation = 'copy';
+				drawHalf(t < 1 ? leftCanvas : rightCanvas);
+				if (t > 0 && t < 1) {
+					sctx.globalCompositeOperation = 'source-over';
+					sctx.globalAlpha = t;
+					drawHalf(rightCanvas);
+				}
+				sctx.restore();
+				ctx.save();
+				ctx.globalCompositeOperation = 'copy';
+				ctx.globalAlpha = 1;
+				ctx.drawImage(scratch, 0, 0, w, h);
+				ctx.restore();
+				return;
+			}
+		}
+		// Overscan by the blur's reach so the frame edges stay opaque.
+		const reach = blur * 2;
+		const draw = (source: OffscreenCanvas) =>
+			ctx.drawImage(source, -reach, -reach, w + reach * 2, h + reach * 2);
+		ctx.save();
+		if (focusLoss > 0) ctx.filter = `blur(${blur.toFixed(2)}px) brightness(${lift.toFixed(3)})`;
+		ctx.globalCompositeOperation = 'copy';
+		draw(t < 1 ? leftCanvas : rightCanvas);
+		if (t > 0 && t < 1) {
+			ctx.globalCompositeOperation = 'source-over';
+			ctx.globalAlpha = t;
+			draw(rightCanvas);
+		}
+		ctx.restore();
+	}
+};
+
+const bokehBlurDef: TransitionDefinition = {
+	id: 'bokehBlur',
+	label: 'Bokeh Blur',
+	description: 'Quick lens defocus with hexagonal highlights that switches at its softest point',
+	category: 'dissolve',
+	icon: 'Aperture',
+	hasDirection: false,
+	supportedTimings: [...ALL_TIMINGS],
+	defaultDuration: 14,
+	minDuration: 6,
+	maxDuration: 60,
+	parameters: [
+		{
+			key: 'radius',
+			label: 'Blur',
+			type: 'number',
+			defaultValue: 7,
+			min: 0,
+			max: 12,
+			step: 0.5,
+			unit: '%',
+			description: 'Aperture radius at the midpoint, as a share of the frame height'
+		},
+		{
+			key: 'brightness',
+			label: 'Brightness',
+			type: 'number',
+			defaultValue: 0.06,
+			min: 0,
+			max: 0.5,
+			step: 0.01,
+			description: 'Highlight lift at the midpoint'
+		}
+	]
+};
+
 const dipToColorDissolveRenderer: TransitionRenderer = {
 	gpuTransitionId: 'dipToColorDissolve',
 	renderCanvas(ctx, leftCanvas, rightCanvas, progress, _direction, canvas, properties) {
@@ -1346,6 +1447,7 @@ export function registerGpuTransitions(registry: TransitionRegistry): void {
 	registry.register('dissolve', dissolveDef, dissolveRenderer);
 	registry.register('additiveDissolve', additiveDissolveDef, additiveDissolveRenderer);
 	registry.register('blurDissolve', blurDissolveDef, blurDissolveRenderer);
+	registry.register('bokehBlur', bokehBlurDef, bokehBlurRenderer);
 	registry.register('dipToColorDissolve', dipToColorDissolveDef, dipToColorDissolveRenderer);
 	registry.register('smoothCut', smoothCutDef, smoothCutRenderer);
 	registry.register('sparkles', sparklesDef, sparklesRenderer);

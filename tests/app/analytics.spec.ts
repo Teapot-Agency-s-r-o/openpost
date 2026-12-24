@@ -45,6 +45,8 @@ test.describe("analytics date range", () => {
             ],
             content: [],
             insights: [],
+            posts: [],
+            period_totals: { visibility: { value: 48 }, engagement: { value: 0 } },
             trends: {
               visibility: q.has("from")
                 ? [12, 36].map((value, index) => ({
@@ -102,10 +104,11 @@ test.describe("analytics date range", () => {
       const download = page.waitForEvent("download");
       await dialog.getByRole("button", { name: "Download PNG" }).click();
       const file = await download;
-      expect(file.suggestedFilename()).toBe("openpost-visibility-2026-07-21_2026-07-22.png");
+      expect(file.suggestedFilename()).toBe("openpost-views-2026-07-21_2026-07-22.png");
       const bytes = await readFile(await file.path());
       expect(bytes.subarray(0, 8)).toEqual(Buffer.from("89504e470d0a1a0a", "hex"));
-      // Check the downloaded plot itself. The second day has triple the first day's value.
+      // Check the downloaded plot itself. The second day has triple the first day's value,
+      // so more of the ink on the light card sits in the right half.
       const [left, right] = await page.evaluate(async (png) => {
         const bitmap = await createImageBitmap(
           new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))]),
@@ -118,14 +121,15 @@ test.describe("analytics date range", () => {
             bitmap.width * x,
             bitmap.height * 0.25,
             bitmap.width * 0.4,
-            bitmap.height * 0.45,
+            bitmap.height * 0.6,
           );
-          let colored = 0;
+          let inked = 0;
           for (let i = 0; i < data.length; i += 4) {
             const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
-            if (Math.max(r, g, b) - Math.min(r, g, b) > 40) colored++;
+            // Text and grid lines are grey. The plot is the theme's colour.
+            if (Math.max(r, g, b) - Math.min(r, g, b) > 60) inked++;
           }
-          return colored;
+          return inked;
         });
       }, bytes.toString("base64"));
       expect(left).toBeGreaterThan(0);
@@ -211,10 +215,7 @@ test.describe("analytics layout", () => {
   });
 });
 
-test("repurpose opens the composer even when Posts is the default landing page", async ({
-  page,
-  request,
-}) => {
+test("repurpose opens Write with AI and saves nothing", async ({ page, request }) => {
   const { token } = await registerUser(request, `repurpose-posts-${randomUUID()}@example.com`);
   const workspace = await createWorkspace(request, token, "Launch studio");
   await page.context().addCookies([
@@ -244,6 +245,11 @@ test("repurpose opens the composer even when Posts is the default landing page",
       },
     }),
   );
+  const written: string[] = [];
+  page.on("request", (sent) => {
+    if (sent.method() === "POST" && /\/api\/v1\/publications(\?|$)/.test(sent.url()))
+      written.push(sent.url());
+  });
   const query = new URLSearchParams({
     workspace: workspace.id,
     repurpose_type: "openpost",
@@ -251,9 +257,12 @@ test("repurpose opens the composer even when Posts is the default landing page",
     repurpose_rendition_id: randomUUID(),
   });
   await page.goto(`/analytics?${query}`);
-  await expect(page.getByRole("textbox", { name: "Post text", exact: true }).first()).toContainText(
-    source,
-  );
+  const dialog = page.getByRole("dialog", { name: "Write with AI" });
+  await expect(
+    dialog.getByRole("textbox", { name: "What do you want to post about?" }),
+  ).toHaveValue(source);
+  await expect(page).toHaveURL(/\/analytics/);
+  expect(written).toEqual([]);
 });
 
 test("all accounts shows the full count in the phone filter", async ({ page, request }) => {
@@ -317,29 +326,36 @@ test("freshness warnings keep manual repurposing available", async ({ page, requ
   });
   await page.goto(`/analytics?workspace=${workspace.id}`);
   const highlight = page.getByTestId("analytics-highlight");
-  const row = page.getByTestId("analytics-content-row");
-  await expect(highlight).toBeVisible();
-  const check = highlight.getByRole("button", { name: "Check freshness" });
-  await check.focus();
-  await expect(check).toBeFocused();
-  await check.press("Enter");
+  await expect(highlight).toHaveCount(1);
+  const actions = highlight.getByRole("button", { name: /^Actions for/ });
+  await actions.focus();
+  await actions.press("Enter");
+  await page.getByRole("menuitem", { name: "Check freshness" }).click();
   await expect(highlight.getByText("Time-sensitive wording")).toBeVisible();
   expect(checked).toEqual({ workspace_id: workspace.id, reference });
-  await expect(row.getByText("Review dates and offers before reusing this post.")).toBeVisible();
+  await expect(
+    highlight.getByText("Review dates and offers before reusing this post."),
+  ).toBeVisible();
   for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 820 });
     await page.emulateMedia({
       colorScheme: width === 390 ? "dark" : "light",
       reducedMotion: "reduce",
     });
-    for (const entry of [highlight, row]) {
-      await expect(entry.getByRole("button", { name: "Repurpose", exact: true })).toBeEnabled();
-      expect(await entry.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    }
+    // The menu button hangs 8px into the gutter so its dots line up with the page edge.
+    expect(await highlight.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+      8,
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
   }
-  await highlight.getByRole("button", { name: "Repurpose", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: "Post text", exact: true }).first()).toContainText(
-    title,
-  );
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Repurpose", exact: true }).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Write with AI" })
+      .getByRole("textbox", { name: "What do you want to post about?" }),
+  ).toHaveValue(title);
   expect(errors).toEqual([]);
 });

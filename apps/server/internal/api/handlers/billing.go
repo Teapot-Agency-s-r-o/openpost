@@ -190,6 +190,8 @@ func (h *BillingHandler) RegisterAPIRoutes(api huma.API) {
 		Middlewares: huma.Middlewares{middleware.AuthMiddleware(api, h.auth)},
 		Errors:      []int{400, 403, 501},
 	}, h.createOrganizationPortalSession)
+
+	h.registerPlanChangeRoutes(api)
 }
 
 type CreatePurchaseChoiceInput struct {
@@ -264,7 +266,7 @@ func (h *BillingHandler) confirmFirstWorkspacePurchase(ctx context.Context, inpu
 		return nil, billingAPIError(err)
 	}
 	if confirmation.Created {
-		h.captureFirstWorkspaceConfirmed(ctx, userID, confirmation, choice)
+		h.captureWorkspaceCreated(ctx, userID, confirmation.Workspace.ID)
 		h.captureCheckoutCreated(ctx, userID, confirmation.OrganizationID, confirmation.Workspace.ID, confirmation.Checkout)
 	}
 	output := &ConfirmFirstWorkspacePurchaseOutput{}
@@ -275,24 +277,14 @@ func (h *BillingHandler) confirmFirstWorkspacePurchase(ctx context.Context, inpu
 	return output, nil
 }
 
-func (h *BillingHandler) captureFirstWorkspaceConfirmed(
-	ctx context.Context,
-	userID string,
-	confirmation billing.FirstWorkspaceConfirmation,
-	choice billing.PurchaseChoice,
-) {
+func (h *BillingHandler) captureWorkspaceCreated(ctx context.Context, userID, workspaceID string) {
 	if h.telemetry == nil {
 		return
 	}
-	for _, event := range []telemetry.Event{
-		{Name: telemetry.EventPlanConfirmed, DistinctID: userID, WorkspaceID: confirmation.Workspace.ID, Properties: map[string]any{
-			"plan_id": choice.PlanID, "billing_period": choice.BillingPeriod,
-		}},
-		{Name: telemetry.EventWorkspaceCreated, DistinctID: userID, WorkspaceID: confirmation.Workspace.ID},
-	} {
-		if err := h.telemetry.Capture(ctx, event); err != nil {
-			log.Printf("Failed to enqueue first Workspace telemetry: %v", err)
-		}
+	if err := h.telemetry.Capture(ctx, telemetry.Event{
+		Name: telemetry.EventWorkspaceCreated, DistinctID: userID, WorkspaceID: workspaceID,
+	}); err != nil {
+		log.Printf("Failed to enqueue first Workspace telemetry: %v", err)
 	}
 }
 
@@ -390,6 +382,9 @@ type BillingStatusResponse struct {
 	AccessRestricted    bool                        `json:"access_restricted" doc:"Whether failed payment currently restricts paid-plan access"`
 	PastDueSince        string                      `json:"past_due_since,omitempty" doc:"Canonical Paddle time when the current past-due state began"`
 	PlanID              string                      `json:"plan_id,omitempty" doc:"Plan ID"`
+	BillingPeriod       string                      `json:"billing_period,omitempty" enum:"monthly,annual" doc:"How often the plan is paid. Absent when the subscription's price is not in the catalogue"`
+	ChosenPlanID        string                      `json:"chosen_plan_id,omitempty" doc:"Without a plan: the plan the current user last chose at checkout and did not pay for"`
+	ChosenBillingPeriod string                      `json:"chosen_billing_period,omitempty" enum:"monthly,annual" doc:"Without a plan: the billing period that goes with chosen_plan_id"`
 	CurrentPeriodEnd    string                      `json:"current_period_end,omitempty" doc:"Current billing period end"`
 	CancelAtPeriodEnd   bool                        `json:"cancel_at_period_end" doc:"Whether the subscription cancels at period end"`
 	Limits              map[string]int64            `json:"limits,omitempty" doc:"Entitlement limits from the local subscription snapshot"`
@@ -457,32 +452,23 @@ func (h *BillingHandler) billingStatusForOrganization(
 		ProviderCosts:    providerCosts,
 	}
 
-	var sub models.BillingSubscription
-	err = h.db.NewSelect().
-		Model(&sub).
-		Where("organization_id = ?", organizationID).
-		Where("provider IN (?)", bun.List(models.BillingGrantingProviders)).
-		Scan(ctx)
-	if err == sql.ErrNoRows && workspaceID != "" {
-		err = h.db.NewSelect().
-			Model(&sub).
-			Where("workspace_id = ?", workspaceID).
-			Where("provider IN (?)", bun.List(models.BillingGrantingProviders)).
-			Scan(ctx)
-	}
-	if err == sql.ErrNoRows {
-		return &BillingStatusOutput{Body: response}, nil
-	}
+	sub, hasPlanRecord, err := h.billingSubscription(ctx, organizationID, workspaceID)
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to load billing subscription")
 	}
-
 	response.Provider = sub.Provider
 	response.Status = sub.Status
+	if err := h.addLastCheckoutChoice(ctx, &response, userID); err != nil {
+		return nil, err
+	}
+	if !hasPlanRecord {
+		return &BillingStatusOutput{Body: response}, nil
+	}
 	response.Usage = usageSnapshotToStrings(usageSnapshot)
 	response.PeriodStart = usage.MonthStart(now).Format(time.RFC3339)
 	response.AccessRestricted = strings.EqualFold(sub.Status, "past_due")
 	response.PlanID = sub.PlanID
+	response.BillingPeriod = h.billing.BillingPeriodForPrice(sub.ProviderPriceID)
 	response.CancelAtPeriodEnd = sub.CancelAtPeriodEnd
 	if !sub.PastDueSince.IsZero() {
 		response.PastDueSince = sub.PastDueSince.UTC().Format(time.RFC3339)
@@ -512,6 +498,39 @@ func (h *BillingHandler) billingStatusForOrganization(
 		response.BillingContactEmail = strings.TrimSpace(billingContactEmail)
 	}
 	return &BillingStatusOutput{Body: response}, nil
+}
+
+// billingSubscription loads the Organization's subscription, or the one an older
+// Workspace still holds itself.
+func (h *BillingHandler) billingSubscription(ctx context.Context, organizationID, workspaceID string) (sub models.BillingSubscription, found bool, err error) {
+	for _, owner := range [][2]string{{"organization_id", organizationID}, {"workspace_id", workspaceID}} {
+		if owner[1] == "" {
+			continue
+		}
+		err = h.db.NewSelect().
+			Model(&sub).
+			Where("? = ?", bun.Ident(owner[0]), owner[1]).
+			Where("provider IN (?)", bun.List(models.BillingGrantingProviders)).
+			Scan(ctx)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return sub, err == nil, err
+		}
+	}
+	return sub, false, nil
+}
+
+// addLastCheckoutChoice says which plan this person was about to pay for, when
+// the Organization has none.
+func (h *BillingHandler) addLastCheckoutChoice(ctx context.Context, response *BillingStatusResponse, userID string) error {
+	if status := strings.ToLower(response.Status); status != "" && status != "canceled" && status != "paused" {
+		return nil
+	}
+	planID, period, err := h.billing.LastCheckoutChoice(ctx, userID, response.OrganizationID)
+	if err != nil {
+		return huma.Error500InternalServerError("failed to load the last checkout choice")
+	}
+	response.ChosenPlanID, response.ChosenBillingPeriod = planID, period
+	return nil
 }
 
 func (h *BillingHandler) billingUsageForScope(ctx context.Context, organizationID, workspaceID string, now time.Time) (map[entitlements.LimitKey]int64, []usage.ProviderCostSummary, error) {
@@ -704,7 +723,9 @@ func (h *BillingHandler) createCheckout(ctx context.Context, input *CreateBillin
 	if err != nil {
 		return nil, billingAPIError(err)
 	}
-	h.captureCheckoutCreated(ctx, userID, organizationID, workspaceID, result)
+	if result.Created {
+		h.captureCheckoutCreated(ctx, userID, organizationID, workspaceID, result)
+	}
 	return &BillingURLOutput{Body: checkoutResponse(result)}, nil
 }
 
@@ -730,14 +751,6 @@ func (h *BillingHandler) consumeCheckoutReturn(ctx context.Context, input *Consu
 	}
 	if err != nil {
 		return nil, huma.Error500InternalServerError("failed to confirm checkout")
-	}
-	if result.NewlyConsumed && h.telemetry != nil {
-		if err := h.telemetry.Capture(ctx, telemetry.Event{
-			Name: telemetry.EventCheckoutCompleted, DistinctID: middleware.GetUserID(ctx), WorkspaceID: result.WorkspaceID,
-			Properties: map[string]any{"plan_id": result.PlanID, "billing_period": result.BillingPeriod},
-		}); err != nil {
-			log.Printf("Failed to enqueue checkout completion telemetry: %v", err)
-		}
 	}
 	output := &ConsumeBillingCheckoutReturnOutput{}
 	output.Body.Status = result.Status
@@ -818,7 +831,9 @@ func (h *BillingHandler) createOrganizationCheckout(ctx context.Context, input *
 	if err != nil {
 		return nil, billingAPIError(err)
 	}
-	h.captureCheckoutCreated(ctx, userID, input.PathID, "", result)
+	if result.Created {
+		h.captureCheckoutCreated(ctx, userID, input.PathID, "", result)
+	}
 	return &BillingURLOutput{Body: checkoutResponse(result)}, nil
 }
 
@@ -904,6 +919,9 @@ func portalResponse(result billing.CustomerPortalResult) BillingURLResponse {
 const billingNotConfiguredDetail = "Billing isn't configured on this server."
 
 func billingAPIError(err error) error {
+	if errors.Is(err, billing.ErrPlanActive) {
+		return newProblem(http.StatusConflict, problemPlanActive, "This workspace already has a plan. Change it in Settings.")
+	}
 	if billing.IsConfigurationError(err) {
 		// The missing setting names operator configuration; it stays in the log.
 		log.Printf("billing: %v", err)

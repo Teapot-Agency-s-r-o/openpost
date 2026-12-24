@@ -98,11 +98,8 @@ test.describe("product screenshot capture", () => {
       // Open templates directly: the other color scheme's capture may already have saved
       // workflows, which replaces the empty-state template button.
       await page.goto("/workflows?tab=templates");
-      await page
-        .getByRole("heading", { name: "Announce a GitHub release", exact: true })
-        .locator("../..")
-        .getByRole("button", { name: "Use template", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Announce a GitHub release", exact: true }).click();
+      await page.getByRole("button", { name: "Create workflow", exact: true }).click();
       await page.getByLabel("Workflow name", { exact: true }).fill("Release announcements");
       await page.getByRole("button", { name: /^Needs attention/ }).click();
       await page.getByLabel("GitHub repository", { exact: true }).fill("getopenpost/openpost");
@@ -139,7 +136,11 @@ test.describe("product screenshot capture", () => {
       });
       await page.getByRole("button", { name: "Create draft Social Set", exact: true }).click();
       await expect(page.getByLabel("Post text", { exact: true })).toBeVisible();
-      await captureDetail(page.getByRole("dialog"), `workflows-node-${captureScheme}.png`, 0);
+      await captureDetail(
+        page.locator("[data-workflow-inspector]"),
+        `workflows-node-${captureScheme}.png`,
+        0,
+      );
 
       const created = await page.request.post(`/api/v1/workflows?workspace_id=${workspace.id}`, {
         headers: { Authorization: `Bearer ${auth.token}` },
@@ -362,7 +363,7 @@ test.describe("product screenshot capture", () => {
         .getByRole("textbox", { name: "Caption 2", exact: true })
         .fill("One draft. Every channel.");
       await previewResponse;
-      await expect(mediaPicker.getByText("Updating preview", { exact: true })).toHaveCount(0);
+      await expect(mediaPicker.locator('[aria-busy="true"]')).toHaveCount(0);
       await expect
         .poll(() =>
           memePreview.evaluate(
@@ -389,9 +390,7 @@ test.describe("product screenshot capture", () => {
       await page.setViewportSize(captureViewport);
       await page.goto(`/calendar?workspace=${workspace.id}`);
       await expect(page.getByRole("heading", { name: "Posts", exact: true })).toBeVisible();
-      await expect(
-        page.locator('[data-slot="page-navigation"]').getByText("August 2026", { exact: true }),
-      ).toBeVisible();
+      await expect(page.getByTestId("calendar-period")).toHaveText("August 2026");
       await expect(page.locator("[data-calendar-item]")).toHaveCount(
         fixtures.calendarPublications.length,
       );
@@ -409,23 +408,23 @@ test.describe("product screenshot capture", () => {
 
       await page.goto(`/analytics?workspace=${workspace.id}`);
       await expect(page.getByRole("heading", { name: "Analytics", level: 1 })).toBeVisible();
-      await expect(page.getByTestId("analytics-tile-followers")).toContainText("6.9K");
-      const dailyViewsChart = page.getByRole("group", { name: "Visibility", exact: true });
+      await expect(page.getByTestId("analytics-tile-followers")).toContainText("+157");
+      const dailyViewsChart = page.getByRole("group", { name: "Views", exact: true });
       await expect(dailyViewsChart).toBeVisible();
-      await expect(page.getByTestId("analytics-network-profile")).toBeVisible();
+      await expect(page.getByTestId("analytics-highlight").first()).toBeVisible();
       await capture(page, `analytics-${captureScheme}.png`, [
-        page.getByRole("heading", { name: "Audience by network" }),
+        page.getByTestId("analytics-tile-followers"),
         dailyViewsChart,
       ]);
 
       await captureDetail(dailyViewsChart, `analytics-detail-${captureScheme}.png`);
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: captureViewport.height });
-        const audience = page.getByRole("region", { name: "Audience by network", exact: true });
-        await expect(audience.getByTestId("analytics-composition-chart")).toBeVisible();
+        const networks = page.getByRole("region", { name: "By account", exact: true });
+        await expect(networks.getByTestId("analytics-account-performance").first()).toBeVisible();
         await page.mouse.move(0, 0);
-        await audience.screenshot({
-          path: `.impeccable/review/dither-migration/audience-${width}-${captureScheme}.png`,
+        await networks.screenshot({
+          path: `.impeccable/review/dither-migration/networks-${width}-${captureScheme}.png`,
           animations: "disabled",
         });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -459,6 +458,10 @@ test.describe("product screenshot capture", () => {
       });
       fixtures.enableEditorMedia();
       await page.goto(`/image-editor/new?workspace=${workspace.id}`);
+      // Templates arrive after the page; the capture then waits for the rest of their previews.
+      await expect(
+        page.getByRole("region", { name: "Templates", exact: true }).getByRole("img").first(),
+      ).toBeVisible();
       await capture(page, `image-start-${captureScheme}.png`, [
         page.getByRole("heading", { name: "Choose a format" }),
       ]);
@@ -708,7 +711,6 @@ test.describe("product screenshot capture", () => {
       execute(`UPDATE users SET is_admin = TRUE WHERE email = '${email}'`);
       await createWorkspace(request, admin.token, "Studio");
       await openAccounts(page, admin.token);
-      await page.goto("/settings?tab=configuration&section=provider-apps");
       await page.getByRole("button", { name: "Set up Zernio" }).click();
       const dialog = page.getByRole("dialog");
       for (const name of ["Facebook", "Instagram", "Threads"]) {
@@ -741,7 +743,7 @@ test.describe("product screenshot capture", () => {
       await openAccounts(page, auth.token);
       await page
         .getByTestId("provider-card-instagram")
-        .getByRole("button", { name: "Connect", exact: true })
+        .getByRole("button", { name: "Connect Instagram", exact: true })
         .click();
       const dialog = page.getByRole("dialog", { name: "Connect Instagram" });
       await expect(dialog.getByRole("button", { name: /Continue with Zernio/ })).toBeVisible();
@@ -1305,7 +1307,7 @@ test.describe("ideas and inbox capture", () => {
   for (const captureScheme of ["dark", "light"] as const) {
     test(`captures ideas in ${captureScheme} mode`, async ({ page }) => {
       await open(page, captureScheme);
-      await page.goto(`/ideate?build=${buildID}&workspace_id=${workspaceID}`);
+      await page.goto(`/ideas?build=${buildID}&workspace_id=${workspaceID}`);
       const choices = page.getByRole("button", { name: "Use this post", exact: true });
       await expect(choices).toHaveCount(4);
       await page.mouse.move(0, 0);
@@ -1318,8 +1320,9 @@ test.describe("ideas and inbox capture", () => {
     test(`captures the inbox in ${captureScheme} mode`, async ({ page }) => {
       await open(page, captureScheme);
       await page.goto(`/inbox/engagement?workspace_id=${workspaceID}`);
-      const threads = page.getByRole("main").locator("section[aria-label]");
-      await expect(threads).toHaveCount(3);
+      const threads = page.locator("[data-inbox-row]");
+      await expect(threads.first()).toBeVisible();
+      await expect(page.getByTestId("inbox-post-context")).toBeVisible();
       await expect(page.getByText("Clara Nunes").first()).toBeVisible();
       await page.mouse.move(0, 0);
       await capture(page, `inbox-${captureScheme}.png`, [
@@ -1383,6 +1386,14 @@ async function capture(page: Page, filename: string, landmarks: Locator[]) {
     Array.from(document.images)
       .filter((image) => image.loading !== "lazy" || image.getBoundingClientRect().width > 0)
       .every((image) => image.complete && image.naturalWidth > 0),
+  );
+  // Previews drawn in the browser stand behind a placeholder until they are ready.
+  await page.waitForFunction(
+    () =>
+      !Array.from(document.querySelectorAll('[data-slot="skeleton"]')).some((placeholder) => {
+        const box = placeholder.getBoundingClientRect();
+        return box.width > 0 && box.bottom > 0 && box.top < window.innerHeight;
+      }),
   );
   await expect(
     page.getByRole("region", { name: /Notifications/u }).getByRole("listitem"),

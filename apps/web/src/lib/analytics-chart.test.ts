@@ -1,95 +1,127 @@
 import { expect, it } from 'vitest';
-import { chartRange, performanceChart } from './analytics-chart.ts';
+import {
+	accountDays,
+	audienceByNetwork,
+	chartRange,
+	comparableAxes,
+	dailyValues,
+	moversOf,
+	networkChart,
+	networkProfiles,
+	networkReading,
+	postsByDay,
+	profileShares
+} from './analytics-chart.ts';
 
 const first = '2026-03-28';
 const last = '2026-03-30';
-const followers = [
-	{ date: first, value: 104 },
-	{ date: last, value: 99 }
-];
-const account = { platform: 'linkedin', follower_series: followers };
-const youtube = { platform: 'youtube', follower_series: followers };
-const item = (platform: string, value: number) => ({
+const item = (publication: string, account: string, platform: string, value: number) => ({
+	key: `${publication}-${account}`,
+	label: publication,
+	publication_id: publication,
+	account_id: account,
+	platform,
+	value
+});
+const trends = {
+	visibility: [
+		{
+			date: first,
+			value: 60,
+			items: [
+				item('launch', 'a', 'x', 40),
+				item('launch', 'b', 'linkedin', 15),
+				item('tip', 'a', 'x', 5)
+			]
+		},
+		{ date: last, value: 27, items: [item('tip', 'a', 'x', 30), item('launch', 'a', 'x', -3)] }
+	]
+};
+
+it('keeps a day between measurements on the axis without calling it a measured zero', () => {
+	expect(dailyValues('visibility', trends, String)).toEqual([
+		{ date: first, label: first, value: 60, measured: true },
+		{ date: '2026-03-29', label: '2026-03-29', value: 0, measured: false },
+		{ date: last, label: last, value: 27, measured: true }
+	]);
+});
+
+const change = (account_id: string, platform: string, value: number, since?: string) => ({
+	key: account_id,
+	label: account_id,
+	account_id,
 	platform,
 	value,
-	key: 'secret-id',
-	label: 'private post',
-	account_id: 'secret-id'
+	since
 });
+// Nobody read the 29th. Bluesky was last read long before the 30th, X on the 28th.
+const followerTrends = {
+	followers: [
+		{ date: first, value: 3, items: [change('a', 'x', 5), change('b', 'threads', -2)] },
+		{
+			date: last,
+			value: 11,
+			items: [change('a', 'x', 12, first), change('c', 'bluesky', -1, '2026-03-20')]
+		}
+	]
+};
 
-it('shares only comparable daily values, grouping aliases and the remaining networks like the live chart', () => {
-	const chart = performanceChart(
-		'engagement',
-		[
-			{
-				date: first,
-				value: 2000,
-				items: [
-					item('YouTube', 1000),
-					item('', 500),
-					item('x', 6),
-					item('twitter', 5),
-					item('linkedin', 8),
-					item('instagram', 7),
-					item('bluesky', 6),
-					item('threads', 2),
-					item('mastodon:private.example', 1)
-				]
-			},
-			{ date: last, value: 2, items: [item('mastodon', 2)] }
-		],
-		followers,
-		[account, youtube],
-		String,
-		'Other networks'
-	);
-	expect(chart?.series.map(({ label }) => label)).toEqual([
-		'X',
-		'LinkedIn',
-		'Instagram',
-		'Bluesky',
-		'Other networks'
+it('keeps a day without a follower reading empty and says what the next change covers', () => {
+	const days = dailyValues('followers', followerTrends, String);
+	expect(days.map(({ value, measured }) => [value, measured])).toEqual([
+		[3, true],
+		[0, false],
+		[11, true]
 	]);
-	expect(chart?.rows.map((row) => chart.series.map((s) => s.value(row)))).toEqual([
-		[11, 8, 7, 6, 3],
-		[0, 0, 0, 0, 2]
-	]);
-	expect(JSON.stringify(chart)).not.toMatch(/secret|private|youtube/i);
+	expect(dailyValues('followers', undefined, String)).toEqual([]);
+
+	const reading = (platform: string, from: string, to: string) =>
+		networkReading(followerTrends.followers, platform, ['x', 'threads'], from, to);
+	expect(reading('x', '2026-03-29', '2026-03-29')).toBeNull();
+	expect(reading('x', last, last)).toEqual({ since: first });
+	expect(reading('threads', last, last)).toBeNull();
+	// The named networks leave Bluesky to the rest.
+	expect(reading('', last, last)).toEqual({ since: '2026-03-20' });
+	// A run of days that holds the whole gap has nothing to add.
+	expect(reading('x', first, last)).toEqual({ since: undefined });
 });
 
-it('uses the scoped follower history including decreases, without YouTube or individual account labels', () => {
-	const chart = performanceChart(
-		'followers',
-		[],
-		followers,
-		[account, youtube],
-		String,
-		'Other accounts'
-	);
-	expect(chart?.series.map(({ label }) => label)).toEqual(['LinkedIn']);
-	expect(chart?.rows.map((row) => chart.series[0].value(row))).toEqual([104, 99]);
-});
-
-it('offers no image for empty, YouTube-only or insufficient daily data', () => {
-	expect(performanceChart('visibility', [], followers, [account], String, '')).toBeNull();
+it('names the accounts that lost followers beside the ones that gained them', () => {
 	expect(
-		performanceChart(
-			'visibility',
-			[
-				{
-					date: first,
-					value: 200,
-					items: [item('youtube', 200), item('x', 0)]
-				}
-			],
-			[],
-			[],
-			String,
-			''
-		)
-	).toBeNull();
-	expect(performanceChart('followers', [], followers.slice(1), [account], String, '')).toBeNull();
-	expect(performanceChart('followers', [], followers, [youtube], String, '')).toBeNull();
+		moversOf('followers', followerTrends, first).map(({ key, value }) => [key, value])
+	).toEqual([
+		['a', 5],
+		['b', -2]
+	]);
+	expect(moversOf('followers', followerTrends, last)[0]).toMatchObject({ key: 'a', since: first });
+});
+
+it('names the post behind a day and behind the whole range, adding its networks together', () => {
+	expect(moversOf('visibility', trends, last).map(({ key, value }) => [key, value])).toEqual([
+		['tip', 30]
+	]);
+	const [top, second] = moversOf('visibility', trends, first, last);
+	expect(top).toMatchObject({ key: 'launch', value: 52, platforms: ['x', 'linkedin'] });
+	expect(second).toMatchObject({ key: 'tip', value: 35 });
+});
+
+it('splits the same total between accounts and leaves unmeasured accounts out', () => {
+	const days = dailyValues('visibility', trends, String);
+	const accounts = accountDays('visibility', trends, days);
+	expect([...accounts]).toEqual([
+		['a', [45, 0, 27]],
+		['b', [15, 0, 0]]
+	]);
+});
+
+it('marks a post on its Workspace day', () => {
+	const post = {
+		publication_id: 'late',
+		title: 'Late',
+		published_at: '2026-03-28T23:30:00Z',
+		platforms: ['x']
+	};
+	expect([...postsByDay([post], 'Europe/Paris').keys()]).toEqual(['2026-03-29']);
 });
 
 it('keeps inclusive custom dates and labels presets with Workspace days across DST', () => {
@@ -97,12 +129,109 @@ it('keeps inclusive custom dates and labels presets with Workspace days across D
 		range_start: '2026-03-27T23:30:00Z',
 		generated_at: '2026-03-29T22:30:00Z'
 	};
-	expect(chartRange(snapshot, '', '', 'Europe/Paris')).toEqual({
-		from: first,
-		to: last
-	});
+	expect(chartRange(snapshot, '', '', 'Europe/Paris')).toEqual({ from: first, to: last });
 	expect(chartRange(snapshot, first, first, 'America/Los_Angeles')).toEqual({
 		from: first,
 		to: first
 	});
+});
+
+const threeDays = [first, '2026-03-29', last].map((date) => ({
+	date,
+	label: date,
+	value: 0,
+	measured: true
+}));
+const runs = (from: string, to: string) => `${from} to ${to}`;
+
+it('stacks each network and adds its results over a run of days, losses included', () => {
+	const accounts = new Map([
+		['a', [1, 2, 4]],
+		['b', [10, 20, 40]],
+		['c', [-100, 100, 100]]
+	]);
+	const platforms = new Map([
+		['a', 'x'],
+		['b', 'x'],
+		['c', 'linkedin']
+	]);
+	const chart = (values: Map<string, number[]>) =>
+		networkChart(
+			threeDays.map((day, index) => ({ ...day, value: index + 1 })),
+			values,
+			(id) => platforms.get(id),
+			{ step: 2, formatRange: runs, otherLabel: 'Other', whole: { label: 'Views', color: 'ink' } }
+		);
+	expect(chart(accounts).series.map(({ platform }) => platform)).toEqual(['linkedin', 'x']);
+	expect(chart(accounts).bars.map(({ label, values }) => [label, values])).toEqual([
+		[`${first} to 2026-03-29`, [0, 33]],
+		[last, [100, 44]]
+	]);
+	// Results that name no account still draw, as one series under the measure's own name.
+	const whole = chart(new Map());
+	expect(whole.series).toEqual([{ platform: '', label: 'Views', color: 'ink' }]);
+	expect(whole.bars.map(({ values }) => values)).toEqual([[3], [3]]);
+});
+
+it('groups small networks under one name without losing anyone', () => {
+	const audience = (count: number) =>
+		audienceByNetwork(
+			['x', 'linkedin', 'threads', 'instagram', 'bluesky', 'mastodon', 'tiktok']
+				.slice(0, count)
+				.map((platform, index) => ({
+					platform,
+					metrics: { followers: 100 - index },
+					follower_delta: index
+				})),
+			'Other'
+		);
+	expect(audience(6).map(({ platform }) => platform)).toContain('mastodon');
+	expect(audience(7)).toHaveLength(6);
+	expect(audience(7).at(-1)).toMatchObject({
+		label: 'Other',
+		followers: 95 + 94,
+		gained: 5 + 6,
+		accounts: 2
+	});
+	expect(audienceByNetwork([{ platform: 'x', metrics: {} }], 'Other')).toEqual([]);
+});
+
+it('keeps unmeasured numbers out of a profile instead of calling them zero', () => {
+	const account = (account_id: string, platform: string, followers?: number, delta?: number) => ({
+		account_id,
+		platform,
+		followers,
+		follower_delta: delta
+	});
+	const [x, bluesky, linkedin] = networkProfiles(
+		[
+			account('x-views', 'x', 110, 10),
+			account('x-likes', 'x'),
+			account('sky', 'bluesky', 50, 0),
+			account('page', 'linkedin', 220, 20)
+		],
+		new Map([
+			['x-views', [600, 400]],
+			['page', [500]]
+		]),
+		new Map([
+			['x-likes', [30]],
+			['sky', [5]],
+			['page', [50]]
+		])
+	);
+	// One X account reported views, the other engagement. That is not a rate.
+	expect(x).toMatchObject({ visibility: 1000, engagement: 30, rate: null, growth: 0.1 });
+	expect(bluesky).toMatchObject({ visibility: null, rate: null, growth: 0, gained: 0 });
+	expect(linkedin).toMatchObject({ rate: 0.1, growth: 0.1 });
+
+	expect(comparableAxes([x!, linkedin!])).toMatchObject({ missing: ['rate'], without: [x] });
+	expect(comparableAxes([bluesky!, linkedin!])).toMatchObject({
+		shared: ['engagement', 'gained', 'growth'],
+		without: [bluesky]
+	});
+	expect(profileShares([x!, linkedin!], ['visibility', 'gained'])).toEqual([
+		[1, 0.5],
+		[0.5, 1]
+	]);
 });

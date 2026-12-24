@@ -125,7 +125,7 @@
 	}
 </script>
 
-<div class="border-t pt-6">
+<div id="external-applications" class="scroll-mt-24 border-t pt-6">
 	<SectionHeader title={m.settings_external_apps()} class="mb-4" />
 
 	{#if error}<InlineNotice tone="error" message={error} class="mb-4" />{/if}
@@ -133,7 +133,7 @@
 		<InlineNotice tone="warning" class="mb-4">
 			<p class="font-medium">{m.settings_external_apps_copy_secret()}</p>
 			<p class="mt-2 font-mono text-xs break-all">{createdClientID}</p>
-			<p class="mt-1 font-mono text-xs break-all">{revealedSecret}</p>
+			<p class="mt-1 font-mono text-xs break-all" data-feedback-redact>{revealedSecret}</p>
 		</InlineNotice>
 	{/if}
 
@@ -241,6 +241,7 @@
 
 <DestructiveConfirmDialog
 	bind:open={revokeOpen}
+	mark="stop"
 	title={m.settings_external_app_revoke_title()}
 	description={m.settings_external_app_revoke_body()}
 	confirmLabel={m.settings_revoke()}

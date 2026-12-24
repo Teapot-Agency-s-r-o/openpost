@@ -16,11 +16,10 @@
 	import {
 		isBrowserHandledClick,
 		isNavigationItemActive,
-		canReviewInWorkspace,
 		isConfinedApprover,
 		isNavigationItemAvailable,
-		makeNavigation,
-		overviewNavigation,
+		dailyNavigation,
+		otherNavigation,
 		primaryNavigation,
 		type PrimaryNavigationItem
 	} from '#lib/app-navigation.ts';
@@ -34,21 +33,15 @@
 	import WorkspaceMenuItems from './workspace-menu-items.svelte';
 	import CreateWorkspaceDialog from './create-workspace-dialog.svelte';
 	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
-	import type { ThemeIconRole } from '@openpost/ui/themes/index';
 	import type { Workspace } from '#lib/api/client.ts';
 	import NotificationBell from './notification-bell.svelte';
 	import { Button } from '@openpost/ui/components/button';
 	import { Tip } from '@openpost/ui/components/tooltip';
 	import { commandPalette } from '#lib/components/command-palette/palette-store.svelte.ts';
 	import { formatShortcut, isApplePlatform } from '#lib/shortcuts.ts';
-	import { createQuery } from '@tanstack/svelte-query';
-	import {
-		formatUnreadBadge,
-		inboxUnreadQueryOptions,
-		inboxUnreadTotal
-	} from '#lib/query/inbox.ts';
-	import { publicationReviewInboxQueryOptions } from '@openpost/query-catalog';
-	import { publicationReviewQueryAPI } from '#lib/query/publication-reviews.ts';
+	import { formatUnreadBadge } from '#lib/query/inbox.ts';
+	import { createNavigationCounts } from '#lib/query/navigation-counts.svelte.ts';
+	import { navigationIcon, navigationLabel } from '#lib/navigation-presentation.ts';
 
 	let authState = $derived($auth);
 	let createWorkspaceOpen = $state(false);
@@ -75,13 +68,13 @@
 		label: navigationLabel(item.id),
 		icon: navigationIcon(item.id)
 	});
-	// One list: separate unlabeled groups read as an arbitrary split.
-	const workspaceItems = $derived(
-		[...overviewNavigation, ...makeNavigation]
-			.filter((item) => item.id !== 'ideate' || workspaceCtx.currentWorkspace?.can_edit)
+	const available = (items: readonly PrimaryNavigationItem[]) =>
+		items
+			.filter((item) => item.id !== 'ideas' || workspaceCtx.currentWorkspace?.can_edit)
 			.filter((item) => isNavigationItemAvailable(item, workspaceCtx.currentWorkspace))
-			.map(withPresentation)
-	);
+			.map(withPresentation);
+	const dailyItems = $derived(available(dailyNavigation));
+	const otherItems = $derived(available(otherNavigation));
 	const footerItems = $derived(
 		primaryNavigation
 			.filter((item) => item.id === 'accounts' || item.id === 'settings')
@@ -89,26 +82,7 @@
 			.map(withPresentation)
 	);
 	const confined = $derived(isConfinedApprover(workspaceCtx.currentWorkspace));
-	const inboxSummary = createQuery(() => {
-		const options = inboxUnreadQueryOptions(workspaceCtx.currentWorkspace?.id ?? '');
-		return confined ? { ...options, enabled: false } : options;
-	});
-	const inboxUnread = $derived(inboxUnreadTotal(inboxSummary.data));
-	// Posts waiting for this client, from the same read the Review page shows.
-	const reviewInbox = createQuery(() => ({
-		...publicationReviewInboxQueryOptions(
-			publicationReviewQueryAPI,
-			workspaceCtx.currentWorkspace?.id ?? ''
-		),
-		enabled:
-			Boolean(workspaceCtx.currentWorkspace?.client_reviews_enabled) &&
-			canReviewInWorkspace(workspaceCtx.currentWorkspace)
-	}));
-	const reviewsWaiting = $derived(reviewInbox.data?.items.length ?? 0);
-	function navigationBadge(id: PrimaryNavigationItem['id']) {
-		if (id === 'review') return reviewsWaiting;
-		return id === 'communications' ? inboxUnread : 0;
-	}
+	const counts = createNavigationCounts();
 	const showPlanner = $derived(!confined && !sidebar.isMobile && sidebar.state === 'expanded');
 	const showDrafts = $derived(
 		showPlanner &&
@@ -116,64 +90,6 @@
 				? sidebarPreferences.draftsOnCalendar
 				: sidebarPreferences.draftsVisible)
 	);
-
-	function navigationIcon(id: PrimaryNavigationItem['id']): ThemeIconRole {
-		switch (id) {
-			case 'new':
-				return 'compose';
-			case 'publications':
-				return 'publications';
-			case 'review':
-				return 'check';
-			case 'analytics':
-				return 'analytics';
-			case 'links':
-				return 'link';
-			case 'ideate':
-				return 'sparkles';
-			case 'communications':
-				return 'communications';
-			case 'media':
-				return 'media';
-			case 'workflows':
-				return 'repeat';
-			case 'studio':
-				return 'editors';
-			case 'accounts':
-				return 'organization';
-			default:
-				return 'settings';
-		}
-	}
-
-	function navigationLabel(id: PrimaryNavigationItem['id']) {
-		switch (id) {
-			case 'new':
-				return m.common_new_post();
-			case 'publications':
-				return m.common_posts();
-			case 'review':
-				return m.nav_review();
-			case 'analytics':
-				return m.common_analytics();
-			case 'links':
-				return m.compose_ai_context_links();
-			case 'ideate':
-				return m.common_create();
-			case 'communications':
-				return m.common_inbox();
-			case 'media':
-				return m.common_media();
-			case 'workflows':
-				return m.nav_automations();
-			case 'studio':
-				return m.nav_studio();
-			case 'accounts':
-				return m.common_accounts();
-			case 'settings':
-				return m.common_settings();
-		}
-	}
 
 	function initials(value: string) {
 		const parts = value
@@ -233,57 +149,56 @@
 	<span class="text-background/70 tabular-nums">{commandPaletteShortcut}</span>
 {/snippet}
 
-{#snippet navigationList(items: ReturnType<typeof withPresentation>[], testId: string)}
-	<Sidebar.Group class="shrink-0 p-0">
-		<Sidebar.GroupContent>
-			<Sidebar.Menu class="gap-0.5" data-testid={testId}>
-				{#each items as item (item.id)}
-					<Sidebar.MenuItem>
-						{@const active = isSidebarNavigationItemActive(item)}
-						{@const badge = navigationBadge(item.id)}
-						{@const label =
-							badge === 0
-								? item.label
-								: item.id === 'review'
-									? m.nav_waiting_label({ label: item.label, count: badge })
-									: m.nav_unread_label({ label: item.label, count: badge })}
-						<Sidebar.MenuButton
-							isActive={active}
-							class="h-9 text-sm [@media(pointer:coarse)]:h-11"
-							tooltipContent={label}
-							onclick={(event) => handleNavigationClick(event, item.href)}
-						>
-							{#snippet child({ props })}
-								<a
-									{...props}
-									href={navigationHref(item.href)}
-									aria-current={active ? 'page' : undefined}
-									aria-label={badge > 0 ? label : undefined}
-								>
-									<span class="relative inline-flex">
-										<ThemeIcon role={item.icon} class="size-4" />
-										{#if badge > 0}
-											<span
-												class="absolute -end-0.5 -top-0.5 hidden size-1.5 rounded-full bg-primary group-data-[collapsible=icon]:block"
-												aria-hidden="true"
-											></span>
-										{/if}
-									</span>
-									<span>{item.label}</span>
-								</a>
-							{/snippet}
-						</Sidebar.MenuButton>
-						{#if badge > 0}
-							<Sidebar.MenuBadge
-								class="top-2 rounded-full bg-primary text-[10px] font-semibold text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-active/menu-button:text-primary-foreground [@media(pointer:coarse)]:top-3"
-								aria-hidden="true">{formatUnreadBadge(badge)}</Sidebar.MenuBadge
-							>
-						{/if}
-					</Sidebar.MenuItem>
-				{/each}
-			</Sidebar.Menu>
-		</Sidebar.GroupContent>
-	</Sidebar.Group>
+{#snippet navigationRows(items: ReturnType<typeof withPresentation>[], quiet: boolean)}
+	{#each items as item (item.id)}
+		<Sidebar.MenuItem>
+			{@const active = isSidebarNavigationItemActive(item)}
+			{@const badge = counts.count(item.id)}
+			{@const label = counts.label(item.id)}
+			<Sidebar.MenuButton
+				isActive={active}
+				class={[
+					'text-sm [@media(pointer:coarse)]:h-11',
+					quiet
+						? 'h-8 font-normal text-sidebar-foreground/75 data-active:text-sidebar-accent-foreground'
+						: 'h-9 font-medium'
+				]}
+				tooltipContent={label}
+				onclick={(event) => handleNavigationClick(event, item.href)}
+			>
+				{#snippet child({ props })}
+					<a
+						{...props}
+						href={navigationHref(counts.href(item))}
+						aria-current={active ? 'page' : undefined}
+						aria-label={badge > 0 ? label : undefined}
+					>
+						<span class="relative inline-flex">
+							<ThemeIcon role={item.icon} class="size-4" />
+							{#if badge > 0}
+								<span
+									class="absolute -end-0.5 -top-0.5 hidden size-1.5 rounded-full bg-primary group-data-[collapsible=icon]:block"
+									aria-hidden="true"
+								></span>
+							{/if}
+						</span>
+						<span>{item.label}</span>
+					</a>
+				{/snippet}
+			</Sidebar.MenuButton>
+			{#if badge > 0}
+				<Sidebar.MenuBadge
+					class={[
+						'end-2 text-sidebar-foreground/70 [@media(pointer:coarse)]:top-3',
+						quiet
+							? 'peer-data-[size=default]/menu-button:top-1.5'
+							: 'peer-data-[size=default]/menu-button:top-2'
+					]}
+					aria-hidden="true">{formatUnreadBadge(badge)}</Sidebar.MenuBadge
+				>
+			{/if}
+		</Sidebar.MenuItem>
+	{/each}
 {/snippet}
 
 <Sidebar.Root collapsible="icon" class="pt-[env(safe-area-inset-top)]">
@@ -316,7 +231,7 @@
 								<button
 									{...props}
 									type="button"
-									class="flex min-h-10 min-w-0 flex-1 items-center gap-1 rounded-md border border-sidebar-border bg-field px-2.5 text-start group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:flex-none group-data-[collapsible=icon]:justify-center hover:bg-navigation-hover focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none data-[state=open]:bg-navigation-hover"
+									class="flex min-h-10 min-w-0 flex-1 items-center gap-1 rounded-md border border-sidebar-border bg-field px-2.5 text-start group-data-[collapsible=icon]:flex-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:px-1.5 hover:bg-navigation-hover focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none data-[state=open]:bg-navigation-hover"
 									aria-label={`${m.sidebar_switch_workspace()}: ${currentWorkspaceName}`}
 									data-testid="workspace-menu-trigger"
 								>
@@ -396,7 +311,7 @@
 						<span class="min-w-0 flex-1 truncate">{m.command_palette_open()}</span>
 						<kbd
 							dir="ltr"
-							class="ms-auto shrink-0 font-sans text-xs text-sidebar-foreground/55 group-data-[collapsible=icon]:hidden"
+							class="ms-auto shrink-0 font-sans text-xs text-sidebar-foreground/70 group-data-[collapsible=icon]:hidden"
 							>{commandPaletteShortcut}</kbd
 						>
 					</Sidebar.MenuButton>
@@ -404,14 +319,28 @@
 			</Sidebar.Menu>{/if}
 	</Sidebar.Header>
 
-	<Sidebar.Content class="gap-4 overflow-y-auto px-2 py-2">
-		{@render navigationList(workspaceItems, 'sidebar-workspace-navigation')}
-		{#if showPlanner}<SidebarUpNext onNavigate={navigate} />{/if}
+	<Sidebar.Content class="gap-3 overflow-y-auto px-2 py-2">
+		<Sidebar.Group class="shrink-0 p-0">
+			<Sidebar.GroupContent>
+				<Sidebar.Menu class="gap-0.5" data-testid="sidebar-workspace-navigation">
+					{@render navigationRows(dailyItems, false)}
+					{#if otherItems.length > 0}<li class="h-2.5" aria-hidden="true"></li>{/if}
+					{@render navigationRows(otherItems, true)}
+				</Sidebar.Menu>
+			</Sidebar.GroupContent>
+		</Sidebar.Group>
+		<!-- Today already draws the queue. -->
+		{#if showPlanner && currentPath !== '/today'}<SidebarUpNext
+				compact={showDrafts}
+				onNavigate={navigate}
+			/>{/if}
 		{#if showDrafts}<SidebarPlanner onNavigate={navigate} />{/if}
 	</Sidebar.Content>
 
 	<Sidebar.Footer class="p-2" data-testid="sidebar-workspace-footer">
-		{@render navigationList(footerItems, 'sidebar-footer-navigation')}
+		<Sidebar.Menu class="gap-0.5" data-testid="sidebar-footer-navigation">
+			{@render navigationRows(footerItems, true)}
+		</Sidebar.Menu>
 		<ReleaseNotice collapsed={sidebar.state === 'collapsed'} />
 		<Sidebar.Menu data-testid="sidebar-secondary-navigation">
 			<Sidebar.MenuItem>
@@ -434,8 +363,10 @@
 									</Avatar.Fallback>
 								</Avatar.Root>
 								<div class="grid min-w-0 flex-1 text-start leading-tight">
-									<span class="truncate text-sm font-medium">{userDisplayName}</span>
-									<span class="truncate text-xs text-sidebar-foreground/62"
+									<span class="truncate text-ui-start text-sm font-medium" dir="auto"
+										>{userDisplayName}</span
+									>
+									<span class="truncate text-ui-start text-xs text-sidebar-foreground/62" dir="ltr"
 										>{authState.user?.email}</span
 									>
 								</div>

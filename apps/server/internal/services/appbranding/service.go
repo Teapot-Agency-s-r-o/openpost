@@ -91,6 +91,7 @@ type Service struct {
 func New(db *bun.DB, storage mediastore.BlobStorage) *Service {
 	return &Service{db: db, storage: storage}
 }
+
 // Teapot fork: the app is called Teapot Social (approved 18. 12. 2026).
 func Default() Profile { return Profile{DisplayName: "Teapot Social"} }
 

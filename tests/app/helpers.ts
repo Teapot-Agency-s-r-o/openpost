@@ -144,19 +144,15 @@ export async function createPublication(
 }
 
 export async function authenticatePage(page: Page, token: string) {
-  await Promise.all([
-    page.context().addCookies([
-      {
-        name: "openpost_session",
-        value: token,
-        domain: "127.0.0.1",
-        path: "/",
-        httpOnly: true,
-        sameSite: "Lax",
-      },
-    ]),
-    // Most suites exercise the composer at `/`. Posts entry has its own coverage.
-    page.addInitScript(() => localStorage.setItem("openpost-landing", "compose")),
+  await page.context().addCookies([
+    {
+      name: "openpost_session",
+      value: token,
+      domain: "127.0.0.1",
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+    },
   ]);
 }
 
@@ -179,15 +175,10 @@ export async function clickComposerDeliveryAction(page: Page, name: string) {
 }
 
 export async function openComposerPlatformSettings(page: Page): Promise<void> {
-  const toolbar = page.getByTestId("composer-variant-toolbar");
-  // With nothing else to offer, the toolbar shows Platform settings as a plain button.
-  const menu = toolbar.getByRole("button", { name: "Variant options", exact: true });
-  if (await menu.isVisible()) {
-    await menu.click();
-    await page.getByRole("menuitem", { name: "Platform settings", exact: true }).click();
-  } else {
-    await toolbar.getByRole("button", { name: "Platform settings", exact: true }).click();
-  }
+  await page
+    .getByTestId("composer-variant-toolbar")
+    .getByRole("button", { name: "Platform settings", exact: true })
+    .click();
 }
 
 /** The open design's or project's name: the first menu of the editor menubar. */

@@ -27,6 +27,7 @@ import (
 	"github.com/openpost/backend/internal/services/mcpoauth"
 	messagingservice "github.com/openpost/backend/internal/services/messaging"
 	"github.com/openpost/backend/internal/services/notifications"
+	"github.com/openpost/backend/internal/services/reviewlinks"
 	"github.com/openpost/backend/internal/services/scratchpad"
 	"github.com/openpost/backend/internal/services/sessions"
 	"github.com/openpost/backend/internal/services/workspaceaccess"
@@ -68,6 +69,9 @@ func sweepValue(name string) (string, bool) {
 	}
 }
 
+// sweepReviewLinkID names a link another person made.
+const sweepReviewLinkID = "0f0c6a52-3a5c-4a70-9d5e-6f7f6f1f8a11"
+
 func sweepPathValue(path, name string) string {
 	if value, ok := sweepValue(name); ok {
 		return value
@@ -81,6 +85,8 @@ func sweepPathValue(path, name string) string {
 		return "account-1"
 	case strings.HasPrefix(path, "/media/"):
 		return "media-1"
+	case strings.HasPrefix(path, "/review-links/"):
+		return sweepReviewLinkID
 	default:
 		return "draft-1"
 	}
@@ -219,7 +225,21 @@ func runReviewOnlySweep(t *testing.T) map[string]sweepResult {
 		Type: "zernio_connect", UserID: "client-1", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
 		Payload: `{"Workspace":"ws-1","Network":"linkedin","RemoteID":"pending-1"}`,
 	})
+	issued := time.Now().UTC().Truncate(time.Microsecond)
+	insert(&reviewlinks.Link{ID: sweepReviewLinkID, WorkspaceID: "ws-1", IssuerID: "user-1", MembershipAt: issued, TokenHash: strings.Repeat("b", 64), CreatedAt: issued, ExpiresAt: issued.Add(time.Hour)})
+	unknownToken := strings.Repeat("a", 64)
+	weekCard := map[string]any{
+		"workspace_id": note.WorkspaceID, "shape": "square", "appearance": "light",
+		"labels": map[string]any{
+			"period": "last week", "seen": "views", "sent": "posts sent", "followers": "followers", "streak": "weeks in a row",
+			"answered": "replies", "versus": "on the week before", "days": []string{"M", "T", "W", "T", "F", "S", "S"},
+		},
+	}
 	bodies := map[string]any{
+		"preview-week-card":      weekCard,
+		"export-week-card":       weekCard,
+		"open-review-link":       map[string]any{"token": unknownToken},
+		"decide-review-link":     map[string]any{"token": unknownToken, "name": "Client", "decision": "approved", "items": []map[string]any{{"review_id": "review-1", "epoch": 1}}},
 		"revoke-connection-link": map[string]string{"workspace_id": "ws-1", "id": "5cd9b01c-8e95-41d9-b633-6aef9ab3e956"},
 		"complete-zernio":        map[string]string{"state": state},
 		"update-scratchpad-item": scratchpad.ScratchpadInput{WorkspaceID: note.WorkspaceID, Text: "Client edit", ExpectedRevision: note.Revision},
@@ -408,6 +428,8 @@ var reviewOnlySweepReachable = map[string]string{
 	"start-connection-link":               "public, requires a live connection link independent of the signed-in user",
 	"review-connection-link":              "public, requires the recipient tab and matching provider challenge",
 	"confirm-connection-link":             "public, requires the recipient tab, exact reviewed account set and current issuing editor",
+	"open-review-link":                    "public, only the secret of a live link shows the versions sent through it; being signed in adds nothing",
+	"decide-review-link":                  "public, only the secret of a live link can answer for the versions sent through it; an unknown one is refused",
 	"approve-publication-reviews":         "decides the caller's own reviews; any other post answers unavailable",
 	"batch-delete-media":                  "answers 200 with every id in failed_ids; nothing is deleted",
 	"confirm-batch-schedule":              "answers 200 with a per-post access failure; nothing is scheduled",
@@ -428,6 +450,7 @@ var reviewOnlySweepReachable = map[string]string{
 	"get-me":                              "the caller's own account, sessions or credentials; no workspace content",
 	"get-notification-preferences":        "the caller's own account, sessions or credentials; no workspace content",
 	"get-organization-ownership-transfer": "answers pending:false to anyone outside the organization's owners",
+	"get-post-builder-status":             "instance configuration or a public catalogue; the same for every signed-in user",
 	"get-prompt-categories":               "instance configuration or a public catalogue; the same for every signed-in user",
 	"get-publication-builder-config":      "instance configuration or a public catalogue; the same for every signed-in user",
 	"get-running-version":                 "instance configuration or a public catalogue; the same for every signed-in user",
@@ -452,6 +475,7 @@ var reviewOnlySweepReachable = map[string]string{
 	"list-public-image-editor-templates":  "instance configuration or a public catalogue; the same for every signed-in user",
 	"list-publications":                   "post list confined by publicationauth.ScopeToReviewer; the private draft is absent",
 	"list-stock-media-providers":          "instance configuration or a public catalogue; the same for every signed-in user",
+	"search-workspace":                    "posts confined by publicationauth.ScopeToReviewer; the private draft and every other kind are absent",
 	"list-workspaces":                     "the caller's own memberships, with review_only_access set",
 	"logout":                              "the caller's own account, sessions or credentials; no workspace content",
 	"readiness-check":                     "instance configuration or a public catalogue; the same for every signed-in user",
@@ -476,7 +500,7 @@ append-provider-certification append-provider-runtime-control apply-video-projec
 authorize-external-application authorize-x-messaging begin-email-change begin-login-passkey
 begin-passkey-reauthentication begin-passkey-registration begin-totp-recovery-code-regeneration
 begin-totp-setup cancel-publication-angle-plan cancel-publication-build cancel-publication-discovery-run
-cancel-repurpose-suggestions change-password
+cancel-repurpose-suggestions change-organization-plan change-password
 commit-publication-build commit-publication-option complete-account-selection complete-x-messaging
 confirm-email-change confirm-email-verification confirm-first-workspace-purchase confirm-totp-setup
 consume-billing-checkout-return consume-user-impersonation-link create-billing-checkout
@@ -494,7 +518,7 @@ get-repurpose-suggestions get-theme-asset-content
 get-theme-revision get-totp-recovery-code-status get-x-messaging-readiness hide-comment
 ingest-diagnostics issue-telegram-connection-code list-image-generations
 list-linkable-oidc-providers list-login-oidc-providers login logout-oidc-session
-mark-notifications-read plan-publication-angles queue-engagement-action
+mark-notifications-read plan-publication-angles preview-organization-plan-change queue-engagement-action
 reauthenticate-with-password register remove-passkey reply-to-comment request-password-reset
 resend-email-change resend-email-verification reset-password resume-billing-checkout
 retry-publication-build retry-repurpose-suggestions rollback-theme save-image-editor-effect-preset

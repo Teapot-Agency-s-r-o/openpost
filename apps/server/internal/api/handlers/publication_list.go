@@ -7,7 +7,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/openpost/backend/internal/models"
+	analyticsservice "github.com/openpost/backend/internal/services/analytics"
 	"github.com/openpost/backend/internal/services/publicationauth"
+	publicationservice "github.com/openpost/backend/internal/services/publications"
 	"github.com/openpost/backend/internal/textsearch"
 	"github.com/uptrace/bun"
 )
@@ -17,6 +19,17 @@ const publicationCalendarOccurrenceSQL = `CASE
 	WHEN publication.status = 'published' THEN COALESCE(publication.actual_run_at, publication.scheduled_at, publication.updated_at, publication.created_at)
 	ELSE publication.scheduled_at
 END`
+
+// The queue lists posts in the order they go out. A post without a date is
+// already on its way and keeps the time it was created.
+const publicationQueueTimeSQL = "COALESCE(publication.scheduled_at, publication.created_at)"
+
+func publicationQueueTime(publication models.Publication) time.Time {
+	if publication.ScheduledAt.IsZero() {
+		return publication.CreatedAt
+	}
+	return publication.ScheduledAt
+}
 
 type publicationListRange struct {
 	createdFrom    time.Time
@@ -40,20 +53,8 @@ func (h *PublicationHandler) listPublicationsPage(ctx context.Context, input *Li
 	}
 
 	var publications []models.Publication
-	query := publicationListQuery(h.db, &publications, input, ranges, reviewerID)
-	if ranges.calendarOrder {
-		query = query.OrderExpr(publicationCalendarOccurrenceSQL + " ASC").Order("publication.id ASC")
-	} else {
-		query = query.Order("publication.created_at DESC", "publication.id DESC")
-		if pageCursor != nil {
-			query = query.Where(
-				"(publication.created_at < ? OR (publication.created_at = ? AND publication.id < ?))",
-				pageCursor.Timestamp,
-				pageCursor.Timestamp,
-				pageCursor.ID,
-			)
-		}
-	}
+	queueOrder := !ranges.calendarOrder && input.ActivityBucket == "scheduled"
+	query := orderPublicationPage(publicationListQuery(h.db, &publications, input, ranges, reviewerID), ranges.calendarOrder, queueOrder, pageCursor)
 	if input.Cursor == "" {
 		query = query.Offset(int64(input.Offset))
 	}
@@ -81,7 +82,11 @@ func (h *PublicationHandler) listPublicationsPage(ctx context.Context, input *Li
 	nextCursor := ""
 	if !ranges.calendarOrder && hasMore && len(publications) > 0 {
 		last := publications[len(publications)-1]
-		nextCursor = encodeTimestampIDCursor(last.CreatedAt, last.ID)
+		position := last.CreatedAt
+		if queueOrder {
+			position = publicationQueueTime(last)
+		}
+		nextCursor = encodeTimestampIDCursor(position, last.ID)
 	}
 	return &PublicationListOutput{
 		TotalCount: int(total),
@@ -92,6 +97,54 @@ func (h *PublicationHandler) listPublicationsPage(ctx context.Context, input *Li
 		HasMore:    hasMore,
 		Body:       body,
 	}, nil
+}
+
+// orderPublicationPage sorts one page and starts it after the cursor.
+func orderPublicationPage(query *bun.SelectQuery, calendarOrder, queueOrder bool, after *timestampIDCursor) *bun.SelectQuery {
+	switch {
+	case calendarOrder:
+		return query.OrderExpr(publicationCalendarOccurrenceSQL + " ASC").Order("publication.id ASC")
+	case queueOrder:
+		query = query.OrderExpr(publicationQueueTimeSQL + " ASC").Order("publication.id ASC")
+		if after != nil {
+			query = query.Where("("+publicationQueueTimeSQL+", publication.id) > (?, ?)", after.Timestamp, after.ID)
+		}
+	default:
+		query = query.Order("publication.created_at DESC", "publication.id DESC")
+		if after != nil {
+			query = query.Where(
+				"(publication.created_at < ? OR (publication.created_at = ? AND publication.id < ?))",
+				after.Timestamp,
+				after.Timestamp,
+				after.ID,
+			)
+		}
+	}
+	return query
+}
+
+// attachHeadlineMetrics adds stored results to the published posts of one page
+// with a single primary-key read bounded by the page's destinations.
+func attachHeadlineMetrics(ctx context.Context, db bun.IDB, workspaceID string, page []PublicationResponse) error {
+	publicationByRendition := map[string]string{}
+	for index := range page {
+		if page[index].Status != models.PublicationStatusPublished {
+			continue
+		}
+		for _, rendition := range page[index].Renditions {
+			publicationByRendition[rendition.ID] = page[index].ID
+		}
+	}
+	headlines, err := analyticsservice.LoadHeadlines(ctx, db, workspaceID, publicationByRendition)
+	if err != nil {
+		return huma.Error500InternalServerError("failed to load publication results")
+	}
+	for index := range page {
+		if headline, ok := headlines[page[index].ID]; ok {
+			page[index].HeadlineMetric = &publicationservice.PublicationHeadlineMetric{Kind: headline.Kind, Value: headline.Value}
+		}
+	}
+	return nil
 }
 
 func validatePublicationListInput(input *ListPublicationsInput) (int, *timestampIDCursor, publicationListRange, error) {
@@ -210,7 +263,7 @@ func publicationListQuery(
 		query = publicationReviewStateQuery(query, reviewStates)
 	}
 	if search := strings.TrimSpace(input.Search); search != "" {
-		query = query.Where(textsearch.Matches("publication.title || ' ' || publication.source_text"), search)
+		query = query.Where(textsearch.Posts("publication.id"), input.WorkspaceID, search, search, search)
 	}
 	if !ranges.createdFrom.IsZero() {
 		query = query.Where("publication.created_at >= ?", ranges.createdFrom)
@@ -219,16 +272,16 @@ func publicationListQuery(
 		query = query.Where("publication.created_at < ?", ranges.createdBefore)
 	}
 	if ranges.calendarOrder {
-		// Upstream: dated drafts plus queued and published posts. Teapot:
-		// activity_bucket=all asks for every status that has a date, so failed
-		// posts show too; a draft's date is its scheduled_at, which never
-		// queues it for delivery.
+		// Upstream: dated drafts plus queued, published and failed posts. Teapot:
+		// activity_bucket=all asks for every status that has a date; a draft's
+		// date is its scheduled_at, which never queues it for delivery.
 		if input.ActivityBucket != "all" {
 			query = query.Where("publication.status IN (?)", bun.List([]string{
 				models.PublicationStatusDraft,
 				models.PublicationStatusScheduled,
 				models.PublicationStatusPublishing,
 				models.PublicationStatusPublished,
+				models.PublicationStatusFailed,
 			}))
 		}
 		query = query.

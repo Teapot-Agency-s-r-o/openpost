@@ -76,7 +76,7 @@ func (h *PublicationHandler) previewBatchSchedule(ctx context.Context, input *Ba
 	}
 	loc, err := time.LoadLocation(workspace.Timezone)
 	if err != nil {
-		return nil, huma.Error400BadRequest("set a valid workspace timezone before planning")
+		return nil, huma.Error400BadRequest("Set the workspace's time zone before you plan posts.")
 	}
 	start, err := time.ParseInLocation(time.DateOnly, input.Body.StartDate, loc)
 	if err != nil {
@@ -269,12 +269,12 @@ func (h *PublicationHandler) batchScheduleConflict(ctx context.Context, db bun.I
 	dayStart := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 	dayEnd := dayStart.AddDate(0, 0, 1)
 	var posts []models.Publication
-	if err := db.NewSelect().Model(&posts).Column("id", "metadata_json", "scheduled_at").Where("workspace_id = ? AND id != ? AND scheduled_at >= ? AND scheduled_at < ?", workspaceID, publicationID, dayStart, dayEnd).Scan(ctx); err != nil {
+	if err := db.NewSelect().Model(&posts).Column("id", "status", "metadata_json", "scheduled_at").Where("workspace_id = ? AND id != ? AND scheduled_at >= ? AND scheduled_at < ?", workspaceID, publicationID, dayStart, dayEnd).Scan(ctx); err != nil {
 		return false, err
 	}
 	series := batchSeriesID(source.MetadataJSON)
 	for _, post := range posts {
-		if post.ScheduledAt.Equal(at) || (series != "" && batchSeriesID(post.MetadataJSON) == series) {
+		if (post.ScheduledAt.Equal(at) && slices.Contains(timeHoldingStatuses, post.Status)) || (series != "" && batchSeriesID(post.MetadataJSON) == series) {
 			return true, nil
 		}
 	}
@@ -320,7 +320,7 @@ func (h *PublicationHandler) batchSchedulePreflight(ctx context.Context, post *m
 		case providerreadiness.EffectiveStateReconnectRequired:
 			return huma.Error409Conflict("Reconnect the social account for this post in Accounts, then try again.")
 		case providerreadiness.EffectiveStateNeedsConfiguration:
-			return huma.Error409Conflict("Ask an instance administrator to finish setting up this provider before scheduling.")
+			return huma.Error409Conflict("This network is not fully set up on this server. Ask your OpenPost administrator before you schedule.")
 		default:
 			return huma.Error409Conflict("Open Accounts to check why this account can’t publish yet.")
 		}
@@ -410,7 +410,7 @@ func (h *PublicationHandler) confirmBatchScheduleItemTx(
 		return publicationEnqueueResult{}, err
 	}
 	if conflict {
-		return publicationEnqueueResult{}, huma.Error409Conflict("another post now uses this date; preview again")
+		return publicationEnqueueResult{}, huma.Error409Conflict("Another post took this time. Check the dates again.")
 	}
 	updated, err := commands.updateTx(ctx, tx, userID, prepared)
 	if err != nil {
@@ -431,7 +431,7 @@ func (h *PublicationHandler) validateBatchScheduleConfirmation(ctx context.Conte
 		return time.Time{}, huma.Error409Conflict("Only drafts can be scheduled in bulk. Remove posts that are already scheduled or published.")
 	}
 	if !post.ScheduledAt.IsZero() && !post.ScheduledAt.Equal(at) {
-		return time.Time{}, huma.Error409Conflict("a saved date changed; preview the selection again")
+		return time.Time{}, huma.Error409Conflict("One of these dates changed. Check the dates again.")
 	}
 	if err := h.batchSchedulePreflight(ctx, post, userID, at); err != nil {
 		return time.Time{}, err

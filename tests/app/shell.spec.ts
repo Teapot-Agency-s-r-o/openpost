@@ -50,10 +50,11 @@ test.describe("navigation organization", () => {
     await page.goto("/publications");
     const workNavigation = page.getByTestId("sidebar-workspace-navigation");
     for (const name of [
+      "Today",
       "Posts",
       "Inbox",
       "Analytics",
-      "Create",
+      "Ideas",
       "Studio",
       "Media",
       "Automations",
@@ -73,19 +74,17 @@ test.describe("navigation organization", () => {
       page.getByRole("menuitem", { name: "Profile & security", exact: true }),
     ).toHaveCount(0);
     await expect(page.getByRole("menuitem", { name: "Preferences", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Help", exact: true })).toBeVisible();
     // The visible shortcut is part of the menu item's accessible name.
     await expect(page.getByRole("menuitem", { name: /^Send feedback\b/ })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Editors", exact: true })).toHaveCount(0);
     await page.getByRole("menuitem", { name: "Preferences", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Preferences", exact: true });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("Language", { exact: true })).toBeVisible();
-    await expect(dialog.getByText("Usage data sharing", { exact: true })).toBeVisible();
-    const sounds = dialog.getByRole("checkbox", { name: "Interface sounds" });
+    await expect(page).toHaveURL(/\/settings\?tab=preferences$/);
+    await expect(page.getByText("Usage data sharing", { exact: true })).toBeVisible();
+    const sounds = page.getByRole("switch", { name: "Interface sounds" });
     const checked = await sounds.getAttribute("aria-checked");
     await sounds.click();
     await expect(sounds).toHaveAttribute("aria-checked", checked === "true" ? "false" : "true");
-    await page.keyboard.press("Escape");
     await page.getByTestId("workspace-menu-trigger").click();
     await expect(
       page.getByRole("menuitem", { name: "Connected accounts", exact: true }),
@@ -198,11 +197,28 @@ test.describe("not found", () => {
 test.describe("chunk recovery navigation", () => {
   test.use({ serviceWorkers: "block" });
 
+  test("one dropped app entry download recovers without asking", async ({ page }) => {
+    const entry = "**/_app/immutable/entry/app.*.js";
+    let drops = 0;
+    await page.route(entry, (route) => {
+      drops++;
+      return drops === 1 ? route.abort("failed") : route.continue();
+    });
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    expect(drops).toBeGreaterThan(1);
+    expect(await page.evaluate(() => sessionStorage.getItem("openpost:startup-tries"))).toBeNull();
+  });
+
   test("a failed app entry download offers a manual retry before client hooks load", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     const entry = "**/_app/immutable/entry/app.*.js";
+    let loads = 0;
+    page.on("request", (request) => {
+      if (request.isNavigationRequest()) loads++;
+    });
     await page.route(entry, (route) => route.abort("failed"));
     await page.goto("/login");
     const fallback = page.getByTestId("app-startup-error");
@@ -211,6 +227,7 @@ test.describe("chunk recovery navigation", () => {
     ).toBeVisible();
     const retry = fallback.getByRole("button", { name: "Try again" });
     await expect(retry).toBeFocused();
+    expect(loads).toBe(3);
     await page.unroute(entry);
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -225,30 +242,28 @@ test.describe("chunk recovery navigation", () => {
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
     let failedAsset = "";
-    let failures = 0;
     let forgotNavigationCount = 0;
-    let lastFailedNavigation = 0;
     await page.route("**/forgot-password", async (route) => {
       if (route.request().isNavigationRequest()) forgotNavigationCount++;
       await route.continue();
     });
     await page.route("**/_app/immutable/nodes/*.js", async (route) => {
-      const pathname = new URL(route.request().url()).pathname;
-      if (
-        forgotNavigationCount > lastFailedNavigation &&
-        (!failedAsset || failedAsset === pathname)
-      ) {
-        failedAsset = pathname;
-        failures++;
-        lastFailedNavigation = forgotNavigationCount;
-        await route.abort("failed");
-        return;
+      const request = route.request();
+      const pathname = new URL(request.url()).pathname;
+      // Pages preload these files, so an import can follow a dropped preload: drop both.
+      // Recovery then asks with fetch whether the server still has the file, and it does.
+      if (forgotNavigationCount > 0 && request.resourceType() !== "fetch") {
+        failedAsset ||= pathname;
+        if (failedAsset === pathname) {
+          await route.abort("failed");
+          return;
+        }
       }
       await route.continue();
     });
 
     await page.goto("/forgot-password");
-    await expect.poll(() => failures, { timeout: 15_000 }).toBe(4);
+    await expect.poll(() => forgotNavigationCount, { timeout: 15_000 }).toBe(4);
     await expect(
       page.getByRole("heading", { name: /^(OpenPost could not show this page|Internal Error)$/ }),
     ).toBeVisible({ timeout: 30_000 });
@@ -344,12 +359,12 @@ test.describe("notifications read state", () => {
     const inbox = page.getByRole("region", { name: "Notifications", exact: true });
     const bell = page.getByTestId("app-sidebar").getByTestId("sidebar-notifications");
     const row = page.locator(`[data-notification-id="${notificationID}"]`);
-    const filters = inbox.getByRole("tablist", { name: "Filter notifications by read status" });
+    const filters = inbox.getByRole("group", { name: "Filter notifications by read status" });
     // The Unread tab carries the unread count and is the default filter.
-    const unreadTab = filters.getByRole("tab", { name: /^Unread/ });
+    const unreadTab = filters.getByRole("button", { name: /^Unread/ });
     await expect(row).toBeVisible();
     await expect(unreadTab).toHaveAccessibleName("Unread 1");
-    await expect(unreadTab).toHaveAttribute("aria-selected", "true");
+    await expect(unreadTab).toHaveAttribute("aria-pressed", "true");
     await expect(bell).toHaveAccessibleName("Notifications, 1 unread");
     await expect(row).toHaveAttribute("data-unread", "true");
     await row.getByRole("button", { name: "Mark as read", exact: true }).focus();
@@ -362,7 +377,7 @@ test.describe("notifications read state", () => {
     await expect(
       page.getByRole("heading", { name: "No notifications match this filter" }),
     ).toBeVisible();
-    await filters.getByRole("tab", { name: "Read", exact: true }).click();
+    await filters.getByRole("button", { name: "Read", exact: true }).click();
     await expect(row).toHaveAttribute("data-unread", "false");
 
     await page.evaluate((value) => localStorage.setItem("mode-watcher-mode", value), "light");
@@ -370,13 +385,13 @@ test.describe("notifications read state", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload();
     await expect(page.locator("html")).not.toHaveClass(/dark/);
-    await expect(unreadTab).toHaveAttribute("aria-selected", "true");
+    await expect(unreadTab).toHaveAttribute("aria-pressed", "true");
     await expect(row).toBeHidden();
     await expect(unreadTab).toHaveAccessibleName("Unread");
     await expect(bell).toHaveAccessibleName("Notifications, 0 unread");
-    await filters.getByRole("tab", { name: "Read", exact: true }).click();
+    await filters.getByRole("button", { name: "Read", exact: true }).click();
     await expect(row).toBeVisible();
-    await filters.getByRole("tab", { name: "All", exact: true }).click();
+    await filters.getByRole("button", { name: "All", exact: true }).click();
     await expect(row).toHaveAttribute("data-unread", "false");
     expect(errors).toEqual([]);
   });
@@ -425,13 +440,18 @@ test.describe("workspace switcher", () => {
       await route.fulfill({ status: 502, json: { detail: "Gateway timeout" } });
     });
     await dialog.getByRole("button", { name: "Create workspace" }).click();
-    await expect(dialog.getByText("Gateway timeout")).toBeVisible();
+    await expect(
+      dialog.getByText(
+        "Could not create the workspace. The server had a problem. Try again in a moment.",
+      ),
+    ).toBeVisible();
     const createResponse = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return url.pathname === "/api/v1/workspaces" && response.request().method() === "POST";
     });
     await dialog.getByRole("button", { name: "Create workspace" }).click();
     expect(await (await createResponse).json()).toMatchObject({ id: acceptedID });
+    await page.unroute("**/api/v1/workspaces");
 
     await expect(dialog).toBeHidden();
     await expect(workspaceButton).toContainText(newName);
@@ -577,7 +597,7 @@ test.describe("workspace switcher", () => {
     await expect(switchDialog).toBeVisible();
     // A 5xx problem detail is internal; the dialog names what failed and what to do.
     await expect(switchDialog.getByRole("alert")).toHaveText(
-      "The draft was not saved. OpenPost had a problem. Try again in a moment.",
+      "The draft was not saved. The server had a problem. Try again in a moment.",
     );
     await expect(workspaceButton).toContainText(first.name);
     await expectPostText(textarea, "Keep this exact draft after staying");

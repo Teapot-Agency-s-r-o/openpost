@@ -44,7 +44,6 @@ type WorkspaceHandler struct {
 	audit                *auditprojection.Service
 	deletion             *workspacedeletion.Service
 	organizationDeletion *organizationdeletion.Service
-	hosted               bool
 	frontendURL          string
 	inviteLimiter        *ratelimit.Limiter
 }
@@ -58,13 +57,11 @@ func NewWorkspaceHandler(db *bun.DB, authenticator middleware.Authenticator, ent
 	if len(entitlement) > 0 && entitlement[0] != nil {
 		entitlementService = entitlement[0]
 	}
-	_, hosted := entitlementService.(*entitlements.SubscriptionService)
 	return &WorkspaceHandler{
 		db: db, auth: authenticator, entitlement: entitlementService,
 		team:          workspaceteam.NewService(db, entitlementService, nil),
 		setup:         setupprojection.NewService(db),
 		audit:         auditprojection.NewService(db),
-		hosted:        hosted,
 		inviteLimiter: ratelimit.New(),
 	}
 }
@@ -119,6 +116,7 @@ type WorkspaceResponse struct {
 	ClientReviewsEnabled bool   `json:"client_reviews_enabled,omitempty" doc:"Whether this deployment accepts new client review requests"`
 	CanApprove           bool   `json:"can_approve" doc:"Whether the current user can decide an assigned publication review"`
 	ReviewOnlyAccess     bool   `json:"review_only_access" doc:"Whether the current user is an approver limited to posts sent to them for review plus scheduled and published posts. Everything else in the workspace is refused."`
+	PlanRequired         bool   `json:"plan_required,omitempty" doc:"Hosted only: this workspace has no plan, so its owner chooses one before anyone works in it"`
 	SSORequired          bool   `json:"sso_required" doc:"Whether this workspace requires organization SSO"`
 	SSOAuthenticated     bool   `json:"sso_authenticated" doc:"Whether the current credential satisfies organization SSO"`
 	SSOProviderID        string `json:"sso_provider_id,omitempty" doc:"Identity provider required for this workspace"`
@@ -131,7 +129,7 @@ type ListWorkspacesOutput struct {
 }
 
 type WorkspaceSetupStepResponse struct {
-	ID        string `json:"id" enum:"workspace,subscription,destination,composition,publication" doc:"Setup step derived from Workspace state"`
+	ID        string `json:"id" enum:"workspace,destination,composition,publication" doc:"Setup step derived from Workspace state"`
 	Completed bool   `json:"completed" doc:"Whether the authoritative product state completes this step"`
 }
 
@@ -140,8 +138,8 @@ type WorkspaceSetupResponse struct {
 	Activated      bool                         `json:"activated" doc:"Whether the Workspace has a connected destination and a scheduled or submitted Publication"`
 	CompletedSteps int                          `json:"completed_steps" doc:"Number of completed setup steps"`
 	TotalSteps     int                          `json:"total_steps" doc:"Number of applicable setup steps"`
-	NextStep       string                       `json:"next_step,omitempty" enum:"workspace,subscription,destination,composition,publication" doc:"First incomplete setup step available to the current user"`
-	NextAction     string                       `json:"next_action,omitempty" enum:"name_workspace,resume_checkout,connect_destination,create_publication" doc:"Authorized action for the next setup step"`
+	NextStep       string                       `json:"next_step,omitempty" enum:"workspace,destination,composition,publication" doc:"First incomplete setup step available to the current user"`
+	NextAction     string                       `json:"next_action,omitempty" enum:"name_workspace,connect_destination,create_publication" doc:"Authorized action for the next setup step"`
 	ActionHref     string                       `json:"action_href,omitempty" doc:"Safe same-origin application route for the next setup action"`
 	Steps          []WorkspaceSetupStepResponse `json:"steps" doc:"Ordered authoritative setup progress applicable to the current user's role and deployment"`
 }
@@ -1196,7 +1194,7 @@ func (h *WorkspaceHandler) GetWorkspaceSetup(api huma.API) {
 		Method:      http.MethodGet,
 		Path:        "/workspaces/{id}/setup",
 		Summary:     "Get workspace setup progress",
-		Description: "Projects role- and deployment-applicable setup progress from the Workspace, subscription, connected-destination, and Publication state without storing a separate onboarding step index.",
+		Description: "Projects role- and deployment-applicable setup progress from the Workspace, connected-destination, and Publication state without storing a separate onboarding step index.",
 		Tags:        []string{tagWorkspaces},
 		Middlewares: huma.Middlewares{middleware.AuthMiddleware(api, h.auth)},
 		Errors:      []int{403, 404},
@@ -1214,7 +1212,7 @@ func (h *WorkspaceHandler) GetWorkspaceSetup(api huma.API) {
 			return nil, huma.Error500InternalServerError(errValidateWorkspaceAccess)
 		}
 		projection, err := h.setup.Project(ctx, setupprojection.Input{
-			WorkspaceID: input.PathID, UserID: userID, CanEdit: canEdit, CanManageWorkspace: canManageWorkspace, Hosted: h.hosted,
+			WorkspaceID: input.PathID, UserID: userID, CanEdit: canEdit, CanManageWorkspace: canManageWorkspace,
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, huma.Error404NotFound("workspace not found")
@@ -1596,6 +1594,7 @@ type GetWorkspaceSettingsOutput struct {
 		SlotIntervalMinutes int    `json:"slot_interval_minutes"`
 		RequireClientReview bool   `json:"require_client_review" doc:"Whether every post needs an assigned client's approval of its current version before it can be scheduled or published"`
 		ApproverReviewOnly  bool   `json:"approver_review_only" doc:"Whether members with the approver role are limited to posts sent to them for review plus scheduled and published posts"`
+		AllowReviewLinks    bool   `json:"allow_review_links" doc:"Whether an approval through a review link counts when every post needs client review. Links are always available when it does not."`
 	}
 }
 
@@ -1614,6 +1613,7 @@ type UpdateWorkspaceSettingsInput struct {
 		SlotIntervalMinutes *int    `json:"slot_interval_minutes,omitempty"`
 		RequireClientReview *bool   `json:"require_client_review,omitempty" doc:"Require an assigned client's approval for every post. Enabling needs client reviews on this deployment; disabling needs a signed-in browser session."`
 		ApproverReviewOnly  *bool   `json:"approver_review_only,omitempty" doc:"Limit members with the approver role to posts sent to them for review plus scheduled and published posts. They can no longer read other drafts or the media library, or connect accounts."`
+		AllowReviewLinks    *bool   `json:"allow_review_links,omitempty" doc:"Let an approval through a review link count when every post needs client review. Enabling needs a signed-in browser session."`
 	}
 }
 
@@ -1631,6 +1631,7 @@ type UpdateWorkspaceSettingsOutput struct {
 		SlotIntervalMinutes int    `json:"slot_interval_minutes"`
 		RequireClientReview bool   `json:"require_client_review" doc:"Whether every post needs an assigned client's approval of its current version before it can be scheduled or published"`
 		ApproverReviewOnly  bool   `json:"approver_review_only" doc:"Whether members with the approver role are limited to posts sent to them for review plus scheduled and published posts"`
+		AllowReviewLinks    bool   `json:"allow_review_links" doc:"Whether an approval through a review link counts when every post needs client review. Links are always available when it does not."`
 	}
 }
 
@@ -1673,6 +1674,7 @@ func (h *WorkspaceHandler) GetWorkspaceSettings(api huma.API) {
 			SlotIntervalMinutes int    `json:"slot_interval_minutes"`
 			RequireClientReview bool   `json:"require_client_review" doc:"Whether every post needs an assigned client's approval of its current version before it can be scheduled or published"`
 			ApproverReviewOnly  bool   `json:"approver_review_only" doc:"Whether members with the approver role are limited to posts sent to them for review plus scheduled and published posts"`
+			AllowReviewLinks    bool   `json:"allow_review_links" doc:"Whether an approval through a review link counts when every post needs client review. Links are always available when it does not."`
 		}{
 			Name:                settings.Name,
 			AvatarURL:           settings.AvatarURL,
@@ -1686,6 +1688,7 @@ func (h *WorkspaceHandler) GetWorkspaceSettings(api huma.API) {
 			SlotIntervalMinutes: settings.SlotIntervalMinutes,
 			RequireClientReview: settings.RequireClientReview,
 			ApproverReviewOnly:  settings.ApproverReviewOnly,
+			AllowReviewLinks:    settings.AllowReviewLinks,
 		}}, nil
 	})
 }
@@ -1793,8 +1796,17 @@ func (h *WorkspaceHandler) UpdateWorkspaceSettings(api huma.API) {
 			workspace.ApproverReviewOnly = *input.Body.ApproverReviewOnly
 		}
 
+		if input.Body.AllowReviewLinks != nil && *input.Body.AllowReviewLinks != workspace.AllowReviewLinks {
+			// A link can be approved by whoever holds it, so an automation
+			// credential must not be able to open that way past the requirement.
+			if *input.Body.AllowReviewLinks && strings.TrimSpace(middleware.GetSessionID(ctx)) == "" {
+				return nil, huma.Error403Forbidden("a signed-in browser session is required to accept approvals through a link")
+			}
+			workspace.AllowReviewLinks = *input.Body.AllowReviewLinks
+		}
+
 		_, err = h.db.NewUpdate().Model(&workspace).
-			Column("name", "avatar_url", "color", "timezone", "week_start", "random_delay_minutes", "slot_start_hour", "slot_end_hour", "slot_interval_minutes", "require_client_review", "approver_review_only").
+			Column("name", "avatar_url", "color", "timezone", "week_start", "random_delay_minutes", "slot_start_hour", "slot_end_hour", "slot_interval_minutes", "require_client_review", "approver_review_only", "allow_review_links").
 			Where("id = ?", input.PathID).
 			Exec(ctx)
 		if err != nil {
@@ -1814,6 +1826,7 @@ func (h *WorkspaceHandler) UpdateWorkspaceSettings(api huma.API) {
 			SlotIntervalMinutes int    `json:"slot_interval_minutes"`
 			RequireClientReview bool   `json:"require_client_review" doc:"Whether every post needs an assigned client's approval of its current version before it can be scheduled or published"`
 			ApproverReviewOnly  bool   `json:"approver_review_only" doc:"Whether members with the approver role are limited to posts sent to them for review plus scheduled and published posts"`
+			AllowReviewLinks    bool   `json:"allow_review_links" doc:"Whether an approval through a review link counts when every post needs client review. Links are always available when it does not."`
 		}{
 			Name:                workspace.Name,
 			AvatarURL:           workspace.AvatarURL,
@@ -1827,6 +1840,7 @@ func (h *WorkspaceHandler) UpdateWorkspaceSettings(api huma.API) {
 			SlotIntervalMinutes: workspace.SlotIntervalMinutes,
 			RequireClientReview: workspace.RequireClientReview,
 			ApproverReviewOnly:  workspace.ApproverReviewOnly,
+			AllowReviewLinks:    workspace.AllowReviewLinks,
 		}}, nil
 	})
 }

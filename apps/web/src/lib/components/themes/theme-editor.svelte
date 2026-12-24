@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { segments } from '@openpost/ui/motion';
 	import { onMount, untrack } from 'svelte';
 	import { Input } from '@openpost/ui/components/input';
 	import * as Dialog from '@openpost/ui/components/dialog';
+	import DestructiveConfirmDialog from '#lib/components/destructive-confirm-dialog.svelte';
 	import * as Select from '@openpost/ui/components/select';
 	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
 	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
@@ -19,6 +21,7 @@
 		DEFAULT_BUILT_IN_THEME,
 		THEME_ICON_PACK_IDS,
 		resolveBuiltInTheme,
+		themeColorIssues,
 		type ThemeIconPackId,
 		type ThemeManifest,
 		type ThemeMotionRecipeName,
@@ -49,6 +52,7 @@
 	import ThemeEditorRevisionsPanel from './theme-editor-revisions-panel.svelte';
 	import ThemeEditorTokenPanel from './theme-editor-token-panel.svelte';
 	import ThemeEditorEssentials from './theme-editor-essentials.svelte';
+	import ThemeEditorReadability from './theme-editor-readability.svelte';
 	import { updateDitherAccent } from './theme-editor-accent';
 	import {
 		parseThemeEditorValidationMessage,
@@ -172,7 +176,19 @@
 	const effectivePreviewSchemeLabel = $derived(
 		themeSchemeLabel(effectivePreviewScheme, activeLocale)
 	);
-	const previewTheme = $derived(resolvePreview(draft, effectivePreviewScheme));
+	// The runtime refuses unreadable colours. Hold the last readable draft while they are repaired,
+	// so one bad colour never swaps the preview for another theme.
+	const readablePreviews: Partial<Record<ThemeScheme, WebResolvedTheme>> = {};
+	const previewTheme = $derived.by(() => {
+		const next = resolvePreview(draft, effectivePreviewScheme);
+		const manifest = draft.schemes[effectivePreviewScheme];
+		if (!manifest || next.fallbackReason) return next;
+		if (themeColorIssues(manifest).length > 0)
+			return readablePreviews[effectivePreviewScheme] ?? next;
+		// SAFETY: a snapshot is a plain copy of the same resolved theme; only the proxies are gone.
+		readablePreviews[effectivePreviewScheme] = $state.snapshot(next) as WebResolvedTheme;
+		return next;
+	});
 	const previewFallbackMessage = $derived.by(() => {
 		const options = { locale: activeLocale } as const;
 		return previewTheme.fallbackReason === 'unsupported-scheme'
@@ -196,6 +212,14 @@
 			return parseThemeEditorValidationMessage(error, activeLocale);
 		}
 	});
+	// The readability line under the controls names these and can fix them.
+	const readabilityShown = $derived(tab === 'essentials' || tab === 'fine-tune');
+	const unreadable = $derived(
+		draft.supportedSchemes.some((id) => {
+			const candidate = draft.schemes[id];
+			return candidate && themeColorIssues(candidate).length > 0;
+		})
+	);
 	const issueCount = $derived(
 		validationIssues.length + (manifestError ? 1 : 0) + (localValidationError ? 1 : 0)
 	);
@@ -479,7 +503,6 @@
 		delete next.schemes[scheme];
 		next.supportedSchemes = next.supportedSchemes.filter((candidate) => candidate !== scheme);
 		applyDraft(m.theme_editor_scheme_removed({ scheme: schemeLabel }), next);
-		removeSchemeDialogOpen = false;
 	}
 
 	function applyManifestSource(): boolean {
@@ -647,10 +670,6 @@
 		}
 	}
 
-	async function confirmReload() {
-		if (await reload()) reloadDialogOpen = false;
-	}
-
 	function previewSceneLabel(value: ThemePreviewScene): string {
 		return {
 			shell: m.theme_preview_scene_shell(),
@@ -712,13 +731,18 @@
 						? m.common_unsaved_changes()
 						: status || m.common_revision({ revision: draft.revision })}
 					{#if issueCount > 0}
-						<span class="text-destructive">· {m.common_issues({ count: issueCount })}</span>{/if}
+						<span class="text-destructive"
+							>· {issueCount === 1
+								? m.compose_destination_issue_count_one()
+								: m.common_issues({ count: issueCount })}</span
+						>{/if}
 				</p>
 			</div>
 
 			<div class="order-last flex w-full flex-wrap items-center gap-2 lg:order-none lg:w-auto">
 				<div
-					class="flex items-center rounded-[var(--theme-radius-md,var(--radius))] bg-muted p-0.5"
+					{@attach segments}
+					class="segments flex items-center rounded-[var(--theme-radius-md,var(--radius))] bg-muted p-0.5"
 					role="radiogroup"
 					aria-label={m.theme_editor_preview_scheme()}
 				>
@@ -727,7 +751,7 @@
 							type="button"
 							role="radio"
 							aria-checked={scheme === candidate}
-							class="min-h-8 rounded-[var(--theme-radius-sm,var(--radius))] px-3 text-xs font-medium text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-sm"
+							class="min-h-8 rounded-[var(--theme-radius-sm,var(--radius))] px-3 text-xs font-medium text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-checked:text-foreground"
 							onclick={() => (scheme = candidate)}
 						>
 							{candidate === 'light' ? m.sidebar_appearance_light() : m.common_dark()}
@@ -747,7 +771,8 @@
 					></Select.Root
 				>
 				<div
-					class="flex items-center rounded-[var(--theme-radius-md,var(--radius))] bg-muted p-0.5"
+					{@attach segments}
+					class="segments flex items-center rounded-[var(--theme-radius-md,var(--radius))] bg-muted p-0.5 max-sm:hidden"
 					role="radiogroup"
 					aria-label={m.theme_editor_preview_viewport()}
 				>
@@ -758,7 +783,7 @@
 							aria-checked={viewport === candidate}
 							aria-label={previewViewportLabel(candidate)}
 							title={previewViewportLabel(candidate)}
-							class="min-h-8 rounded-[var(--theme-radius-sm,var(--radius))] px-2.5 text-xs font-medium text-muted-foreground tabular-nums focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-sm"
+							class="min-h-8 rounded-[var(--theme-radius-sm,var(--radius))] px-2.5 text-xs font-medium text-muted-foreground tabular-nums focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-checked:text-foreground"
 							onclick={() => (viewport = candidate)}
 						>
 							{candidate === 'desktop'
@@ -841,13 +866,14 @@
 			</div>
 		</header>
 
-		<div class="grid min-h-0 flex-1 lg:grid-cols-[minmax(22rem,26rem)_minmax(0,1fr)]">
+		<div class="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(22rem,26rem)_minmax(0,1fr)]">
 			<aside
-				class="flex min-h-0 flex-col border-border lg:border-e"
+				class="flex min-h-0 min-w-0 flex-col border-border max-lg:border-t lg:border-e"
 				aria-label={m.theme_editor_sections()}
 			>
 				<div
-					class="flex gap-0.5 overflow-x-auto border-b border-border px-3 py-2"
+					class="segments flex gap-0.5 overflow-x-auto border-b border-border px-3 py-2 [--thumb-fill:var(--muted)] [--thumb-shadow:none]"
+					{@attach segments}
 					role="tablist"
 					aria-label={m.theme_editor_sections()}
 				>
@@ -858,7 +884,7 @@
 							id={`theme-tab-${candidate.id}`}
 							aria-selected={tab === candidate.id}
 							aria-controls="theme-tab-panel"
-							class="min-h-9 shrink-0 rounded-[var(--theme-radius-sm,var(--radius))] px-2 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-selected:bg-muted aria-selected:text-foreground"
+							class="min-h-9 shrink-0 rounded-[var(--theme-radius-sm,var(--radius))] px-2 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-selected:text-foreground"
 							onclick={() => selectTab(candidate.id)}
 						>
 							{candidate.label}
@@ -870,10 +896,18 @@
 					id="theme-tab-panel"
 					role="tabpanel"
 					aria-labelledby={`theme-tab-${tab}`}
-					class="min-h-0 flex-1 space-y-5 overflow-y-auto p-4"
+					class={[
+						'min-h-0 flex-1 overflow-y-auto',
+						tab === 'essentials' ? 'pb-4' : 'space-y-5 p-4'
+					]}
 				>
 					{#if operationError}
-						<InlineNotice tone="error" size="compact" message={operationError}>
+						<InlineNotice
+							tone="error"
+							size="compact"
+							class={tab === 'essentials' ? 'm-4' : undefined}
+							message={operationError}
+						>
 							{#snippet actions()}
 								{#if onReload}
 									<Button
@@ -890,11 +924,12 @@
 					{#if tab === 'essentials'}
 						<ThemeEditorEssentials
 							theme={draft}
+							{scheme}
 							disabled={editorBusy}
 							onApply={applyDraft}
 							onUploadFont={onUploadFont ? () => selectTab('resources') : undefined}
 						/>
-						<section class="grid gap-1.5 border-t border-border pt-5">
+						<section class="grid gap-1.5 px-4 pt-5">
 							<div class="flex items-center justify-between gap-3">
 								<label for="theme-description" class="text-sm font-semibold"
 									>{m.theme_editor_description()}</label
@@ -1043,10 +1078,13 @@
 						/>
 					{/if}
 				</div>
+				{#if readabilityShown}
+					<ThemeEditorReadability theme={draft} disabled={editorBusy} onApply={applyDraft} />
+				{/if}
 			</aside>
 
 			<section
-				class="flex min-h-[34rem] min-w-0 flex-col gap-2 bg-muted/40 p-3 sm:p-4 lg:min-h-0"
+				class="flex min-w-0 flex-col gap-2 bg-muted/40 p-3 max-lg:order-first max-lg:h-[24rem] sm:p-4 lg:min-h-0"
 				aria-label={m.theme_editor_product_preview()}
 			>
 				{#if previewTheme.fallbackReason}<InlineNotice
@@ -1076,7 +1114,7 @@
 								</p>{/each}
 						</div>
 					</InlineNotice>{/if}
-				{#if localValidationError}<InlineNotice
+				{#if localValidationError && !(unreadable && readabilityShown)}<InlineNotice
 						tone="error"
 						size="compact"
 						message={m.theme_editor_draft_incomplete({ error: localValidationError })}
@@ -1120,7 +1158,7 @@
 			</Dialog.Header>
 			<Dialog.Footer>
 				<Button
-					intent="quiet"
+					variant="outline"
 					disabled={pendingOperation === 'rollback'}
 					onclick={() => (rollbackDialogOpen = false)}>{m.common_cancel()}</Button
 				>
@@ -1137,51 +1175,25 @@
 		</Dialog.Content>
 	</Dialog.Root>
 
-	<Dialog.Root bind:open={removeSchemeDialogOpen}>
-		<Dialog.Content showCloseButton={false} class="sm:max-w-md">
-			<Dialog.Header>
-				<Dialog.Title>{m.theme_editor_remove_scheme_title({ scheme: schemeLabel })}</Dialog.Title>
-				<Dialog.Description
-					>{m.theme_editor_remove_scheme_description({ scheme: schemeLabel })}</Dialog.Description
-				>
-			</Dialog.Header>
-			<Dialog.Footer>
-				<Button intent="quiet" onclick={() => (removeSchemeDialogOpen = false)}
-					>{m.theme_editor_keep_scheme()}</Button
-				>
-				<Button intent="destructive" onclick={removeScheme}
-					>{m.theme_editor_remove_scheme_action()}</Button
-				>
-			</Dialog.Footer>
-		</Dialog.Content>
-	</Dialog.Root>
+	<DestructiveConfirmDialog
+		bind:open={removeSchemeDialogOpen}
+		title={m.theme_editor_remove_scheme_title({ scheme: schemeLabel })}
+		description={m.theme_editor_remove_scheme_description({ scheme: schemeLabel })}
+		confirmLabel={m.theme_editor_remove_scheme_action()}
+		onConfirm={() => {
+			removeScheme();
+			return { ok: true };
+		}}
+	/>
 
-	<Dialog.Root bind:open={reloadDialogOpen}>
-		<Dialog.Content
-			showCloseButton={false}
-			class="sm:max-w-md"
-			aria-busy={pendingOperation === 'reload'}
-		>
-			<Dialog.Header>
-				<Dialog.Title>{m.theme_editor_discard_title()}</Dialog.Title>
-				<Dialog.Description>{m.theme_editor_discard_description()}</Dialog.Description>
-			</Dialog.Header>
-			<Dialog.Footer>
-				<Button
-					intent="quiet"
-					disabled={pendingOperation === 'reload'}
-					onclick={() => (reloadDialogOpen = false)}>{m.common_keep_editing()}</Button
-				>
-				<Button
-					intent="destructive"
-					disabled={pendingOperation === 'reload'}
-					onclick={() => void confirmReload()}
-				>
-					{pendingOperation === 'reload'
-						? m.theme_editor_reloading()
-						: m.theme_editor_discard_reload()}
-				</Button>
-			</Dialog.Footer>
-		</Dialog.Content>
-	</Dialog.Root>
+	<DestructiveConfirmDialog
+		bind:open={reloadDialogOpen}
+		mark="stop"
+		title={m.theme_editor_discard_title()}
+		description={m.theme_editor_discard_description()}
+		confirmLabel={m.theme_editor_discard_reload()}
+		cancelLabel={m.common_keep_editing()}
+		onConfirm={async () =>
+			(await reload()) ? { ok: true } : { ok: false, message: operationError }}
+	/>
 {/key}

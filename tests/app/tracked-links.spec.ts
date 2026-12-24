@@ -54,7 +54,10 @@ for (const disable of [false, true]) {
       await expect(dialog.getByText("Disabled", { exact: true })).toBeVisible();
       await dialog.getByRole("button", { name: "Done" }).click();
       await expect(
-        page.getByRole("dialog", { name: "New link" }).getByText("go.example.net", { exact: true }),
+        page
+          .getByRole("dialog", { name: "New link" })
+          .locator("form")
+          .getByText("go.example.net", { exact: true }),
       ).toBeVisible();
     } else {
       await domain.click();
@@ -79,7 +82,7 @@ test("tracking fields scroll clear of the create button", async ({ page, request
   await page.goto("/analytics/links");
   await page.getByRole("button", { name: "New link", exact: true }).first().click();
   await page.locator("#link-destination").fill("https://acorn.example/spring");
-  await page.getByText("Tracking (UTM)", { exact: true }).click();
+  await page.getByRole("button", { name: "Tracking (UTM)", exact: true }).click();
   await page.locator("#link-utm-source").fill("newsletter");
   const preview = page.getByText("https://acorn.example/spring?utm_source=newsletter", {
     exact: true,
@@ -164,7 +167,12 @@ test("create a short link, inspect its results and open a historical post", asyn
  ('${link.id}',current_date,true,'hour','09',6,false,now()),
  ('${link.id}',current_date,true,'hour','14',10,false,now());`);
   await page.reload();
-  await expect(row).toContainText("16");
+  await expect(
+    page
+      .getByTestId("link-library")
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: /Product launch/ }) }),
+  ).toContainText("16");
   if (process.env.OPENPOST_CAPTURE_LINKS)
     await page.screenshot({
       animations: "disabled",
@@ -196,11 +204,8 @@ test("create a short link, inspect its results and open a historical post", asyn
       path: "tmp/links-ux-mockups/report-mobile.png",
     });
   await page.goto(`/publications/${publication.id}?workspace_id=${workspace.id}`);
-  await expect(page.getByText("Network stats", { exact: true })).toBeVisible();
-  await expect(page.getByRole("cell", { name: "23", exact: true })).toBeVisible();
-  await expect(
-    page.getByText("Publishing time will be chosen later.", { exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByTestId("post-destinations").getByRole("listitem")).toContainText("23");
+  await expect(page.getByText("No date yet", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Tracked link clicks", { exact: true }).first()).toBeVisible();
   if (process.env.OPENPOST_CAPTURE_LINKS)
     await page.screenshot({ animations: "disabled", path: "tmp/links-ux-mockups/post-mobile.png" });

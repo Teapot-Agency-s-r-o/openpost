@@ -1,6 +1,7 @@
 package engagement
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -44,8 +45,9 @@ const (
 )
 
 var (
-	ErrAccessDenied = errors.New("workspace access denied")
-	ErrNotFound     = errors.New("engagement item not found")
+	ErrEngagementOff = errors.New("comments and replies are off for this account. Turn them on in the account's settings")
+	ErrAccessDenied  = errors.New("workspace access denied")
+	ErrNotFound      = errors.New("engagement item not found")
 )
 
 type Actor = workspaceaccess.ActorFacts
@@ -240,6 +242,16 @@ func (s *Service) ActiveRefreshJobIDs(ctx context.Context, actor Actor, workspac
 	return ids, err
 }
 
+// collectedPosts keeps the posts whose comments OpenPost still reads. A Story
+// is gone from the network a day after it goes live. The query must join the
+// post's publication and rendition under those names.
+func collectedPosts(now time.Time) func(*bun.SelectQuery) *bun.SelectQuery {
+	return func(q *bun.SelectQuery) *bun.SelectQuery {
+		return q.Where("COALESCE(publication.actual_run_at, publication.updated_at) >= CASE WHEN rendition.profile = ? THEN ?::timestamptz ELSE ?::timestamptz END",
+			models.ContentProfileStory, now.Add(-24*time.Hour), now.Add(-90*24*time.Hour))
+	}
+}
+
 //nolint:gocyclo // Scheduling keeps capability, scope, cadence, backoff, budget, and fairness gates in one pass.
 func (s *Service) refreshWorkspace(ctx context.Context, workspaceID string, force bool) (int, error) {
 	now := s.now()
@@ -250,7 +262,7 @@ func (s *Service) refreshWorkspace(ctx context.Context, workspaceID string, forc
 		Join("LEFT JOIN engagement_sync_states AS engagement_state ON engagement_state.rendition_id = rendition.id").
 		Where("publication.workspace_id = ?", workspaceID).
 		Where("rendition.status = ? AND rendition.external_id != ''", models.RenditionStatusPublished).
-		Where("COALESCE(publication.actual_run_at, publication.updated_at) >= ?", now.Add(-90*24*time.Hour)).
+		Apply(collectedPosts(now)).
 		OrderExpr("CASE WHEN engagement_state.last_attempted_at IS NULL THEN 0 ELSE 1 END ASC").
 		Order("engagement_state.last_attempted_at ASC", "rendition.id ASC").
 		Scan(ctx)
@@ -699,7 +711,7 @@ func reconcileOwnEngagementComment(
 	now time.Time,
 ) error {
 	if comment.ParentID != "" {
-		if _, err := tx.NewUpdate().Model((*models.EngagementItem)(nil)).Set("automation_stopped_at = ?, replied_at = ?", now, now).Where("social_account_id = ? AND remote_id = ?", account.ID, comment.ParentID).Where("NOT EXISTS (SELECT 1 FROM engagement_automation_replies a WHERE a.item_id = engagement_item.id AND a.state IN ('sending','acknowledging','sent') AND a.body = ?)", strings.TrimSpace(comment.Text)).Exec(ctx); err != nil {
+		if _, err := tx.NewUpdate().Model((*models.EngagementItem)(nil)).Set("automation_stopped_at = ?, replied_at = ?", now, now).Set("reply_text = COALESCE(NULLIF(?, ''), reply_text)", ownAnswer(account.Platform, comment.Text)).Where("social_account_id = ? AND remote_id = ?", account.ID, comment.ParentID).Where("NOT EXISTS (SELECT 1 FROM engagement_automation_replies a WHERE a.item_id = engagement_item.id AND a.state IN ('sending','acknowledging','sent') AND a.body = ?)", strings.TrimSpace(comment.Text)).Exec(ctx); err != nil {
 			return err
 		}
 	}
@@ -919,19 +931,19 @@ func validateEngagementAction(item models.EngagementItem, action, message string
 		return validateCommentReplyAction(item, action, message)
 	case "hide":
 		if !item.CanHide {
-			return "", fmt.Errorf("this provider does not allow this item to be hidden")
+			return "", fmt.Errorf("this can't be hidden from OpenPost. Hide it on the network instead")
 		}
 	case "delete":
 		if !item.CanDelete {
-			return "", fmt.Errorf("this item cannot be deleted by the connected account")
+			return "", fmt.Errorf("your account can't delete this")
 		}
 	case "like":
 		if !item.CanLike || item.Liked {
-			return "", fmt.Errorf("this provider does not allow this item to be liked")
+			return "", fmt.Errorf("this can't be liked from OpenPost")
 		}
 	case "unlike":
 		if !item.CanUnlike || !item.Liked {
-			return "", fmt.Errorf("this provider does not allow this item's like to be removed")
+			return "", fmt.Errorf("this like can't be removed from OpenPost")
 		}
 	default:
 		return "", fmt.Errorf("unsupported engagement action %q", action)
@@ -959,11 +971,11 @@ func QueueProviderCommentAction(ctx context.Context, db *bun.DB, gate FeatureGat
 		return "", fmt.Errorf("provider comment action ownership is required")
 	}
 	if gate == nil {
-		return "", fmt.Errorf("engagement is disabled for this account")
+		return "", ErrEngagementOff
 	}
 	enabled, err := gate.IsEffectiveEnabled(ctx, input.SocialAccountID, "engagement")
 	if err != nil || !enabled {
-		return "", fmt.Errorf("engagement is disabled for this account")
+		return "", ErrEngagementOff
 	}
 	switch input.Action {
 	case "reply":
@@ -1045,7 +1057,7 @@ func (s *Service) performEngagementAction(ctx context.Context, input engagementA
 	}
 	decodeEngagementSubject(&item)
 	if !s.isEngagementEnabled(ctx, item.SocialAccountID) {
-		return fmt.Errorf("engagement is disabled for this account")
+		return ErrEngagementOff
 	}
 	var account models.SocialAccount
 	if err := s.db.NewSelect().Model(&account).Where("id = ?", item.SocialAccountID).Scan(ctx); err != nil {
@@ -1145,7 +1157,7 @@ func (s *Service) executeEngagementAction(
 	if err != nil {
 		return err
 	}
-	return s.commitEngagementActionReceipt(ctx, item, input.Action, input.AutomationID)
+	return s.commitEngagementActionReceipt(ctx, item, input.Action, input.Message, input.AutomationID)
 }
 
 func sendEngagementAction(
@@ -1195,7 +1207,7 @@ func (s *Service) performProviderCommentAction(ctx context.Context, input engage
 		return err
 	}
 	if !s.isEngagementEnabled(ctx, input.SocialAccountID) {
-		return fmt.Errorf("engagement is disabled for this account")
+		return ErrEngagementOff
 	}
 	execution, hasExecution := providerwrite.JobExecutionFromContext(ctx)
 	if hasExecution && execution.ID != input.JobID {
@@ -1527,6 +1539,9 @@ func (s *Service) hydrateEngagementProviderURLs(ctx context.Context, items []mod
 			items[index].PublicationID = publication.ID
 			items[index].PublicationTitle = boundedText(publication.Title, 200)
 			items[index].PublicationExcerpt = boundedText(publication.SourceText, 280)
+			items[index].PublicationThumbnailURL = cmp.Or(
+				hydration.thumbnails[rendition.ID], hydration.thumbnails[rendition.PublicationID],
+			)
 		}
 		if json.Unmarshal([]byte(items[index].AttachmentsJSON), &items[index].Attachments) != nil {
 			items[index].Attachments = []models.EngagementAttachment{}
@@ -1539,6 +1554,8 @@ type engagementHydrationContext struct {
 	renditions   map[string]models.Rendition
 	accounts     map[string]models.SocialAccount
 	publications map[string]models.Publication
+	// thumbnails holds the first picture of a rendition or publication, by its ID.
+	thumbnails map[string]string
 }
 
 func (s *Service) loadEngagementHydrationContext(
@@ -1579,7 +1596,12 @@ func (s *Service) loadEngagementHydrationContext(
 	for _, account := range accounts {
 		accountByID[account.ID] = account
 	}
+	thumbnails, err := s.loadPostThumbnails(ctx, renditionIDs, publicationIDs)
+	if err != nil {
+		return engagementHydrationContext{}, err
+	}
 	return engagementHydrationContext{
+		thumbnails:   thumbnails,
 		renditions:   renditionByID,
 		accounts:     accountByID,
 		publications: publicationByID,
@@ -1658,8 +1680,8 @@ func engagementFilters(query *bun.SelectQuery, input Query) *bun.SelectQuery {
 		query = query.Where("rendition_id IN (SELECT id FROM renditions WHERE publication_id = ?)", input.PublicationID)
 	}
 	if search := strings.TrimSpace(input.Search); search != "" {
-		pattern := textsearch.ContainsPattern(search)
-		query = query.Where("("+textsearch.Matches("body")+" OR "+textsearch.Contains("author_name")+" OR "+textsearch.Contains("author_handle")+")", search, pattern, pattern)
+		matches, args := textsearch.Person(textsearch.CommentText, search, "author_name", "author_handle")
+		query = query.Where(matches, args...)
 	}
 	if input.UnreadOnly {
 		query = query.Where("read_at IS NULL")
@@ -1679,10 +1701,16 @@ func (s *Service) ListEngagementSyncStates(ctx context.Context, actor Actor, wor
 	if err := s.authorize(ctx, workspaceID, actor, workspaceaccess.LevelRead); err != nil {
 		return nil, err
 	}
+	// Nothing retries a disconnected account or a post that is no longer
+	// collected, so a problem recorded there earlier can never clear.
 	var states []models.EngagementSyncState
 	err := s.db.NewSelect().Model(&states).
-		Where("workspace_id = ?", workspaceID).
-		Order("platform ASC", "social_account_id ASC").
+		Join("JOIN social_accounts AS account ON account.id = engagement_sync_state.social_account_id AND account.is_active").
+		Join("JOIN renditions AS rendition ON rendition.id = engagement_sync_state.rendition_id").
+		Join("JOIN publications AS publication ON publication.id = rendition.publication_id").
+		Where("engagement_sync_state.workspace_id = ?", workspaceID).
+		Apply(collectedPosts(s.now())).
+		Order("engagement_sync_state.platform ASC", "engagement_sync_state.social_account_id ASC").
 		Scan(ctx)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return states, err
@@ -1691,7 +1719,10 @@ func (s *Service) ListEngagementSyncStates(ctx context.Context, actor Actor, wor
 		states[i].Feed = "comments"
 	}
 	var feeds []models.EngagementAccountSyncState
-	if err := s.db.NewSelect().Model(&feeds).Where("workspace_id=?", workspaceID).Order("platform ASC", "social_account_id ASC", "feed ASC").Scan(ctx); err != nil {
+	if err := s.db.NewSelect().Model(&feeds).
+		Join("JOIN social_accounts AS account ON account.id = engagement_account_sync_state.social_account_id AND account.is_active").
+		Where("engagement_account_sync_state.workspace_id=?", workspaceID).
+		Order("engagement_account_sync_state.platform ASC", "engagement_account_sync_state.social_account_id ASC", "engagement_account_sync_state.feed ASC").Scan(ctx); err != nil {
 		return nil, err
 	}
 	for _, feed := range feeds {
@@ -2092,6 +2123,10 @@ func classifyEngagementReadError(err error) (status, code, message string, caden
 	var providerErr *platform.HTTPError
 	if errors.As(err, &providerErr) {
 		switch {
+		case providerErr.StatusCode == 403 && providerErr.Code == "platform_api_error":
+			// Zernio relays a refusal of this one post, such as a private video.
+			// Signing in again would not change it.
+			return "failed", providerErr.Code, "The network does not allow reading replies to this post.", 24 * time.Hour
 		case providerErr.StatusCode == 401 || providerErr.StatusCode == 403:
 			return "permission_required", textutil.FirstNonEmpty(providerErr.Code, "authentication"), "Reconnect this account to resume engagement collection.", 24 * time.Hour
 		case providerErr.StatusCode == 404:
@@ -2236,7 +2271,7 @@ func validatePrivateCommentAction(item models.EngagementItem, message string) (s
 func sendPrivateCommentReply(ctx context.Context, commenter platform.CommentAdapter, token string, account models.SocialAccount, item *models.EngagementItem, input engagementActionJob) (platform.PublishResult, error) {
 	adapter, ok := commenter.(platform.PrivateCommentReplyAdapter)
 	if !ok {
-		return platform.PublishResult{}, fmt.Errorf("this provider does not support private comment replies")
+		return platform.PublishResult{}, fmt.Errorf("this network does not support private replies to comments")
 	}
 	id, err := adapter.ReplyPrivatelyToComment(ctx, token, account.AccountID, item.RemoteID, input.Message)
 	if err != nil {
@@ -2272,7 +2307,7 @@ func validateCommentReplyAction(item models.EngagementItem, action, message stri
 		return validatePrivateCommentAction(item, message)
 	}
 	if !item.CanReply {
-		return "", fmt.Errorf("this provider does not allow a reply to this item")
+		return "", fmt.Errorf("this can't be answered from OpenPost. Reply on the network instead")
 	}
 	if message == "" {
 		return "", fmt.Errorf("reply message is required")

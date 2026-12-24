@@ -9,12 +9,15 @@
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { clientMark, hasMarks } from './client-marks.ts';
 	import { formatClicks } from './format.ts';
+	import SiteIcon from './site-icon.svelte';
 	import {
 		breakdownLabel,
 		breakdownRows,
+		CLICKS_COLOR,
 		dimensionLabel,
 		type BreakdownDimension
 	} from './report-labels.ts';
+	import { formatRatio } from '#lib/format-number.ts';
 
 	let { dimension, report }: { dimension: BreakdownDimension; report: TrackedLinkReport } =
 		$props();
@@ -22,9 +25,6 @@
 	const limit = 5;
 	let expanded = $state(false);
 	const rows = $derived(breakdownRows(report, dimension));
-	const percent = $derived(
-		new Intl.NumberFormat(getLocaleTag(), { style: 'percent', maximumFractionDigits: 1 })
-	);
 	const title = $derived(dimensionLabel(dimension));
 
 	// Missing hours in a sparse rollup have no clicks. Keep midnight through 23:00 in order.
@@ -58,7 +58,7 @@
 		<BarChart
 			data={hourly}
 			x="label"
-			series={[{ label: m.common_clicks(), value: 'clicks', color: 'ink' }]}
+			series={[{ label: m.common_clicks(), value: 'clicks', color: CLICKS_COLOR }]}
 			highlight="none"
 			height={154}
 			format={formatClicks}
@@ -73,7 +73,8 @@
 				{@const share = report.clicks > 0 ? row.clicks / report.clicks : 0}
 				<li class="relative flex min-h-9 items-center gap-2 rounded-sm px-2.5 text-sm">
 					<span
-						class="absolute inset-y-0 start-0 rounded-sm bg-primary/10"
+						class="absolute inset-y-0 start-0 rounded-sm"
+						style:background={`color-mix(in oklab, ${CLICKS_COLOR} 13%, transparent)`}
 						style:width={Math.min(100, share * 100) + '%'}
 						aria-hidden="true"
 					></span>
@@ -94,6 +95,7 @@
 						</span>
 					{/if}
 					{#if link}
+						<span class="relative flex"><SiteIcon {link} size="sm" /></span>
 						<a
 							class="relative min-w-0 flex-1 truncate font-medium underline-offset-4 hover:underline"
 							title={label}
@@ -109,7 +111,7 @@
 					{/if}
 					<span class="relative font-semibold tabular-nums">{formatClicks(row.clicks)}</span>
 					<span class="relative min-w-[6ch] text-end text-xs text-muted-foreground tabular-nums"
-						>{percent.format(share)}</span
+						>{formatRatio(share, { digits: 1 })}</span
 					>
 				</li>
 			{/each}

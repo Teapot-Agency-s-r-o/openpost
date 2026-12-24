@@ -118,7 +118,6 @@
   "Gap": ["video_editor_bento_gap", "video_editor_edit_preview_gap_label"],
   "Grid": ["publication_view_grid", "video_editor_background_preset_pattern_grid"],
   "Group": ["image_editor_group", "image_editor_layer_type_group"],
-  "Ideate": ["compose_ai_build", "compose_ai_ideate"],
   "Impersonate {user}": [
     "settings_instance_impersonate_user",
     "settings_instance_impersonation_title"
@@ -180,7 +179,7 @@
     "video_editor_record_countdown_off"
   ],
   "On": ["settings_configuration_enabled", "video_editor_shape_mask_on"],
-  "Original": ["image_editor_crop_original", "image_editor_look_original", "media_original"],
+  "Original": ["image_editor_crop_original", "image_editor_look_original"],
   "Other": ["video_editor_keyframe_sheet_group_other", "video_editor_media_filter_other"],
   "Out": [
     "video_editor_easing_filter_out",
@@ -191,11 +190,7 @@
   "Overlay": ["image_editor_blend_overlay", "theme_token_overlay"],
   "Playful": ["meme_generator_tone_playful", "theme_value_playful"],
   "Preview": ["compose_preview", "stock_media_preview"],
-  "Published": [
-    "activity_status_published",
-    "analytics_table_published",
-    "calendar_status_published"
-  ],
+  "Published": ["activity_status_published", "calendar_status_published"],
   "Publishing": ["activity_status_publishing", "notifications_group_publishing"],
   "Radio": ["theme_token_component_radio", "video_editor_audio_eq_preset_radio"],
   "Random": ["prompts_random", "video_editor_text_motion_random"],
@@ -283,13 +278,11 @@
   "Subtract": ["image_editor_selection_subtract", "video_editor_blend_subtract"],
   "Switch": ["theme_token_component_switch", "video_editor_workspace_switch"],
   "System": ["settings_audit_system_actor", "sidebar_appearance_system"],
-  "Table": ["analytics_export_table", "workflows_table"],
   "Text": ["theme_token_ink", "video_editor_tool_text", "workflows_response_text"],
   "Threshold": ["video_editor_gpu_option_threshold", "video_editor_gpu_param_threshold"],
   "Time": ["batch_time", "video_editor_audio_effects_time", "video_editor_scene_sort_time"],
   "Title": ["video_editor_text_span_title", "workflows_sample_title"],
   "Tone": ["image_editor_tone", "meme_generator_tone_label"],
-  "Top": ["analytics_leader_badge", "video_editor_property_top"],
   "Tracking": ["theme_editor_tracking", "video_editor_gpu_param_tracking"],
   "Transform": ["video_editor_canvas_tool_transform", "video_editor_property_transform"],
   "Type": ["media_type", "theme_editor_panel_type"],

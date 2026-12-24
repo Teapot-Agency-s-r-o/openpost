@@ -118,8 +118,9 @@ test.describe("image editor", () => {
 
       const preview = dialog.getByRole("img", { name: "Page 1 preview" });
       await expect(preview).toBeVisible();
+      // The encoded size is the only feedback for format and quality choices.
       await expect(
-        dialog.getByText(`1 ${format} file · 1080 × 1080`, { exact: true }),
+        dialog.getByText(new RegExp(`^1 ${format} file · 1080 × 1080 · [\\d,.]+ (B|KB|MB)$`)),
       ).toBeVisible();
       await expect
         .poll(() =>
@@ -195,7 +196,8 @@ test.describe("image editor", () => {
     await authenticatePage(page, auth.token);
     const sourceURL = `/image-editor/new?workspace=${workspace.id}&source_media=${media.id}&source_name=reuse.png&width=1080&height=1080`;
     await page.goto(sourceURL);
-    await expect(page).toHaveURL(/\/image-editor\/[a-f0-9-]+(?:\?.*)?$/);
+    // The editor drops the source from its address once it has opened the design.
+    await expect(page).toHaveURL(/\/image-editor\/[a-f0-9-]+$/);
     const firstURL = page.url();
     await page.goto(sourceURL);
     await expect(page).toHaveURL(firstURL);

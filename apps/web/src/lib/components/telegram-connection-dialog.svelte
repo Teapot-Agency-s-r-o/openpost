@@ -7,7 +7,10 @@
 	import { Button } from '@openpost/ui/components/button';
 	import { Input } from '@openpost/ui/components/input';
 	import { Label } from '@openpost/ui/components/label';
+	import ConnectStage from './connect-stage.svelte';
+	import CopyButton from './copy-button.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
+	import { formatClockTime } from '#lib/relative-time.ts';
 
 	let {
 		workspaceID,
@@ -20,12 +23,24 @@
 	} = $props();
 	let chatID = $state('');
 	let pending = $state(false);
+	let refreshing = $state(false);
 	let error = $state('');
 	let command = $state<components['schemas']['IssueTelegramConnectionCodeResponse'] | null>(null);
 	let disposed = false;
 	onDestroy(() => {
 		disposed = true;
 	});
+
+	async function refresh() {
+		if (refreshing) return;
+		refreshing = true;
+		try {
+			await onRefresh();
+			if (!disposed) onClose();
+		} finally {
+			if (!disposed) refreshing = false;
+		}
+	}
 
 	async function issueCommand() {
 		if (pending) return;
@@ -55,7 +70,13 @@
 		if (!open) onClose();
 	}}
 >
-	<Dialog.Content class="sm:max-w-lg">
+	<Dialog.Content class="sm:max-w-md">
+		<ConnectStage
+			platform="telegram"
+			progress={command ? 0.75 : chatID.trim() ? 0.5 : 0}
+			busy={pending}
+			broken={Boolean(error)}
+		/>
 		<Dialog.Header>
 			<Dialog.Title>{m.accounts_telegram_title()}</Dialog.Title>
 			<Dialog.Description>{m.accounts_telegram_description()}</Dialog.Description>
@@ -71,34 +92,38 @@
 						rel="noopener noreferrer">@{command.bot_username}</a
 					>
 				</p>
-				<div class="space-y-2">
-					<Label for="telegram-command">{m.accounts_telegram_command()}</Label>
-					<Input
-						id="telegram-command"
-						value={command.code}
-						readonly
-						autocomplete="off"
-						spellcheck="false"
-						onfocus={(event) => event.currentTarget.select()}
-					/>
-					<p class="text-sm text-muted-foreground">
-						{m.accounts_telegram_send_command()}
-					</p>
-					<p class="text-sm text-muted-foreground">
-						{m.accounts_telegram_expires() + ' '}
-						<time datetime={command.expires_at}
-							>{new Date(command.expires_at).toLocaleTimeString()}</time
-						>
-					</p>
-				</div>
-				<Button
-					class="min-h-11 w-full sm:min-h-9"
-					onclick={async () => {
-						await onRefresh();
-						if (!disposed) onClose();
-					}}>{m.accounts_telegram_reload()}</Button
+				<p class="text-sm">{m.accounts_telegram_send_command()}</p>
+				<div
+					class="ph-no-capture flex min-w-0 items-center justify-between gap-2 rounded-md border p-3"
 				>
+					<div class="min-w-0 space-y-1 text-sm">
+						<code
+							class="font-medium break-all select-all"
+							dir="ltr"
+							aria-label={m.accounts_telegram_command()}
+							data-feedback-redact>{command.code}</code
+						>
+						<p class="text-xs text-muted-foreground">
+							{m.accounts_telegram_expires()}
+							<time datetime={command.expires_at}>{formatClockTime(command.expires_at)}</time>
+						</p>
+					</div>
+					<CopyButton
+						value={command.code}
+						scopeKey={workspaceID}
+						variant="outline"
+						errorMessage={m.interaction_copy_failed()}
+					/>
+				</div>
 			</div>
+			<Dialog.Footer>
+				<Button variant="outline" disabled={refreshing} onclick={onClose}
+					>{m.common_cancel()}</Button
+				>
+				<Button disabled={refreshing} onclick={() => void refresh()}
+					>{refreshing ? m.common_loading() : m.accounts_telegram_reload()}</Button
+				>
+			</Dialog.Footer>
 		{:else}
 			<form
 				class="space-y-4"
@@ -133,7 +158,7 @@
 				{#if error}<InlineNotice tone="error" message={error} />{/if}
 				<Dialog.Footer>
 					<Button variant="outline" type="button" onclick={onClose}>{m.common_cancel()}</Button>
-					<Button class="min-h-11 sm:min-h-9" type="submit" disabled={pending}
+					<Button type="submit" disabled={pending}
 						>{pending ? m.common_loading() : m.accounts_telegram_generate()}</Button
 					>
 				</Dialog.Footer>

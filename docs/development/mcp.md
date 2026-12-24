@@ -137,9 +137,13 @@ page, layer, and session IDs in those results are the targets for edits.
 `media_analyze` starts the editor's local source transcription and
 `media_analysis_status` reports its progress or result. Use
 `media_analysis_cancel` to stop a running transcription.
-`media_frame` decodes a source frame; `media_storyboard` samples 2 to 9
-source-video frames into a contact sheet with exact timestamps and coverage.
-Neither proves what happens between samples. `preview_render` returns an actual
+`media_frame` decodes a source frame; `media_storyboard` samples up to 48
+source-video frames into a labelled contact sheet, and `preview_storyboard`
+does the same for the composed sequence. None of them proves what happens
+between samples. `audio_analyze` measures one source's tempo, loudness, timer
+beeps, evenly spaced intervals and quiet ranges, and `media_parts` splits a
+long fixed-camera recording where the movement changes and shows a clip from
+each part; repeat either call while it reports `running`. `preview_render` returns an actual
 composited Video Editor frame or rendered Image Editor page as bounded JPEG
 image content. The preview requires the current revision and does not move the
 user's view. `editor_reveal` explicitly selects an item or layer or moves the
@@ -157,9 +161,11 @@ and fuzzy text, and reports sources without analysis or captions. Long shots
 can change between detected cuts, so use `media_storyboard` or `media_frame`
 inside a candidate range before making a precise claim.
 
-`video_edit` and `image_edit` require `project_id`, `expected_revision`, a
-stable `request_id`, and typed actions. Retry an identical request with the
-same key after a lost reply. A changed request with that key is rejected.
+`video_edit` and `image_edit` require only typed actions while one editor of
+that kind is open. `workspace_id`, `session_id` and `project_id` choose between
+several, `expected_revision` rejects the edit when someone changed the project
+since, and a stable `request_id` makes a retry after a lost reply safe. A
+changed request with that key is rejected.
 Each batch commits as one undoable change. Edits run in the open browser
 and appear in its existing timeline or canvas. Video actions run the editor's
 registered commands (`editor_reference` with `kind: "command"` lists them with
@@ -168,9 +174,8 @@ earlier results. `project_create` and `project_open` move one tab through many
 projects; see `docs/specs/editor-agent-mcp.md`.
 `export_start` renders the active Video Editor sequence as MP4 or WebM into
 the Video Project's export storage, or one Image Editor page as PNG, JPEG, or
-WebP into Workspace Media. Pass the exact current authored revision and a
-stable request key. It returns an export ID immediately. Poll `export_status`
-for progress and the saved file path or Media ID, and use `export_cancel` to
+WebP into Workspace Media. It returns an `export_id` immediately. Poll
+`export_status` (with `wait_seconds` for a long export) for progress and the saved file path or Media ID, and use `export_cancel` to
 abort a running job. The result records the revision rendered, even if the
 user continues editing. These interactive jobs require the browser to remain
 open; their progress records are held in that browser session.

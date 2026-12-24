@@ -21,6 +21,20 @@ export function isFeedbackShortcut(event: KeyboardEvent) {
 	return !event.repeat && !event.isComposing && eventMatchesShortcut(event, FEEDBACK_SHORTCUT);
 }
 
+/** Write down a thought from anywhere in the app. */
+export const QUICK_NOTE_SHORTCUT = 'mod+alt+n';
+
+export function isQuickNoteShortcut(event: KeyboardEvent) {
+	return !event.repeat && !event.isComposing && eventMatchesShortcut(event, QUICK_NOTE_SHORTCUT);
+}
+
+/** Say it instead: in the text field on the page, or in a new note. */
+export const VOICE_NOTE_SHORTCUT = 'mod+alt+v';
+
+export function isVoiceNoteShortcut(event: KeyboardEvent) {
+	return !event.repeat && !event.isComposing && eventMatchesShortcut(event, VOICE_NOTE_SHORTCUT);
+}
+
 /**
  * The result is wrapped in Unicode left-to-right isolates so `⌘K` never
  * reorders to `K⌘` inside right-to-left text such as Arabic tooltips.
@@ -40,7 +54,8 @@ export function shortcutBinding(shortcut: {
 		shortcut.primary ? 'mod' : '',
 		shortcut.alt ? 'alt' : '',
 		shortcut.shift ? 'shift' : '',
-		shortcut.key
+		// "+" separates the keys of a binding, so the key itself goes by name.
+		shortcut.key === '+' ? 'plus' : shortcut.key
 	]
 		.filter(Boolean)
 		.join('+');

@@ -1,9 +1,8 @@
 <script lang="ts">
-	import { Tip } from '@openpost/ui/components/tooltip';
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { page } from '$app/state';
 	import { onMount, tick, untrack } from 'svelte';
-	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { resolveAppPath } from '#lib/app-path.ts';
@@ -11,19 +10,10 @@
 	import type { components } from '#lib/api/types.js';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { getLocaleTag } from '#lib/i18n.ts';
-	import {
-		isKnownNotificationTopic,
-		notificationTopicIcon,
-		notificationTopicLabel,
-		notificationTopicTone
-	} from '#lib/notification-topics.ts';
 	import { runNotificationAction as runAction } from '#lib/notification-actions.ts';
-	import { formatActivityTime, formatFullTimestamp } from '#lib/relative-time.ts';
-	import {
-		presentNotification,
-		isSafeLocalNotificationHref
-	} from '#lib/notification-presentation.ts';
+	import { notificationHref } from '#lib/notification-presentation.ts';
+	import { groupNotificationsByDay, type NotificationStack } from '#lib/notification-groups.ts';
+	import NotificationRow from '#lib/components/notification-row.svelte';
 	import PageContainer from '#lib/components/page-container.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
@@ -32,16 +22,10 @@
 	import type { DestructiveActionOutcome } from '#lib/destructive-action-outcome.ts';
 	import { Button } from '@openpost/ui/components/button';
 	import { relativeClock } from '../inbox-shared.svelte.ts';
-	import * as Tabs from '@openpost/ui/components/tabs';
+	import FilterSwitch from '#lib/components/filter-switch.svelte';
 
 	type NotificationAction = NonNullable<Notification['actions']>[number];
 	type ReadFilter = 'all' | 'unread' | 'read';
-
-	interface NotificationGroup {
-		key: string;
-		label: string;
-		items: Notification[];
-	}
 
 	let toast = $state('');
 	let toastTone = $state<'success' | 'error'>('success');
@@ -67,7 +51,9 @@
 			return true;
 		})
 	);
-	const notificationGroups = $derived(groupNotifications(filteredNotifications));
+	const notificationGroups = $derived(
+		groupNotificationsByDay(filteredNotifications, new Date(clock.ms))
+	);
 
 	onMount(() => {
 		void workspaceCtx.initialize();
@@ -90,18 +76,17 @@
 		bulkActionPending = '';
 	}
 
-	async function markNotificationRead(notification: Notification): Promise<boolean> {
+	async function markNotificationRead(stack: NotificationStack): Promise<boolean> {
 		const requestedWorkspace = workspaceId;
 		if (!requestedWorkspace || readPending) return false;
 		const focused = notificationList?.ownerDocument.activeElement;
 		const restoreFocus =
 			focused instanceof HTMLElement &&
-			focused.closest('[data-notification-id]')?.getAttribute('data-notification-id') ===
-				notification.id;
+			focused.closest('[data-notification-id]')?.getAttribute('data-notification-id') === stack.id;
 		if (restoreFocus) notificationList?.focus();
-		readPending = notification.id;
+		readPending = stack.id;
 		const result = await notificationInbox.markRead(requestedWorkspace, {
-			ids: [notification.id]
+			ids: stack.all.map(({ id }) => id)
 		});
 		if (workspaceId === requestedWorkspace) {
 			if (result.ok) announce(m.notifications_mark_read_success());
@@ -119,10 +104,9 @@
 				? (notificationList.querySelector<HTMLElement>(
 						'[data-notification-id] button:not(:disabled)'
 					) ??
-					// The read filter is a tab list now; its active tab replaces the
-					// pressed-state button this fallback used to target.
+					// Nothing left to act on, so focus lands on the filter in use.
 					notificationList.querySelector<HTMLElement>(
-						'[data-slot="tabs-trigger"][data-state="active"]'
+						'[data-testid="notification-filter"] [aria-pressed="true"]'
 					) ??
 					notificationList)
 				: focused;
@@ -145,13 +129,11 @@
 		};
 	}
 
-	async function openNotification(notification: Notification) {
+	async function openNotification(stack: NotificationStack, href = notificationHref(stack.newest)) {
 		const requestedWorkspace = workspaceId;
-		if (!notification.read_at && !(await markNotificationRead(notification))) return;
+		if (!stack.newest.read_at && !(await markNotificationRead(stack))) return;
 		if (workspaceId !== requestedWorkspace) return;
-		if (isSafeLocalNotificationHref(notification.href)) {
-			await goto(resolveAppPath(notification.href));
-		}
+		if (href) await goto(resolveAppPath(href));
 	}
 
 	async function loadMore() {
@@ -164,19 +146,18 @@
 		if (loadedCount > 0) announce(m.notifications_more_loaded({ count: loadedCount }));
 	}
 
-	async function runNotificationAction(notification: Notification, action: NotificationAction) {
+	async function runNotificationAction(stack: NotificationStack, action: NotificationAction) {
 		const requestedWorkspace = workspaceId;
-		const actionKey = `${notification.id}:${action.label}`;
+		const actionKey = `${stack.id}:${action.label}`;
 		actionPending = actionKey;
 		try {
-			const result = await runAction(requestedWorkspace, notification, action);
+			const result = await runAction(requestedWorkspace, stack.newest, action);
 			if (workspaceId !== requestedWorkspace) return;
 			if (result.kind === 'failed') showToast(result.message, 'error');
 			else if (result.kind === 'retried') {
 				showToast(result.message, 'success');
-				if (!notification.read_at) await markNotificationRead(notification);
-			} else if (result.kind === 'open')
-				await openNotification({ ...notification, href: result.href });
+				if (!stack.newest.read_at) await markNotificationRead(stack);
+			} else if (result.kind === 'open') await openNotification(stack, result.href);
 		} finally {
 			if (actionPending === actionKey) actionPending = '';
 		}
@@ -191,41 +172,6 @@
 		toast = '';
 		statusMessage = message;
 	}
-
-	function groupNotifications(notifications: Notification[]): NotificationGroup[] {
-		const groups: NotificationGroup[] = [];
-		for (const notification of notifications) {
-			const date = new Date(notification.created_at);
-			const key = dateGroupKey(date);
-			const existing = groups.find((group) => group.key === key);
-			if (existing) existing.items.push(notification);
-			else groups.push({ key, label: dateGroupLabel(date), items: [notification] });
-		}
-		return groups;
-	}
-
-	function dateGroupKey(date: Date): string {
-		if (Number.isNaN(date.getTime())) return 'unknown';
-		const difference = calendarDayDifference(date);
-		if (difference === 0) return 'today';
-		if (difference === 1) return 'yesterday';
-		return `date-${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
-	}
-
-	function dateGroupLabel(date: Date): string {
-		if (Number.isNaN(date.getTime())) return m.common_notifications();
-		const difference = calendarDayDifference(date);
-		if (difference === 0) return m.common_today();
-		if (difference === 1) return m.notifications_group_yesterday();
-		return new Intl.DateTimeFormat(getLocaleTag(), { dateStyle: 'full' }).format(date);
-	}
-
-	function calendarDayDifference(date: Date): number {
-		const now = new Date();
-		const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-		const target = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
-		return Math.round((today - target) / 86_400_000);
-	}
 </script>
 
 <svelte:head>
@@ -233,19 +179,13 @@
 </svelte:head>
 
 {#if toast}
-	<AppToast
-		message={toast}
-		tone={toastTone}
-		dismissLabel={m.common_dismiss()}
-		onDismiss={() => (toast = '')}
-	/>
+	<AppToast message={toast} tone={toastTone} onDismiss={() => (toast = '')} />
 {/if}
 
 <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{statusMessage}</p>
 
 <PageContainer
 	title={m.common_notifications()}
-	themeIconRole="notification"
 	headerActionLayout="inline"
 	loading={initialLoading}
 	loadingLayout="list"
@@ -273,8 +213,15 @@
 		</div>
 	{/snippet}
 
-	{#if inbox.error}
-		<InlineNotice tone="error" message={inbox.error || m.notifications_load_failed()} class="mb-5">
+	{#if inbox.error && inbox.items.length > 0}
+		<AppToast
+			message={inbox.error}
+			tone="error"
+			actionLabel={m.common_retry()}
+			onAction={() => void notificationInbox.refresh(workspaceId)}
+		/>
+	{:else if inbox.error}
+		<InlineNotice tone="error" message={inbox.error} class="mb-5">
 			{#snippet actions()}
 				<Button
 					variant="outline"
@@ -298,27 +245,31 @@
 	{:else if inbox.items.length > 0}
 		<section bind:this={notificationList} tabindex="-1" aria-label={m.common_notifications()}>
 			<div class="mb-5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-				<Tabs.Root value={readFilter} onValueChange={(next) => (readFilter = next as ReadFilter)}>
-					<Tabs.List aria-label={m.notifications_filter_label()}>
-						<Tabs.Trigger value="unread">
-							{m.notifications_filter_unread()}
-							{#if inbox.unreadCount > 0}<span
-									class="ms-1.5 min-w-5 rounded-full bg-muted px-1.5 text-xs text-foreground tabular-nums"
-									>{inbox.unreadCount}</span
-								>{/if}
-						</Tabs.Trigger>
-						<Tabs.Trigger value="read">{m.notifications_filter_read()}</Tabs.Trigger>
-						<Tabs.Trigger value="all">{m.common_all()}</Tabs.Trigger>
-					</Tabs.List>
-				</Tabs.Root>
+				<FilterSwitch
+					options={[
+						{ value: 'all', label: m.common_all() },
+						{
+							value: 'unread',
+							label: m.notifications_filter_unread(),
+							count: inbox.unreadCount
+						},
+						{ value: 'read', label: m.notifications_filter_read() }
+					]}
+					value={readFilter}
+					label={m.notifications_filter_label()}
+					testId="notification-filter"
+					onchange={(next) => (readFilter = next)}
+				/>
 				<Button
 					variant="ghost"
 					size="sm"
-					class="text-destructive"
+					class="text-muted-foreground hover:text-destructive"
 					disabled={bulkActionPending !== ''}
 					onclick={() => (deleteDialogOpen = true)}
 				>
-					<ThemeIcon role="delete" class="size-4" />{m.notifications_delete_all()}
+					<ThemeIcon role="delete" class="size-4" /><span class="max-sm:sr-only"
+						>{m.notifications_delete_all()}</span
+					>
 				</Button>
 			</div>
 
@@ -337,131 +288,21 @@
 						<section aria-labelledby={`notification-group-${group.key}`}>
 							<h2
 								id={`notification-group-${group.key}`}
-								class="mb-2 text-sm font-semibold text-foreground"
+								class="border-b px-3 pb-2 text-sm font-semibold text-foreground"
 							>
 								{group.label}
 							</h2>
-							<div class="divide-y rounded-lg border bg-card">
-								{#each group.items as notification (notification.id)}
-									{@const presentation = presentNotification(notification)}
-									{@const typeIcon = notificationTopicIcon(notification.type)}
-									{@const tone = notificationTopicTone(notification.type)}
-									{@const typeLabel = isKnownNotificationTopic(notification.type)
-										? notificationTopicLabel(notification.type)
-										: ''}
-									{@const fullTime = formatFullTimestamp(notification.created_at)}
-									{@const unread = !notification.read_at}
-									{@const canOpen = isSafeLocalNotificationHref(notification.href)}
-									<article
-										class="group flex w-full items-start gap-3 px-3 py-3 sm:px-4"
-										aria-label={m.notifications_item_label({
-											type: typeLabel || m.common_notifications(),
-											status: unread
-												? m.notifications_status_unread()
-												: m.notifications_status_read(),
-											title: presentation.title,
-											time: fullTime
-										})}
-										data-notification-id={notification.id}
-										data-unread={unread}
-									>
-										<span
-											class={[
-												'relative mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md',
-												tone === 'error'
-													? 'bg-destructive/10 text-destructive'
-													: tone === 'warning'
-														? 'bg-amber-500/10 text-amber-700 dark:text-amber-400'
-														: 'bg-muted text-muted-foreground'
-											]}
-											aria-hidden="true"
-										>
-											{#if typeIcon.kind === 'protected'}
-												<ProtectedIcon icon={typeIcon.role} class="size-4" />
-											{:else}
-												<ThemeIcon role={typeIcon.role} class="size-4" />
-											{/if}
-										</span>
-										<div class="min-w-0 flex-1">
-											<div class="flex min-w-0 items-start gap-2">
-												{#if canOpen}
-													<button
-														type="button"
-														class={[
-															'min-w-0 flex-1 rounded-sm text-start text-sm break-words hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-															unread ? 'font-semibold' : 'font-medium'
-														]}
-														disabled={readPending === notification.id}
-														onclick={() => void openNotification(notification)}
-													>
-														{presentation.title}
-													</button>
-												{:else}
-													<h3
-														class={[
-															'min-w-0 flex-1 text-sm break-words',
-															unread ? 'font-semibold' : 'font-medium'
-														]}
-													>
-														{presentation.title}
-													</h3>
-												{/if}
-												<Tip label={fullTime}>
-													{#snippet trigger(tipProps)}
-														<time
-															{...tipProps}
-															tabindex="-1"
-															datetime={notification.created_at}
-															class="shrink-0 pt-0.5 text-xs text-muted-foreground"
-														>
-															{formatActivityTime(notification.created_at, clock.ms)}
-														</time>
-													{/snippet}
-												</Tip>
-												{#if unread}
-													<span
-														class="mt-1.5 size-2 shrink-0 rounded-full bg-primary"
-														aria-hidden="true"
-													></span>
-												{/if}
-											</div>
-											{#if presentation.body}
-												<p
-													class="mt-0.5 max-w-3xl text-sm leading-5 break-words text-muted-foreground"
-												>
-													{presentation.body}
-												</p>
-											{/if}
-											{#if presentation.actions.length || unread}
-												<div class="mt-2 flex flex-wrap items-center gap-2">
-													{#each presentation.actions as action (`${action.label}:${action.href}:${action.operation}`)}
-														<Button
-															variant="outline"
-															size="sm"
-															disabled={actionPending !== ''}
-															onclick={() => void runNotificationAction(notification, action)}
-														>
-															{action.label}
-														</Button>
-													{/each}
-													{#if unread}
-														<Button
-															variant="ghost"
-															size="sm"
-															class={[
-																'text-muted-foreground',
-																presentation.actions.length === 0 && '-ms-2.5'
-															]}
-															disabled={readPending !== ''}
-															onclick={() => void markNotificationRead(notification)}
-														>
-															<ThemeIcon role="check" class="size-4" />{m.notifications_mark_read()}
-														</Button>
-													{/if}
-												</div>
-											{/if}
-										</div>
-									</article>
+							<div class="divide-y">
+								{#each group.items as stack (stack.id)}
+									<NotificationRow
+										{stack}
+										disabled={readPending !== '' || actionPending !== ''}
+										mixed={readFilter === 'all'}
+										now={clock.ms}
+										onOpen={(item) => void openNotification(item)}
+										onAction={(item, action) => void runNotificationAction(item, action)}
+										onMarkRead={(item) => void markNotificationRead(item)}
+									/>
 								{/each}
 							</div>
 						</section>

@@ -210,10 +210,10 @@ func TestPublicationCalendarRangeShowsEveryDatedStatusOnlyWhenAsked(t *testing.T
 	from := day.Add(-24 * time.Hour).Format(time.RFC3339)
 	before := day.Add(24 * time.Hour).Format(time.RFC3339)
 
-	// Without a bucket the calendar follows upstream (v9.13+): dated drafts,
-	// queued and published posts, but no failed ones.
+	// Without a bucket the calendar follows upstream (v9.27+): dated drafts,
+	// queued, published and failed posts, a dismissed failure included.
 	require.Equal(t,
-		[]string{"draft-dated", "draft-pending", "draft-approved", "draft-changes", "scheduled", "published"},
+		[]string{"draft-dated", "failed-dismissed", "draft-pending", "draft-approved", "draft-changes", "scheduled", "published", "failed"},
 		ids(ListPublicationsInput{CalendarFrom: from, CalendarBefore: before}),
 	)
 	// Asking for every bucket returns each status that has a date, in date order,
@@ -252,6 +252,20 @@ func TestPublicationDraftDateKeepsStatusAndQueuesNothing(t *testing.T) {
 	jobs, err := srv.db.NewSelect().Model((*models.Job)(nil)).Where("scope_id = ? OR payload::text LIKE ?", draft.ID, "%"+draft.ID+"%").Count(ctx)
 	require.NoError(t, err)
 	require.Zero(t, jobs, "a dated draft must not create a publish job")
+}
+
+func TestCalendarKeepsFailedPostsOnTheirPlannedDay(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	seedFKWorkspace(t, db, "studio", "", "author")
+	day := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	_, err := db.NewInsert().Model(&models.Publication{ID: "failed", WorkspaceID: "studio", CreatedByID: "author", ContentProfile: models.ContentProfileShortText, Status: models.PublicationStatusFailed, ScheduledAt: day.Add(9 * time.Hour), ActualRunAt: day.AddDate(0, 0, 1), CreatedAt: day, UpdatedAt: day}).Exec(t.Context())
+	require.NoError(t, err)
+	h := &PublicationHandler{db: db}
+	posts, err := h.listPublicationsPage(t.Context(), &ListPublicationsInput{WorkspaceID: "studio", CalendarFrom: day.Format(time.RFC3339), CalendarBefore: day.AddDate(0, 0, 1).Format(time.RFC3339)}, "")
+	require.NoError(t, err)
+	require.Len(t, posts.Body, 1)
+	require.Equal(t, "failed", posts.Body[0].ID)
 }
 
 func TestCalendarIncludesOnlyDatedDraftsWithinRangeAndReviewScope(t *testing.T) {

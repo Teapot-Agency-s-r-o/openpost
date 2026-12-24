@@ -11,13 +11,12 @@
 	} from '#lib/publications/post-actions.ts';
 	import RepeatPostDialog from '#lib/workflows/repeat-post-dialog.svelte';
 	import { publicationDeleteKind, publicationMenuEntries } from '#lib/publications/post-menu.ts';
-	import { Badge } from '@openpost/ui/components/badge';
 	import { writeClipboardText } from '#lib/clipboard.ts';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { buildDeliveryReport } from '#lib/delivery-report.ts';
 	import { formatSocialAccountName } from '#lib/utils.ts';
-	import { goto } from '$app/navigation';
-	import { ThemeIcon, ProtectedIcon } from '@openpost/ui/themes/icons/index';
+	import { afterNavigate, goto } from '$app/navigation';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { onDestroy } from 'svelte';
@@ -28,11 +27,9 @@
 	import PageContainer from '#lib/components/page-container.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PublicationReviewControl from '#lib/components/publication-review-control.svelte';
-	import PublicationReviewPreview from '#lib/components/publication-review-preview.svelte';
 	import { createQuery } from '@tanstack/svelte-query';
 	import { workspaceAccountsQueryOptions } from '@openpost/query-catalog';
 	import { queryAPI } from '#lib/query/api.ts';
-	import PublicationDeliveryCard from '#lib/components/publication-delivery-card.svelte';
 	import PublicationResults from '#lib/tracked-links/publication-results.svelte';
 	import PublicationHistory from '#lib/components/publication-history.svelte';
 	import ComposeTextPost from '#lib/components/compose-text-post.svelte';
@@ -40,14 +37,24 @@
 	import * as Sheet from '@openpost/ui/components/sheet';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { publicationStatusLabel, publicationStatusTone } from '#lib/publication-status.ts';
-	import { getLocaleTag } from '#lib/i18n.ts';
+	import { publicationStatusLabel } from '#lib/publication-status.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { isConfinedApprover } from '#lib/app-navigation.ts';
 	import { auth, type AuthIdentityToken } from '#lib/stores/auth.ts';
-	import { openPostQueryKeys, seedPublicationDetail } from '@openpost/query-catalog';
-	import { publicationActivityOccurrence } from '#lib/publication-calendar.ts';
+	import { openPostQueryKeys, postResultsQueryOptions } from '@openpost/query-catalog';
 	import { queryClient } from '#lib/query/client.ts';
+	import { linkReportQuery } from '#lib/query/tracked-links.ts';
+	import { analyticsQueryAPI } from '#lib/query/analytics.ts';
+	import { PostCommands } from '../post-commands.svelte.ts';
+	import { destinationState, failureRetryAt, postItem } from '../post-item.ts';
+	import { momentLabel } from '../post-time.ts';
+	import { departurePhase, dueAt } from '#lib/departures/departure.ts';
+	import { departureHeading } from '#lib/departures/departure-heading.ts';
+	import DepartureView from '#lib/departures/departure-view.svelte';
+	import { departureQueryOptions, departures } from '#lib/departures/departures.svelte.ts';
+	import PostComments from './post-comments.svelte';
+	import PostDestinations from './post-destinations.svelte';
+	import PostPreview from './post-preview.svelte';
 	import {
 		loadPublicationForWorkspace,
 		PublicationWorkspaceMismatchError
@@ -65,7 +72,6 @@
 	let requestedPublicationKey = $state('');
 	let publicationRequestSequence = 0;
 	let historyOpen = $state(false);
-	let retryingRenditionID = $state('');
 	let recoveryMessage = $state('');
 	let recoveryFailed = $state(false);
 	let copying = $state(false);
@@ -83,17 +89,26 @@
 		initialWorkspaceId || workspaceCtx.currentWorkspace?.id || ''
 	);
 	const initialMediaIds = $derived(page.url.searchParams.getAll('media_id'));
+	// Teapot: rights come from the post's own workspace, not whichever one is selected.
 	const publicationWorkspace = $derived(
 		workspaceCtx.workspaces.find((workspace) => workspace.id === publicationWorkspaceId)
 	);
 	const confinedApprover = $derived(isConfinedApprover(publicationWorkspace));
 	const canReadWorkspace = $derived(Boolean(publicationWorkspace) && !confinedApprover);
 	const canEdit = $derived(Boolean(publicationWorkspace?.can_edit));
+	let now = $state(Date.now());
+	/** Just sent and waiting for a worker. A post that is long overdue stays editable. */
+	const leaving = $derived(
+		publication?.status === 'scheduled' &&
+			departurePhase(publication, now) === 'going' &&
+			now - dueAt(publication) < 120_000
+	);
 	const readOnlyPublication = $derived(
 		!canEdit ||
 			publication?.status === 'published' ||
 			publication?.status === 'publishing' ||
 			publication?.status === 'failed' ||
+			leaving ||
 			publication?.renditions?.some((rendition) => rendition.delivery !== undefined)
 	);
 
@@ -140,6 +155,103 @@
 				publication?.renditions?.some((rendition) => rendition.status === 'published')
 			)
 	);
+	/** The Posts list's own retry and edit, so both places do exactly the same thing. */
+	const commands = new PostCommands(({ publication: sent }) => {
+		if (sent.id === publicationId) void loadPublication(sent.id, sent.workspace_id, true);
+	});
+	const post = $derived(publication && postItem(publication));
+	const results = createQuery(() => ({
+		...postResultsQueryOptions(analyticsQueryAPI, publicationWorkspaceId, publicationId ?? ''),
+		enabled: resultsAvailable
+	}));
+	const report = createQuery(() => ({
+		...linkReportQuery(publicationWorkspaceId, { publication_id: publicationId, days: 30 }),
+		enabled: resultsAvailable
+	}));
+
+	const timeZone = $derived(
+		workspaceCtx.settingsWorkspaceID === workspaceCtx.currentWorkspace?.id
+			? workspaceCtx.settings.timezone || 'UTC'
+			: 'UTC'
+	);
+	/** The outcome in a few words. The preview already shows what was written. */
+	const headline = $derived.by(() => {
+		if (!publication) return m.publication_detail_title();
+		// Teapot: a client reviewing a draft does not see the internal "Draft" stage.
+		if (confinedApprover && publication.review_state && publication.status === 'draft')
+			return m.publication_detail_title();
+		if (departing) return departureHeading(publication, now);
+		if (publication.status !== 'failed') return publicationStatusLabel(publication.status);
+		const destinations = publication.renditions ?? [];
+		const live = destinations.filter((item) => destinationState(item) === 'live').length;
+		const failed = destinations.filter((item) => destinationState(item) === 'failed');
+		if (!live && failed.length && failed.every((item) => failureRetryAt(item, now)))
+			return m.posts_will_retry();
+		return live
+			? m.post_outcome_partial({ count: live, total: destinations.length })
+			: m.post_outcome_failed();
+	});
+	/** Created, planned and sent, in one line. A post sent on time says so once. */
+	const life = $derived.by(() => {
+		if (!publication) return '';
+		const at = (value: string) => momentLabel(value, timeZone, now);
+		const { created_at, scheduled_at, actual_run_at, status } = publication;
+		const steps = [m.post_life_created({ time: at(created_at) })];
+		const sent = ['published', 'failed'].includes(status) ? actual_run_at : '';
+		if (scheduled_at && (!sent || at(scheduled_at) !== at(sent)))
+			steps.push(m.post_life_scheduled({ time: at(scheduled_at) }));
+		if (sent) {
+			const time = at(sent);
+			steps.push(resultsAvailable ? m.post_life_sent({ time }) : m.post_life_tried({ time }));
+		}
+		return steps.join(' · ');
+	});
+	const previewTime = $derived(
+		publication && (publication.actual_run_at || publication.scheduled_at)
+			? momentLabel(publication.actual_run_at || publication.scheduled_at || '', timeZone, now)
+			: ''
+	);
+	const previewReady = $derived(!canEdit || accountsQuery.isSuccess || accountsQuery.isError);
+	/** A post seen on its way out keeps that view for the rest of the visit, result included. */
+	let departed = $state('');
+	const departing = $derived(Boolean(publication) && departed === publication?.id);
+	$effect(() => {
+		if (!publication || !readOnlyPublication || publication.status === 'draft') return;
+		if (!['going', 'retrying'].includes(departurePhase(publication, now))) {
+			// Its page is open and says how it ended, so the shell's counter is done.
+			if (departed !== publication.id) departures.forget(publication.id);
+			return;
+		}
+		departed = publication.id;
+		departures.follow(publication.id);
+	});
+	const departureQuery = createQuery(() => ({
+		...departureQueryOptions(publicationWorkspaceId, departed),
+		enabled: departing && departed === publicationId
+	}));
+	$effect(() => {
+		const fresh = departureQuery.data;
+		if (fresh && departing && fresh.id === publicationId) publication = fresh;
+	});
+	$effect(() => {
+		const clock = setInterval(() => (now = Date.now()), 15_000);
+		return () => clearInterval(clock);
+	});
+	// Back returns to the page this one was opened from, at the same tab and scroll position.
+	let cameFrom = $state('');
+	afterNavigate(({ from, shallow, type }) => {
+		if (shallow && type === 'goto') return;
+		cameFrom = from?.route.id ?? '';
+	});
+	const backLabel = $derived(
+		!cameFrom || /\/(publications|calendar)$/.test(cameFrom) ? m.common_posts() : m.common_back()
+	);
+	function goBack(event: MouseEvent) {
+		if (!cameFrom || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		event.preventDefault();
+		history.back();
+	}
+
 	const hasPublishedLinks = $derived(
 		[
 			...postBlocks.map((block) => block.body),
@@ -239,17 +351,11 @@
 		return true;
 	}
 
-	function formatDateTime(value: string) {
-		return new Intl.DateTimeFormat(getLocaleTag(), {
-			dateStyle: 'medium',
-			timeStyle: 'short'
-		}).format(new Date(value));
-	}
-
 	async function loadPublication(id: string, workspaceId: string, force = false) {
 		const requestSequence = ++publicationRequestSequence;
 		const operation = captureDetailOperation(id, workspaceId);
-		hasLoaded = false;
+		// A refresh keeps the post on screen; only a first visit shows the placeholder.
+		if (!force) hasLoaded = false;
 		error = '';
 		try {
 			if (!workspaceId) throw new Error(m.publication_edit_load_failed());
@@ -267,6 +373,8 @@
 			publication = data;
 		} catch (err) {
 			if (requestSequence !== publicationRequestSequence || !detailViewIsCurrent(operation)) return;
+			// What is on screen is still the last known answer.
+			if (force && publication?.id === id) return;
 			error =
 				err instanceof PublicationWorkspaceMismatchError
 					? m.publication_edit_load_failed()
@@ -281,43 +389,6 @@
 	async function handleSuccess() {
 		ui.triggerRefresh();
 		await goto(resolve('/'));
-	}
-
-	async function retryRendition(renditionID: string) {
-		const currentPublication = publication;
-		const rendition = currentPublication?.renditions?.find((item) => item.id === renditionID);
-		if (!currentPublication || !rendition) return;
-		const operation = captureDetailOperation(
-			currentPublication.id,
-			currentPublication.workspace_id
-		);
-		const requestSequence = ++recoveryRequestSequence;
-		retryingRenditionID = renditionID;
-		recoveryMessage = '';
-		recoveryFailed = false;
-		try {
-			const { error: retryError } = await client.POST(
-				'/publications/{id}/renditions/{account_id}/retry',
-				{
-					params: {
-						path: { id: currentPublication.id, account_id: rendition.social_account_id },
-						query: { target_key: rendition.target_key }
-					}
-				}
-			);
-			if (retryError) throw new Error(m.publication_delivery_retry_failed());
-			if (!(await reconcilePublicationRecovery(operation))) return;
-			if (!recoveryViewIsCurrent(operation, requestSequence)) return;
-			recoveryMessage = m.publication_delivery_retry_queued();
-			await loadPublication(currentPublication.id, currentPublication.workspace_id, true);
-		} catch {
-			if (recoveryViewIsCurrent(operation, requestSequence)) {
-				recoveryFailed = true;
-				recoveryMessage = m.publication_delivery_retry_failed();
-			}
-		} finally {
-			if (recoveryViewIsCurrent(operation, requestSequence)) retryingRenditionID = '';
-		}
 	}
 
 	async function reviewDestination(renditionID: string) {
@@ -340,7 +411,6 @@
 		);
 		const requestSequence = ++recoveryRequestSequence;
 		const wasDismissed = Boolean(currentPublication.failure_dismissed_at);
-		retryingRenditionID = '';
 		recoveryMessage = '';
 		recoveryFailed = false;
 		try {
@@ -417,6 +487,15 @@
 				}
 			);
 		}
+		// Teapot: review-only clients do not see the internal lifecycle (PROTECTED row 18).
+		if (canReadWorkspace)
+			extra.push({
+				kind: 'item',
+				id: 'history',
+				label: m.common_version_history(),
+				icon: 'history',
+				run: () => (historyOpen = true)
+			});
 		return publicationMenuEntries(current, {
 			canEdit,
 			onRepeat: () => {
@@ -439,7 +518,6 @@
 			operationScope.supersedeView();
 			recoveryRequestSequence += 1;
 			copyRequestSequence += 1;
-			retryingRenditionID = '';
 			recoveryMessage = '';
 			recoveryFailed = false;
 			copying = false;
@@ -470,19 +548,34 @@
 
 {#if !hasLoaded || (error && !publication) || (publication && readOnlyPublication)}
 	<PageContainer
-		title={!hasLoaded
-			? m.publication_edit_loading_title()
-			: publication
-				? publication.title || m.publication_detail_title()
-				: m.publication_detail_title()}
+		title={hasLoaded ? headline : m.publication_edit_loading_title()}
+		description={hasLoaded ? life : undefined}
+		width="wide"
+		headerActionLayout="inline"
 		loading={!hasLoaded}
 		loadingLayout="composer"
 		loadingMessage={m.publication_edit_loading_title()}
 	>
 		{#snippet actions()}
-			<Button variant="ghost" size="sm" href={resolve('publications')} class="gap-1.5">
+			{#if publication?.review_state}
+				<PublicationReviewControl
+					workspaceId={publication.workspace_id}
+					publicationId={publication.id}
+					reviewState={publication.review_state}
+					onChanged={(next) => {
+						publication = next;
+					}}
+				/>
+			{/if}
+			<Button
+				variant="ghost"
+				size="sm"
+				href={resolve('publications')}
+				onclick={goBack}
+				class="gap-1.5"
+			>
 				<ThemeIcon role="arrow-left" class="size-4" />
-				{m.common_posts()}
+				<span class="max-sm:sr-only">{backLabel}</span>
 			</Button>
 			{#if publication}
 				<OverflowMenu label={m.day_posts_actions()}>
@@ -511,105 +604,112 @@
 				{/snippet}
 			</InlineNotice>
 		{:else if publication}
-			<div class="space-y-6">
-				<PublicationReviewControl
-					workspaceId={publication.workspace_id}
-					publicationId={publication.id}
-					reviewState={publication.review_state ?? ''}
-					onChanged={(next) => {
-						publication = next;
-					}}
-				/>
-
-				{#if !resultsAvailable && (!canEdit || visibleAccounts.length > 0)}
-					<PublicationReviewPreview {publication} accounts={visibleAccounts} />
-				{/if}
+			<div class="space-y-4">
 				{#if recoveryMessage}
 					<InlineNotice tone={recoveryFailed ? 'error' : 'info'} message={recoveryMessage} />
 				{/if}
 				{#if copyError}
 					<InlineNotice tone="error" message={copyError} />
 				{/if}
-
-				<section class="rounded-xl border bg-card p-4 sm:p-6">
-					<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-						{#if !confinedApprover || !publication.review_state || publication.status !== 'draft'}
-							<Badge tone={publicationStatusTone(publication.status)}
-								>{publicationStatusLabel(publication.status)}</Badge
-							>
-						{/if}
-						<span>{formatDateTime(publicationActivityOccurrence(publication))}</span>
-					</div>
-					<div class="mt-4 space-y-4">
-						{#each postBlocks as block, index (block.id)}
-							<div class={['max-w-3xl', index > 0 && 'border-t pt-4']}>
-								{#if block.title && block.title !== publication.title}<h2 class="font-semibold">
-										{block.title}
-									</h2>{/if}
-								{#if block.body}<p class="leading-7 [overflow-wrap:anywhere] whitespace-pre-wrap">
-										{block.body}
-									</p>{/if}
-							</div>
-						{/each}
-					</div>
-				</section>
-
-				{#if resultsAvailable}
-					{#key publication.id}
-						<PublicationResults
-							workspaceId={publication.workspace_id}
-							publicationId={publication.id}
-							hasLinks={hasPublishedLinks}
-							accountLabel={(accountId) => {
-								const rendition = publication?.renditions?.find(
-									(item) => item.social_account_id === accountId
-								);
-								return rendition && renditionLabel(rendition);
-							}}
-							onreuse={canEdit ? copyAsDraft : undefined}
-							reusing={copying}
-						/>
-					{/key}
-				{/if}
-
-				{#if resultsAvailable && (!canEdit || visibleAccounts.length > 0)}
-					<PublicationReviewPreview {publication} accounts={visibleAccounts} />
-				{/if}
-
-				{#if publication.renditions?.length}
-					<section aria-labelledby="publication-destinations-heading">
-						<h2 id="publication-destinations-heading" class="mb-3 text-base font-semibold">
-							{m.common_destinations()}
-						</h2>
-						<div class="divide-y rounded-xl border bg-card px-4">
-							{#each publication.renditions ?? [] as rendition (rendition.id)}
-								<PublicationDeliveryCard
-									{rendition}
-									variant="compact"
-									destinationLabel={renditionLabel(rendition)}
-									accountAvatarUrl={renditionAccount(rendition)?.account_avatar_url}
-									retrying={retryingRenditionID === rendition.id}
-									onRetry={canEdit ? retryRendition : undefined}
-									onEdit={canEdit ? copyAsDraft : undefined}
-									onManualResolution={canEdit ? reviewDestination : undefined}
-								/>
-							{/each}
-						</div>
-					</section>
-				{/if}
-
-				{#if canReadWorkspace}
-					<PublicationHistory
-						publicationId={publication.id}
+				{#if departing}
+					<DepartureView
+						publicationID={publication.id}
 						workspaceId={publication.workspace_id}
-						onManualResolution={canEdit ? reviewDestination : undefined}
-					/>
+						initial={publication}
+						accounts={visibleAccounts}
+						{timeZone}
+						{canEdit}
+						titled
+					>
+						{#snippet next()}
+							{#if canEdit}
+								<Button class="pointer-coarse:h-11" href={resolve('/')}
+									>{m.common_new_post()}</Button
+								>
+							{/if}
+						{/snippet}
+					</DepartureView>
+				{:else}
+					<div class="post-columns">
+						<div class="min-w-0 space-y-8">
+							{#if publication.renditions?.length}
+								<PostDestinations
+									destinations={publication.renditions}
+									measured={results.data ?? []}
+									reported={report.data?.network ?? []}
+									label={renditionLabel}
+									avatarUrl={(rendition) => renditionAccount(rendition)?.account_avatar_url}
+									{canEdit}
+									{timeZone}
+									{now}
+									busy={copying || commands.retrying.has(publication.id)}
+									onretry={(destination) => post && void commands.retry(post, [destination])}
+									onedit={() => post && void commands.editCopy(post)}
+								/>
+							{/if}
+							{#if resultsAvailable}
+								{#key publication.id}
+									<PostComments
+										workspaceId={publication.workspace_id}
+										publicationId={publication.id}
+									/>
+								{/key}
+							{/if}
+						</div>
+						{#if publication.renditions?.length}
+							{#if previewReady}
+								<div class="post-shown min-w-0">
+									<PostPreview
+										{publication}
+										accounts={visibleAccounts}
+										label={renditionLabel}
+										time={previewTime}
+									/>
+								</div>
+							{/if}
+						{:else}
+							<div class="post-shown space-y-4">
+								{#each postBlocks as block, index (block.id)}
+									<div class={['max-w-prose', index > 0 && 'border-t pt-4']}>
+										{#if block.title && block.title !== publication.title}<h2 class="font-semibold">
+												{block.title}
+											</h2>{/if}
+										{#if block.body}<p
+												class="leading-7 [overflow-wrap:anywhere] whitespace-pre-wrap"
+												dir="auto"
+											>
+												{block.body}
+											</p>{/if}
+									</div>
+								{/each}
+							</div>
+						{/if}
+						{#if resultsAvailable}
+							<div class="post-clicks min-w-0 space-y-8 empty:hidden">
+								{#key publication.id}
+									<PublicationResults
+										workspaceId={publication.workspace_id}
+										publicationId={publication.id}
+										hasLinks={hasPublishedLinks}
+										accountLabel={(accountId) => {
+											const rendition = publication?.renditions?.find(
+												(item) => item.social_account_id === accountId
+											);
+											return rendition && renditionLabel(rendition);
+										}}
+										onreuse={canEdit ? copyAsDraft : undefined}
+										reusing={copying}
+									/>
+								{/key}
+							</div>
+						{/if}
+					</div>
 				{/if}
 			</div>
 		{/if}
 	</PageContainer>
 {:else if publication}
-	<div class="flex flex-1 flex-col overflow-hidden">
+	<div class="flex flex-1 flex-col overflow-hidden max-md:overflow-clip">
 		{#if copyError}
 			<div class="shrink-0 px-3 pt-2 sm:px-4">
 				<InlineNotice tone="error" message={copyError} />
@@ -625,32 +725,33 @@
 			onCopyAsDraft={publication.status === 'scheduled' ? copyAsDraft : undefined}
 			copyingDraft={copying}
 		/>
-		<Sheet.Root bind:open={historyOpen}>
-			<Sheet.Content
-				side="right"
-				class="w-full! gap-0 overflow-hidden p-0 sm:max-w-lg! [&>button]:end-2 [&>button]:top-1.5 sm:[&>button]:top-3"
-				data-testid="publication-history-drawer"
-			>
-				<Sheet.Header class="min-h-14 shrink-0 justify-center border-b px-4 py-3 pe-14 text-start">
-					<Sheet.Title>{m.common_version_history()}</Sheet.Title>
-				</Sheet.Header>
-				<div
-					class="min-h-0 flex-1 overflow-y-auto px-4 py-4"
-					data-testid="publication-history-scroll"
-				>
-					<PublicationHistory
-						publicationId={publication.id}
-						workspaceId={publication.workspace_id}
-						headingLevel={3}
-						showHeading={false}
-						onManualResolution={workspaceCtx.currentWorkspace?.can_edit
-							? reviewDestination
-							: undefined}
-					/>
-				</div>
-			</Sheet.Content>
-		</Sheet.Root>
 	</div>
+{/if}
+
+{#if publication && canReadWorkspace}
+	<Sheet.Root bind:open={historyOpen}>
+		<Sheet.Content
+			side="right"
+			class="w-full! gap-0 overflow-hidden p-0 sm:max-w-lg! [&>button]:end-2 [&>button]:top-1.5 sm:[&>button]:top-3"
+			data-testid="publication-history-drawer"
+		>
+			<Sheet.Header class="min-h-14 shrink-0 justify-center border-b px-4 py-3 pe-14 text-start">
+				<Sheet.Title>{m.common_version_history()}</Sheet.Title>
+			</Sheet.Header>
+			<div
+				class="min-h-0 flex-1 overflow-y-auto px-4 py-4"
+				data-testid="publication-history-scroll"
+			>
+				<PublicationHistory
+					publicationId={publication.id}
+					workspaceId={publication.workspace_id}
+					headingLevel={3}
+					showHeading={false}
+					onManualResolution={canEdit ? reviewDestination : undefined}
+				/>
+			</div>
+		</Sheet.Content>
+	</Sheet.Root>
 {/if}
 
 <DestructiveConfirmDialog
@@ -671,3 +772,26 @@
 		}}
 	/>
 {/if}
+
+<style>
+	.post-columns {
+		display: grid;
+		gap: 2rem;
+	}
+	/* What happened reads first; the post stands beside it at the width networks print it. */
+	@container (min-width: 52rem) {
+		.post-columns {
+			grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
+			grid-template-rows: auto 1fr;
+			align-items: start;
+			gap: 2rem 3rem;
+		}
+		.post-shown {
+			grid-column: 2;
+			grid-row: 1 / span 2;
+		}
+		.post-clicks {
+			grid-column: 1;
+		}
+	}
+</style>

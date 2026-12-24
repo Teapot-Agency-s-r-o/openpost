@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { resolveAppPath } from '#lib/app-path.ts';
@@ -7,19 +8,12 @@
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import { auth } from '#lib/stores/auth.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
-	import {
-		prepareToolDraft,
-		removeToolDraft,
-		type PreparedToolDraft
-	} from '#lib/composer/tool-draft-storage.ts';
+	import type { PreparedToolDraft } from '#lib/composer/tool-draft-storage.ts';
 	import InlineNotice from './inline-notice.svelte';
 	import { Button } from '@openpost/ui/components/button';
 	import { m } from '#lib/paraglide/messages.js';
 
-	let {
-		onHandoffSelected,
-		hideSetupGuideOnDesktop = false
-	}: { onHandoffSelected?: () => void; hideSetupGuideOnDesktop?: boolean } = $props();
+	let { hideSetupGuideOnDesktop = false }: { hideSetupGuideOnDesktop?: boolean } = $props();
 
 	const initialScheduleDate = $derived(page.url.searchParams.get('date'));
 	const initialScheduleTime = $derived(page.url.searchParams.get('time'));
@@ -38,6 +32,7 @@
 	let toolDraftError = $state('');
 	let toolDraftAttempt = $state(0);
 	let loadedToolDraftToken = '';
+	const toolDrafts = () => import('#lib/composer/tool-draft-storage.ts');
 	const initialComposerResetCounter = ui.composerResetCounter;
 
 	$effect(() => {
@@ -54,7 +49,8 @@
 		const controller = new AbortController();
 		toolDraftLoading = true;
 		toolDraftError = '';
-		void prepareToolDraft(token, actor, workspace, controller.signal)
+		void toolDrafts()
+			.then(({ prepareToolDraft }) => prepareToolDraft(token, actor, workspace, controller.signal))
 			.then((draft) => {
 				if (controller.signal.aborted) return;
 				toolDraft = draft;
@@ -75,18 +71,30 @@
 		return () => controller.abort();
 	});
 
+	// A saved draft moves the address to its own page without leaving this one, so a fresh post
+	// has to move it back.
+	let addressedReset = initialComposerResetCounter;
+	$effect(() => {
+		if (composerResetCounter === addressedReset) return;
+		addressedReset = composerResetCounter;
+		if (untrack(() => page.shallow && page.url.pathname === resolve('/')))
+			void goto(resolve('/'), { shallow: true, replace: true });
+	});
+
+	function forgetToolDraft(token: string) {
+		void toolDrafts().then(({ removeToolDraft }) => removeToolDraft(token));
+	}
+
 	function handleComposerReset() {
 		toolDraftConsumed = true;
 		toolDraft = null;
-		ui.clearActiveComposerDraft();
 		goto(resolve('/'), { shallow: true, replace: true });
 	}
 
 	function handlePublicationDraftCreated(id: string) {
 		toolDraftConsumed = true;
-		if (loadedToolDraftToken) void removeToolDraft(loadedToolDraftToken);
+		if (loadedToolDraftToken) forgetToolDraft(loadedToolDraftToken);
 		toolDraft = null;
-		ui.setActiveComposerDraft(id);
 		goto(resolveAppPath(`/publications/${encodeURIComponent(id)}`), {
 			shallow: true,
 			replace: true
@@ -115,7 +123,6 @@
 					{initialWorkspaceId}
 					{initialAccountIds}
 					{initialMediaIds}
-					{onHandoffSelected}
 					{hideSetupGuideOnDesktop}
 					onSuccess={handleComposerReset}
 					onDeleted={handleComposerReset}

@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { goto } from '$app/navigation';
-	import { ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import { onMount } from 'svelte';
 	import { client } from '#lib/api/client.ts';
+	import { apiProblem, toUserMessage } from '#lib/errors.ts';
 	import type { components } from '#lib/api/types.js';
 	import StandaloneShell from '#lib/components/standalone-shell.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
@@ -13,7 +13,6 @@
 	import { Checkbox } from '@openpost/ui/components/checkbox';
 	import * as RadioGroup from '@openpost/ui/components/radio-group';
 	import { getPlatformName } from '#lib/utils.ts';
-	import { getLocaleTag } from '#lib/i18n.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import {
 		accountManagementReturnHref,
@@ -24,7 +23,6 @@
 
 	type Selection = components['schemas']['AccountSelectionResponse'];
 	type SelectionOption = components['schemas']['AccountSelectionOption'];
-	type ErrorModel = components['schemas']['ErrorModel'];
 	type CallbackState = 'loading' | 'selection' | 'error';
 
 	let { navigate = goto }: { navigate?: typeof goto } = $props();
@@ -38,6 +36,7 @@
 	let loadingSelection = $state(false);
 	let submitting = $state(false);
 	let error = $state('');
+	let canRetry = $state(false);
 
 	let platformName = $derived(
 		platform ? getPlatformName(platform) : m.accounts_callback_social_account()
@@ -55,17 +54,6 @@
 		return allowsMultiple
 			? m.accounts_callback_choose_many_heading({ platform: platformName })
 			: m.accounts_callback_choose_heading({ platform: platformName });
-	});
-	let expiresAtLabel = $derived.by(() => {
-		if (!selection?.expires_at) return '';
-		const expiresAt = new Date(selection.expires_at);
-		if (Number.isNaN(expiresAt.getTime())) return '';
-		return new Intl.DateTimeFormat(getLocaleTag(), {
-			month: 'short',
-			day: 'numeric',
-			hour: 'numeric',
-			minute: '2-digit'
-		}).format(expiresAt);
 	});
 
 	onMount(() => {
@@ -87,8 +75,9 @@
 		return undefined;
 	});
 
-	function showError(message: string) {
+	function showError(message: string, retry = false) {
 		error = message;
+		canRetry = retry;
 		viewState = 'error';
 	}
 
@@ -98,12 +87,16 @@
 		viewState = 'loading';
 
 		try {
-			const { data, error: apiError } = await client.GET('/accounts/selections/{connection_id}', {
+			const result = await client.GET('/accounts/selections/{connection_id}', {
 				params: { path: { connection_id: id } }
 			});
 
-			if (apiError) {
-				showError(errorMessage(apiError, m.accounts_callback_selection_expired()));
+			const { data } = result;
+			if (result.error) {
+				if (result.response.status >= 500 || result.response.status === 429) {
+					throw apiProblem(result);
+				}
+				showError(m.accounts_callback_selection_expired());
 				return;
 			}
 
@@ -114,15 +107,18 @@
 
 			platform = data.platform || platform;
 			selection = data;
-			selectedId = '';
-			selectedIds = [];
-			viewState = 'selection';
+			const only = data.options.length === 1 ? data.options[0].id : '';
+			selectedId = only;
+			selectedIds = only ? [only] : [];
+			if (only) {
+				// The person just approved this one account on the network, so there is nothing to choose.
+				loadingSelection = false;
+				await completeSelection();
+			} else {
+				viewState = 'selection';
+			}
 		} catch (requestError) {
-			const message =
-				requestError instanceof Error && requestError.message.trim()
-					? `${m.accounts_callback_selection_load_failed()} ${requestError.message}`
-					: m.accounts_callback_selection_load_failed();
-			showError(message);
+			showError(toUserMessage(requestError, m.accounts_callback_selection_load_failed()), true);
 		} finally {
 			loadingSelection = false;
 		}
@@ -152,6 +148,7 @@
 			}
 			if (!data?.workspace_id || !data.account_ids?.length) {
 				error = m.accounts_callback_selection_save_failed();
+				viewState = 'selection';
 				return;
 			}
 
@@ -163,10 +160,6 @@
 		} finally {
 			submitting = false;
 		}
-	}
-
-	function errorMessage(apiError: ErrorModel, fallback: string) {
-		return apiError.detail || apiError.title || fallback;
 	}
 
 	function goToAccounts() {
@@ -184,14 +177,15 @@
 	}
 
 	function optionSubtitle(option: SelectionOption) {
-		const parts = [formatSocialAccountName(option.username, platform), option.kind ?? '']
-			.map((part) => part.trim())
-			.filter(Boolean);
-		return parts.join(' · ');
+		const username = formatSocialAccountName(option.username, platform).trim();
+		return username === optionTitle(option) ? '' : username;
 	}
 
-	function metadataEntries(option: SelectionOption) {
-		return Object.entries(option.extra ?? {}).filter(([, value]) => value);
+	// LinkedIn is the only network that offers a person and their Pages in one list.
+	function optionKind(option: SelectionOption) {
+		if (option.kind === 'Personal profile') return m.accounts_callback_linkedin_profile();
+		if (option.kind === 'Organization Page') return m.accounts_callback_linkedin_page();
+		return platformName;
 	}
 
 	function isSelected(optionId: string) {
@@ -211,25 +205,16 @@
 
 <StandaloneShell
 	title={shellTitle}
-	description={viewState === 'selection' && allowsMultiple
-		? m.accounts_callback_linkedin_selection()
-		: undefined}
 	maxWidth="lg"
 	loading={viewState === 'loading'}
 	loadingLabel={shellTitle}
 >
 	{#if viewState === 'selection'}
 		<form class="space-y-5" onsubmit={(event) => event.preventDefault()}>
-			{#if expiresAtLabel}
-				<p class="text-sm text-muted-foreground">
-					{m.accounts_callback_expires({ date: expiresAtLabel })}
-				</p>
-			{/if}
-
 			{#snippet optionCard(option: SelectionOption, multiple: boolean)}
 				<label
 					class={[
-						'flex cursor-pointer gap-3 rounded-md border p-4 transition-colors',
+						'flex min-w-0 cursor-pointer gap-3 rounded-md border p-4 transition-colors',
 						isSelected(option.id)
 							? 'border-primary bg-primary/5 ring-2 ring-primary/20'
 							: 'border-border hover:bg-muted/40'
@@ -248,7 +233,7 @@
 						<SocialAccountIdentity
 							name={optionTitle(option)}
 							{platform}
-							platformLabel={platformName}
+							platformLabel={optionKind(option)}
 							avatarUrl={option.avatar_url}
 							detail={optionSubtitle(option)}
 							size="lg"
@@ -258,20 +243,11 @@
 								>{option.description}</span
 							>
 						{/if}
-						{#if metadataEntries(option).length}
-							<span class="flex flex-wrap gap-2 ps-[3.25rem] pt-1">
-								{#each metadataEntries(option) as [key, value] (key)}
-									<span class="rounded-sm bg-muted px-2 py-1 text-xs text-muted-foreground">
-										{key.replaceAll('_', ' ')}: {value}
-									</span>
-								{/each}
-							</span>
-						{/if}
 					</span>
 				</label>
 			{/snippet}
 
-			<fieldset class="space-y-3" disabled={submitting}>
+			<fieldset class="min-w-0 space-y-3" disabled={submitting}>
 				<legend class="sr-only">{m.accounts_callback_available({ platform: platformName })}</legend>
 				{#if allowsMultiple}
 					{#each options as option (option.id)}
@@ -279,6 +255,7 @@
 					{/each}
 				{:else}
 					<RadioGroup.Root
+						class="grid-cols-[minmax(0,1fr)]"
 						bind:value={selectedId}
 						name="selection_id"
 						required
@@ -299,20 +276,30 @@
 				<Button variant="outline" onclick={goToAccounts} disabled={submitting}
 					>{m.common_cancel()}</Button
 				>
-				<Button onclick={completeSelection} disabled={submitting || selectedCount === 0}>
+				<Button
+					variant="focal"
+					onclick={completeSelection}
+					disabled={submitting || selectedCount === 0}
+				>
 					{submitting
 						? m.accounts_callback_saving()
-						: allowsMultiple
+						: selectedCount > 1
 							? m.accounts_callback_connect_selected_many({ count: selectedCount })
 							: m.accounts_callback_connect_selected()}
 				</Button>
 			</div>
 		</form>
 	{:else}
-		<div class="flex flex-col items-center gap-4 text-center">
-			<ProtectedIcon icon="warning" class="size-10 text-destructive" />
-			<InlineNotice tone="error" message={error} class="w-full text-start" />
-			<Button onclick={goToAccounts}>{m.accounts_callback_back()}</Button>
+		<div class="grid gap-2">
+			<InlineNotice tone="error" message={error} class="mb-2" />
+			{#if canRetry}
+				<Button variant="focal" onclick={() => void loadSelection(connectionId)}
+					>{m.common_retry()}</Button
+				>
+			{/if}
+			<Button variant={canRetry ? 'outline' : 'focal'} onclick={goToAccounts}
+				>{m.accounts_callback_back()}</Button
+			>
 		</div>
 	{/if}
 </StandaloneShell>

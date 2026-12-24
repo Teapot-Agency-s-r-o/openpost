@@ -10,6 +10,8 @@ import { commandHistory } from '#lib/video-editor/timeline/commands/command-stor
 import { timelineStore } from '#lib/video-editor/timeline/stores/timeline-store.svelte.ts';
 import { buildTextStylePresetTemplate } from '#lib/video-editor/typography/text-style-presets.ts';
 import { getTextItemSpans } from '#lib/video-editor/typography/text-item-spans.ts';
+import { createSequence, switchSequence } from '#lib/video-editor/sequences/sequence-actions.ts';
+import { sequenceStore } from '#lib/video-editor/sequences/sequence-store.svelte.ts';
 import { editorCommands } from '#lib/video-editor/commands/registry.ts';
 import { defineEditorCommand } from '#lib/video-editor/commands/types.ts';
 import { addMarker } from '#lib/video-editor/timeline/actions/items.ts';
@@ -371,6 +373,54 @@ it('reports a human undo of the latest agent change', async () => {
 	expect(history.can_undo_agent_change).toBe(false);
 	expect(history.can_redo_agent_change).toBe(true);
 	expect(history.latest_agent_change).toMatchObject({ undone: true });
+});
+
+it('edits the current revision when none is named and still rejects a stale one', async () => {
+	load([textItem({})]);
+	const actions = [{ kind: 'track.set', args: { trackId: 'text', locked: true } }];
+	const lockTrack = (named: Record<string, string>) =>
+		handleVideoAgentRequest({
+			id: crypto.randomUUID(),
+			operation: 'video_edit',
+			status: 'running',
+			arguments: { project_id: editorSession.project!.id, actions, ...named }
+		});
+	await expect(lockTrack({ expected_revision: 'an-older-revision' })).rejects.toThrow(
+		/current revision/
+	);
+	expect(timelineStore.tracks[0]?.locked).toBe(false);
+	expect(await lockTrack({})).toMatchObject({ status: 'committed' });
+	expect(timelineStore.tracks[0]?.locked).toBe(true);
+});
+
+it('keeps the revision of an edited sequence when an autosave stores it', async () => {
+	sequenceStore.load(
+		{ tracks: [track], items: [] },
+		{ width: 1920, height: 1080, fps: 30, backgroundColor: '#000000' }
+	);
+	switchSequence(createSequence('Second cut'));
+	expect(sequenceStore.activeSequenceId).not.toBeNull();
+	load([textItem({})]);
+	const edited = await videoAgentRevision();
+	sequenceStore.projectTimeline();
+	expect(await videoAgentRevision()).toBe(edited);
+	timelineStore.setAll({ tracks: [track], items: [textItem({ text: 'New' })], fps: 30 });
+	expect(await videoAgentRevision()).not.toBe(edited);
+});
+
+it('export_start names the blocker instead of starting an export that cannot finish', async () => {
+	load([]);
+	await expect(
+		handleVideoAgentRequest(
+			{
+				id: crypto.randomUUID(),
+				operation: 'export_start',
+				status: 'running',
+				arguments: { project_id: editorSession.project!.id, format: 'mp4', end_frame: 30 }
+			},
+			{ storage: 'local' }
+		)
+	).rejects.toThrow(/no-renderable-content/);
 });
 
 it('timeline_inspect lists tracks top to bottom with V1 at the bottom and the default targets', async () => {

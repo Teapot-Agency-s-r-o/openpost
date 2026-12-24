@@ -1,208 +1,141 @@
 <script lang="ts">
-	import ArrowRight from '@lucide/svelte/icons/arrow-right';
-	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
 	import Play from '@lucide/svelte/icons/play';
-	import { Button } from '@openpost/ui/components/button';
-	import PostizSocialLogo from '../PostizSocialLogo.svelte';
 	import {
+		availableChannelCount,
 		demoVideoUrl,
-		landingPlatforms,
 		managedSignupUrl,
 		managedTrialNote
 	} from '../../_marketing';
-	import HeroAccent from '../HeroAccent.svelte';
-	import HeroHorizon from '../HeroHorizon.svelte';
 	import ProductTour from '../ProductTour.svelte';
-
-	// Some marks are tiles in the canvas colour of one theme. X and Threads are black and
-	// monochrome, so they invert in dark; TikTok keeps its colours and gains an edge in dark;
-	// the white Lemmy and PieFed tiles gain an edge in light.
-	const tileClass = new Map([
-		['x', 'mark-mono'],
-		['threads', 'mark-mono'],
-		['tiktok', 'mark-edge-dark'],
-		['lemmy', 'mark-edge-light'],
-		['piefed', 'mark-edge-light']
-	]);
+	import TrialButton from '../TrialButton.svelte';
+	import HeroPlane from './HeroPlane.svelte';
+	import Landscape from './Landscape.svelte';
 </script>
 
-<div class="hero-stage">
-	<section class="landing-hero marketing-shell" aria-labelledby="hero-title">
-		<div class="hero-intro">
-			<h1 id="hero-title" class="marketing-title enter enter-solid" style="--enter-index: 0">
-				You build the business.<br /><span>We’ll help you <HeroAccent>share it.</HeroAccent></span>
-			</h1>
-			<p class="enter enter-solid" style="--enter-index: 1">
-				Turn one update into social posts. Adjust the text, media, and schedule for each account.
-			</p>
-			<div class="hero-actions enter" style="--enter-index: 2">
-				<Button
-					href={managedSignupUrl}
-					size="lg"
-					class="marketing-cta"
-					aria-describedby="trial-terms"
-					>Start your free trial <ArrowRight data-icon="inline-end" /></Button
-				>
-				<a href={demoVideoUrl} class="focus-ring marketing-link" target="_blank" rel="noreferrer"
-					><Play size={16} aria-hidden="true" /> Watch demo</a
-				>
-			</div>
-			<div id="trial-terms" class="trial-note enter" style="--enter-index: 3">
-				{managedTrialNote}
-			</div>
+<section class="hero" aria-labelledby="hero-title">
+	<div class="intro marketing-shell">
+		<h1 id="hero-title" class="enter enter-solid" style="--enter-index: 0">
+			Social media scheduling for people who have other things to do
+		</h1>
+		<p class="lead enter enter-solid" style="--enter-index: 1">
+			Queue a week of posts for {availableChannelCount} networks in one sitting, then close the tab and
+			get back to work.
+		</p>
+		<div class="actions enter" style="--enter-index: 2">
+			<TrialButton href={managedSignupUrl} variant="focal" aria-describedby="trial-terms">
+				Start your free trial
+			</TrialButton>
+			<a href={demoVideoUrl} class="focus-ring watch" target="_blank" rel="noreferrer">
+				<Play size={16} aria-hidden="true" /> Watch demo
+			</a>
 		</div>
-		<!-- Painted from the first frame: an image that fades in from nothing delays the largest paint. -->
-		<div class="tour-stage enter enter-solid" style="--enter-index: 4">
-			<HeroHorizon />
-			<ProductTour />
+		<p id="trial-terms" class="trial-note enter" style="--enter-index: 3">{managedTrialNote}</p>
+	</div>
+	<div class="stage">
+		<Landscape />
+		<div class="lean">
+			<div class="window enter" style="--enter-index: 4"><ProductTour /></div>
 		</div>
-		<div class="platform-strip">
-			<div class="platform-marks" aria-label="Explore supported platforms">
-				{#each landingPlatforms as platform (platform.slug)}
-					<a
-						href={`/platforms/${platform.slug}`}
-						aria-label={`${platform.name} publishing guide`}
-						title={platform.name}
-						class="focus-ring"
-						><PostizSocialLogo platform={platform.slug} class={tileClass.get(platform.slug)} /></a
-					>
-				{/each}
-			</div>
-			<a href="/platforms" class="focus-ring marketing-link"
-				>See platform support <ArrowUpRight size={16} aria-hidden="true" /></a
-			>
-		</div>
-	</section>
-</div>
+	</div>
+	<HeroPlane />
+</section>
 
 <style>
-	.hero-stage {
-		overflow-x: clip;
-	}
-	.landing-hero {
-		padding-top: clamp(40px, 5vh, 64px);
-	}
-	.tour-stage {
+	.hero {
 		position: relative;
 		isolation: isolate;
+		overflow-x: clip;
+		/* The sky runs under the navigation. */
+		margin-top: -4rem;
+		padding-top: 4rem;
+		padding-bottom: clamp(4rem, 7vw, 6rem);
 	}
-	.hero-intro {
+	.intro {
+		display: grid;
+		justify-items: center;
+		padding-top: clamp(2.5rem, 8vh, 5rem);
 		text-align: center;
-		margin-bottom: 104px;
 	}
-	.hero-intro h1 {
-		max-width: none;
-	}
-	h1 span {
-		color: var(--marketing-soft-ink);
-	}
-	.hero-intro > p {
-		max-width: 46ch;
-		margin: 24px auto 0;
+	h1 {
+		max-width: 22ch;
+		font-size: clamp(2.375rem, 4.6vw, 4rem);
+		font-weight: 550;
+		line-height: 1.04;
+		letter-spacing: -0.038em;
 		text-wrap: balance;
-		font-size: 18px;
-		line-height: 1.65;
-		color: var(--muted-foreground);
 	}
-	.hero-actions {
+	.lead {
+		max-width: 40ch;
+		margin-top: 1.375rem;
+		font-size: clamp(1.0625rem, 1.5vw, 1.25rem);
+		line-height: 1.5;
+		text-wrap: balance;
+		color: color-mix(in oklab, var(--foreground) 78%, transparent);
+	}
+	.actions {
 		display: flex;
-		justify-content: center;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 24px;
-		margin-top: 24px;
+		justify-content: center;
+		gap: 0.75rem 1.25rem;
+		margin-top: 1.75rem;
+	}
+	.watch {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: 2.75rem;
+		padding-inline: 0.5rem;
+		border-radius: 0.5rem;
+		font-size: 0.9375rem;
+		font-weight: 550;
+	}
+	.watch:hover {
+		text-decoration: underline;
+		text-underline-offset: 5px;
 	}
 	.trial-note {
-		margin-top: 12px;
-		font-size: 13px;
-		color: var(--muted-foreground);
+		margin-top: 0.75rem;
+		font-size: 0.875rem;
+		color: color-mix(in oklab, var(--foreground) 80%, transparent);
 	}
-	.platform-strip {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		gap: 20px;
-		padding-block: 32px 48px;
+	/* The evening glow is brightest here. */
+	:global(.dark) .trial-note {
+		color: var(--foreground);
 	}
-	.platform-marks {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 12px;
+	.stage {
+		position: relative;
+		width: min(100% - 2rem, 70rem);
+		margin: clamp(4.5rem, 11vh, 7rem) auto 0;
 	}
-	.platform-marks a {
-		display: grid;
-		place-items: center;
-		width: 44px;
-		height: 44px;
-		border-radius: 6px;
-		transition: transform 160ms var(--marketing-ease-out, ease-out);
+	.window :global(.product-tour) {
+		border-color: color-mix(in oklab, var(--art-shade) 14%, transparent);
+		box-shadow:
+			0 1px 2px color-mix(in oklab, var(--art-shade) 10%, transparent),
+			0 2.5rem 5rem -1.5rem color-mix(in oklab, var(--art-shade) 32%, transparent);
 	}
-	.platform-marks :global(img) {
-		width: 27px;
-		height: 27px;
-	}
-	:global(.dark) .platform-marks :global(img.mark-mono) {
-		filter: invert(1);
-	}
-	:global(.dark) .platform-marks :global(img.mark-edge-dark),
-	:global(html:not(.dark)) .platform-marks :global(img.mark-edge-light) {
-		border-radius: 24%;
-		box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 30%, transparent);
-	}
-	.platform-marks a:active {
-		transform: scale(0.97);
-	}
-	@media (hover: hover) {
-		.platform-marks a:hover {
-			transform: translateY(-2px);
+	/* The window lies back like a desk, then stands up as it scrolls into view. */
+	@supports (animation-timeline: scroll()) {
+		@media (min-width: 60rem) and (prefers-reduced-motion: no-preference) {
+			.lean {
+				transform-origin: 50% 0;
+				animation: stand-up linear both;
+				animation-timeline: scroll(root);
+				animation-range: 0 24rem;
+			}
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
-		.platform-marks a {
-			transition: none;
+	@keyframes stand-up {
+		from {
+			transform: perspective(1600px) rotateX(13deg);
 		}
-		.platform-marks a:hover,
-		.platform-marks a:active {
-			transform: none;
-		}
-	}
-	@media (max-width: 1040px) {
-		.platform-strip {
-			justify-content: center;
-			gap: 12px;
-		}
-		.platform-marks {
-			justify-content: center;
-			gap: 8px;
+		to {
+			transform: perspective(1600px) rotateX(0deg);
 		}
 	}
-	@media (max-width: 760px) {
-		.hero-intro > p {
-			font-size: 16px;
-			line-height: 1.5;
-		}
-		.hero-actions {
-			flex-wrap: wrap;
-			gap: 8px 16px;
-			margin-top: 20px;
-		}
-		.platform-strip {
-			padding-block: 24px;
-		}
-	}
-	@media (max-width: 380px) {
-		.hero-intro h1 {
-			font-size: max(1.7rem, 8.6vw);
-		}
-		.hero-actions :global(.marketing-cta) {
-			padding-inline: 12px;
-		}
-		.hero-actions :global(.marketing-cta svg) {
-			display: none;
-		}
-		.hero-actions {
-			column-gap: 12px;
+	@media (min-width: 40rem) {
+		.stage {
+			width: min(100% - 3rem, 70rem);
 		}
 	}
 </style>

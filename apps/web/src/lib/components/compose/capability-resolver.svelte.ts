@@ -11,6 +11,8 @@ import {
 } from './capability-readiness';
 import { getLocaleRegion, getLocaleTag } from '#lib/i18n.ts';
 import { client, type SocialAccount } from '#lib/api/client.ts';
+import { apiProblem, toUserMessage } from '#lib/errors.ts';
+import { isTemporaryFailure, RetryLater } from './retry-later';
 import { m } from '#lib/paraglide/messages.js';
 import { loadableDestinationOptionSources, mergeDestinationOptions } from './destination-options';
 import { publishingOptionsQueryOptions } from '@openpost/query-catalog';
@@ -60,7 +62,13 @@ export class ComposerCapabilityResolver {
 
 	private capabilityResolveLoading = $state(false);
 
+	/** What to tell the author; dismissing it does not make the answer usable. */
 	capabilityResolveError = $state('');
+
+	/** The last check failed. `retrying` runs again by itself. */
+	resolveFailure = $state<'' | 'retrying' | 'refused'>('');
+
+	private readonly retry = new RetryLater(() => void this.resolveCapabilities());
 
 	destinationOptionsByAccount = $state<Record<string, Record<string, DestinationOption[]>>>({});
 
@@ -149,7 +157,7 @@ export class ComposerCapabilityResolver {
 			hasUsableCapabilities(
 				this.host.selectedAccountIds,
 				this.resolvedCapabilities,
-				this.capabilityResolveError
+				this.resolveFailure
 			) && this.lastResolvedCapabilityStructureSnapshot === this.capabilityStructureSnapshot
 	);
 
@@ -168,6 +176,7 @@ export class ComposerCapabilityResolver {
 			clearTimeout(this.capabilityResolveTimer);
 			this.capabilityResolveTimer = null;
 		}
+		this.retry.cancel();
 		const inputSnapshot = this.capabilityInputSnapshot;
 		if (!this.host.selectedWorkspaceId || this.host.selectedAccountIds.length === 0) {
 			this.capabilityResolveAbortController?.abort();
@@ -176,7 +185,7 @@ export class ComposerCapabilityResolver {
 			this.capabilityResolveLoading = false;
 			this.resolvedCapabilities = {};
 			this.host.validationIssues = [];
-			this.capabilityResolveError = '';
+			this.clearFailure();
 			this.lastResolvedCapabilityInputSnapshot = inputSnapshot;
 			this.lastResolvedCapabilityStructureSnapshot = this.capabilityStructureSnapshot;
 			return;
@@ -188,7 +197,11 @@ export class ComposerCapabilityResolver {
 		this.capabilityResolveLoading = true;
 		const region = getLocaleRegion();
 		try {
-			const { data, error: resolveError } = await client.POST('/capabilities/resolve', {
+			const {
+				data,
+				error: resolveError,
+				response
+			} = await client.POST('/capabilities/resolve', {
 				signal: abortController.signal,
 				body: {
 					account_ids: this.host.selectedAccountIds,
@@ -240,9 +253,8 @@ export class ComposerCapabilityResolver {
 					}))
 				}
 			});
-			if (resolveError) {
-				throw new Error(resolveError.detail || m.compose_load_capabilities_failed());
-			}
+			// A failure can arrive without a body, so a missing answer counts as one.
+			if (resolveError || !data) throw apiProblem({ error: resolveError, response });
 			if (
 				!capabilityResponseApplies({
 					requestSequence,
@@ -252,15 +264,21 @@ export class ComposerCapabilityResolver {
 				})
 			)
 				return;
-			this.capabilityResolveError = '';
-			// The server words some problems in English; word them in the reader's language here
-			// so every place that lists issues reads the same.
-			const resolvedAccounts = (data?.accounts ?? []).map((account) => acceptDefaultFormat(account)).map((capability) => ({
-				...capability,
-				issues: capability.issues
-					? capability.issues.map((issue) => ({ ...issue, message: localizedIssueMessage(issue) }))
-					: capability.issues
-			}));
+			this.clearFailure();
+			// Teapot: the platform default format counts as chosen, and the server words some
+			// problems in English; word them in the reader's language here so every place that
+			// lists issues reads the same.
+			const resolvedAccounts = (data.accounts ?? [])
+				.map((account) => acceptDefaultFormat(account))
+				.map((capability) => ({
+					...capability,
+					issues: capability.issues
+						? capability.issues.map((issue) => ({
+								...issue,
+								message: localizedIssueMessage(issue)
+							}))
+						: capability.issues
+				}));
 			this.resolvedCapabilities = Object.fromEntries(
 				resolvedAccounts.map((capability) => [capability.account_id, capability])
 			);
@@ -293,8 +311,19 @@ export class ComposerCapabilityResolver {
 		} catch (resolveError) {
 			if (abortController.signal.aborted) return;
 			if (requestSequence !== this.capabilityResolveRequestSequence) return;
-			this.capabilityResolveError =
-				resolveError instanceof Error ? resolveError.message : m.compose_load_capabilities_failed();
+			// Say it once per outage, so a dismissed message stays dismissed while it retries.
+			const alreadyRetrying = this.resolveFailure === 'retrying';
+			if (isTemporaryFailure(resolveError)) {
+				this.resolveFailure = 'retrying';
+				if (!alreadyRetrying) this.capabilityResolveError = m.compose_connection_retrying();
+				this.retry.schedule();
+			} else {
+				this.resolveFailure = 'refused';
+				this.capabilityResolveError = toUserMessage(
+					resolveError,
+					m.compose_load_capabilities_failed()
+				);
+			}
 		} finally {
 			if (this.capabilityResolveAbortController === abortController) {
 				this.capabilityResolveAbortController = null;
@@ -305,6 +334,17 @@ export class ComposerCapabilityResolver {
 		}
 	};
 
+	/** Tries again now instead of waiting, once something shows the server answers. */
+	retryNow = () => {
+		if (this.resolveFailure && !this.capabilityResolveLoading) void this.resolveCapabilities();
+	};
+
+	private clearFailure() {
+		this.capabilityResolveError = '';
+		this.resolveFailure = '';
+		this.retry.reset();
+	}
+
 	resolveCapabilitiesCurrent = async (): Promise<boolean> => {
 		// Edits can land while a request is in flight. Resolve again so a submit
 		// decision never relies on an answer for a superseded state.
@@ -314,12 +354,12 @@ export class ComposerCapabilityResolver {
 				capabilityResolutionIsFresh(
 					this.lastResolvedCapabilityInputSnapshot,
 					this.capabilityInputSnapshot,
-					this.capabilityResolveError
+					this.resolveFailure
 				)
 			) {
 				return true;
 			}
-			if (this.capabilityResolveError) return false;
+			if (this.resolveFailure) return false;
 		}
 		return false;
 	};
@@ -468,10 +508,7 @@ export class ComposerCapabilityResolver {
 			if (!current) return;
 			this.destinationOptionsErrors = {
 				...this.destinationOptionsErrors,
-				[account.id]:
-					optionsError instanceof Error
-						? optionsError.message
-						: m.compose_load_provider_options_failed()
+				[account.id]: toUserMessage(optionsError, m.compose_load_provider_options_failed())
 			};
 		} finally {
 			if (requestWorkspaceId === this.host.selectedWorkspaceId) {
@@ -512,11 +549,12 @@ export class ComposerCapabilityResolver {
 		this.destinationOptionsLoadingAccountIds.clear();
 		this.lastResolvedCapabilityInputSnapshot = '';
 		this.lastResolvedCapabilityStructureSnapshot = '';
-		this.capabilityResolveError = '';
+		this.clearFailure();
 	};
 
 	/** Cancels the pending debounce and request when the composer unmounts. */
 	dispose = () => {
+		this.retry.reset();
 		if (this.capabilityResolveTimer) clearTimeout(this.capabilityResolveTimer);
 		this.capabilityResolveAbortController?.abort();
 	};

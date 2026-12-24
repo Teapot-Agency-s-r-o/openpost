@@ -16,6 +16,8 @@
 		fallbackLabel?: string;
 		label?: string;
 		successLabel?: string;
+		/** Show the icon alone at phone widths, or everywhere. */
+		compact?: boolean | 'always';
 	};
 	let {
 		value,
@@ -83,6 +85,7 @@
 		<p class="max-w-64 text-xs text-destructive" role="alert">{errorMessage}</p>
 		{#if fallbackLabel}<Textarea
 				readonly
+				data-feedback-redact
 				{value}
 				aria-label={fallbackLabel}
 				rows={4}

@@ -22,11 +22,13 @@ const backend = models.PublishingBackendZernio
 var (
 	ErrCredential = errors.New("a valid Zernio API key is required")
 	ErrForbidden  = errors.New("managing publishing connections requires workspace admin access in a browser session")
+	ErrHosted     = errors.New("OpenPost manages Zernio for every Hosted workspace")
 	ErrConflict   = errors.New("the Zernio connection or account identity changed")
 	ErrSelection  = errors.New("invalid Zernio network or profile")
 	ErrState      = errors.New("invalid or expired sign-in")
 	ErrPending    = errors.New("waiting for Zernio to confirm sign-in")
 	ErrLogin      = errors.New("not allowed to connect this network")
+	ErrPlan       = errors.New("this workspace needs a plan before it can connect accounts")
 	ErrDiscovery  = errors.New("could not verify Zernio access")
 )
 

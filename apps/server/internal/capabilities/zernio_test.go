@@ -1,6 +1,7 @@
 package capabilities
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/openpost/backend/internal/models"
@@ -25,7 +26,8 @@ func TestZernioInstagramFeedLimits(t *testing.T) {
 		compatible bool
 		wantOutput string
 	}{
-		{"private photo needs format choice", "", []MediaItem{photo}, nil, false, "instagram.feed"},
+		{"one photo is a feed post", "", []MediaItem{photo}, nil, true, "instagram.feed"},
+		{"one video needs a format choice", "", []MediaItem{video}, nil, false, "instagram.reel"},
 		{"private feed photo", "instagram.feed", []MediaItem{photo}, nil, true, "instagram.feed"},
 		{"private story photo", "instagram.story", []MediaItem{photo}, nil, true, "instagram.story"},
 		{"private story video", "instagram.story", []MediaItem{video}, nil, true, "instagram.story"},
@@ -81,9 +83,14 @@ func TestZernioNetworkFormats(t *testing.T) {
 		require.True(t, text.Compatible, "%+v", text.Issues)
 		require.False(t, text.FormatSelectionRequired)
 
-		ambiguousPhoto := ResolveZernio("facebook", ResolveInput{Segments: []ResolveSegment{{Body: "Orchard", Media: []MediaItem{photo}}}})
-		require.False(t, ambiguousPhoto.Compatible)
-		require.True(t, ambiguousPhoto.FormatSelectionRequired)
+		onePhoto := ResolveZernio("facebook", ResolveInput{Segments: []ResolveSegment{{Body: "Orchard", Media: []MediaItem{photo}}}})
+		require.True(t, onePhoto.Compatible, "%+v", onePhoto.Issues)
+		require.False(t, onePhoto.FormatSelectionRequired)
+		require.Equal(t, "facebook.photo", onePhoto.OutputProfile)
+
+		ambiguousVideo := ResolveZernio("facebook", ResolveInput{Segments: []ResolveSegment{{Body: "Orchard", Media: []MediaItem{video}}}})
+		require.False(t, ambiguousVideo.Compatible)
+		require.True(t, ambiguousVideo.FormatSelectionRequired)
 
 		for _, tc := range []struct {
 			output string
@@ -312,5 +319,35 @@ func TestZernioThreadsKeepEachPostSeparate(t *testing.T) {
 		r := ResolveZernio(tc.network, ResolveInput{Segments: []ResolveSegment{{ID: "a", Body: "First"}, {ID: "b", Body: "Second", Media: tc.media}}})
 		require.Equal(t, tc.network+".thread", r.OutputProfile)
 		require.Equal(t, tc.want, r.Compatible, "%s %d %+v", tc.network, len(tc.media), r.Issues)
+	}
+}
+
+func TestZernioWarnsBeforeALongXPost(t *testing.T) {
+	long := strings.Repeat("a", 281)
+	for name, test := range map[string]struct {
+		provider, body string
+		warns          bool
+	}{
+		"fits every X account":     {ProviderX, long[:280], false},
+		"needs Premium":            {ProviderX, long, true},
+		"another network is quiet": {ProviderBluesky, long, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resolved := ResolveZernio(test.provider, ResolveInput{Segments: []ResolveSegment{{Body: test.body}}})
+			stored := ValidateZernioSegment(models.Rendition{Platform: test.provider, Profile: resolved.Profile, OutputProfile: resolved.OutputProfile}, 1, test.body, "", "", nil, nil)
+			require.True(t, resolved.Compatible)
+			for _, issues := range [][]ValidationIssue{resolved.Issues, stored} {
+				codes := make([]string, 0, len(issues))
+				for _, issue := range issues {
+					require.NotEqual(t, "error", issue.Severity)
+					codes = append(codes, issue.Code)
+				}
+				if test.warns {
+					require.Contains(t, codes, "premium_length")
+				} else {
+					require.NotContains(t, codes, "premium_length")
+				}
+			}
+		})
 	}
 }

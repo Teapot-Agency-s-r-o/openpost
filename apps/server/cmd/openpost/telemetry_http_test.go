@@ -131,3 +131,43 @@ func TestTelemetryObserverCapturesHuma500(t *testing.T) {
 	require.Contains(t, string(payload), `"http_method":"GET"`)
 	require.Len(t, recorder.Exceptions, 1, "PostHog must also observe unexpected API 500 responses")
 }
+
+func TestRequestsAProgramRepeatsAreNotCountedAsWrites(t *testing.T) {
+	recorder := &telemetry.MemoryRecorder{}
+	e := echo.New()
+	for _, route := range []string{"/api/v1/diagnostics/ingest", "/api/v1/cli/auth/poll", "/api/v1/publications"} {
+		e.POST(route, func(c echo.Context) error {
+			err := c.NoContent(http.StatusOK)
+			captureAPIMutation(recorder, c)
+			return err
+		})
+		e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, route, nil))
+	}
+	require.Len(t, recorder.Events, 1)
+	require.Equal(t, "/api/v1/publications", recorder.Events[0].Properties["route"])
+}
+
+func TestAbandonedRequestIsNotReportedAsAServerFailure(t *testing.T) {
+	for name, left := range map[string]bool{"browser left": true, "browser waited": false} {
+		t.Run(name, func(t *testing.T) {
+			_, reporter := newDiagnosticsHTTPHarness(t)
+			recorder := &telemetry.MemoryRecorder{}
+			e := echo.New()
+			e.Use(observeHTTPFailures(recorder, reporter))
+			e.GET("/inbox/changes", func(c echo.Context) error {
+				return c.NoContent(http.StatusInternalServerError)
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if left {
+				cancel()
+			}
+			e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/inbox/changes", nil))
+			if left {
+				require.Empty(t, recorder.Exceptions)
+			} else {
+				require.Len(t, recorder.Exceptions, 1)
+			}
+		})
+	}
+}

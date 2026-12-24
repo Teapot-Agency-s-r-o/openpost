@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { getLocaleTag } from '#lib/i18n.ts';
 	import { page } from '$app/state';
 	import { createQuery, keepPreviousData } from '@tanstack/svelte-query';
 	import { Badge } from '@openpost/ui/components/badge';
@@ -21,14 +20,17 @@
 	import { showToast } from '#lib/toast.ts';
 	import ClickReport from './click-report.svelte';
 	import { linkReportQuery, type TrackedLink } from '#lib/query/tracked-links.ts';
-	import { formatMoment, linkStateLabel, shortLabel } from './format.ts';
+	import { currentDestination, formatMoment, linkNotes, shortLabel } from './format.ts';
 	import { changeLinkStatus, linkMenuEntries } from './link-actions.ts';
-	import LinkEditorDialog from './link-editor-dialog.svelte';
+	import LinkEditor from './link-editor.svelte';
 	import LinkQRDialog from './link-qr-dialog.svelte';
+	import type { ReportDays } from './report-labels.ts';
+	import SiteIcon from './site-icon.svelte';
+	import { formatRatio } from '#lib/format-number.ts';
 
 	let { workspaceId, linkId }: { workspaceId: string; linkId: string } = $props();
 
-	let days = $state(30);
+	let days = $state<ReportDays>(30);
 	let editorOpen = $state(false);
 	let qrOpen = $state(false);
 	let changing = $state(false);
@@ -60,12 +62,10 @@
 	});
 	const fromPost = $derived(page.url.searchParams.get('post') ?? '');
 	const title = $derived(link ? link.title || shortLabel(link) : m.links_report_title());
-	const stateLabel = $derived(link ? linkStateLabel(link) : '');
-	const percent = $derived(
-		new Intl.NumberFormat(getLocaleTag(), { style: 'percent', maximumFractionDigits: 1 })
-	);
 	function trafficShare(weight: number, targets: { weight: number }[]) {
-		return percent.format(weight / targets.reduce((sum, target) => sum + target.weight, 0));
+		return formatRatio(weight / targets.reduce((sum, target) => sum + target.weight, 0), {
+			digits: 1
+		});
 	}
 	const details = $derived(
 		link
@@ -105,9 +105,9 @@
 
 <PageContainer
 	{title}
-	themeIconRole="link"
 	loading={Boolean(workspaceId) && query.isPending}
 	headerActionLayout="inline"
+	width="wide"
 >
 	{#snippet actions()}
 		{#if link}
@@ -149,6 +149,7 @@
 			</Button>
 			{#if link}
 				<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+					<SiteIcon {link} size="sm" />
 					{#if link.title}
 						<p class="flex flex-wrap items-center gap-2 font-medium break-all">
 							<bdi>{shortLabel(link)}</bdi>
@@ -158,12 +159,11 @@
 					<div class="flex min-w-0 flex-1 basis-48 items-center gap-2">
 						<a
 							class="min-w-0 truncate text-muted-foreground underline-offset-4 hover:underline"
-							title={link.destination}
-							href={link.destination}
+							href={currentDestination(link)}
 							target="_blank"
-							rel="noopener noreferrer"><bdi>{link.destination}</bdi></a
+							rel="noopener noreferrer"><bdi>{currentDestination(link)}</bdi></a
 						>
-						{#if stateLabel}<Badge>{stateLabel}</Badge>{/if}
+						{#each linkNotes(link) as note (note)}<Badge class="shrink-0">{note}</Badge>{/each}
 					</div>
 				</div>{/if}
 		</div>
@@ -273,7 +273,7 @@
 </PageContainer>
 
 {#if link}
-	<LinkEditorDialog
+	<LinkEditor
 		bind:open={editorOpen}
 		{workspaceId}
 		{link}

@@ -82,6 +82,63 @@ it('centres a sheet as a card on a tablet', async () => {
 	expect(Math.round(box.top)).toBe(Math.round(1024 - box.bottom));
 });
 
+it('stays centred while content loads, then grows downwards once it is in use', async () => {
+	await page.viewport(1440, 900);
+	const view = await render(Placement, { rows: 1 });
+	await view.rerender({ rows: 2 });
+	await expect
+		.poll(async () => {
+			const box = await placedBox();
+			return Math.abs(box.top - (900 - box.bottom));
+		})
+		.toBeLessThanOrEqual(1);
+	const small = await placedBox();
+
+	document
+		.querySelector('[data-testid="placed-dialog"]')!
+		.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+	await view.rerender({ rows: 6 });
+	await expect.poll(async () => (await placedBox()).height).toBeCloseTo(small.height + 160, 0);
+	await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+	expect((await placedBox()).top).toBeCloseTo(small.top, 0);
+
+	await view.rerender({ rows: 40 });
+	await expect.poll(async () => (await placedBox()).bottom).toBeCloseTo(900 - 16, 0);
+	expect((await placedBox()).height).toBeCloseTo(640, 0);
+});
+
+it('never cuts off a picture that loads after the content was swapped', async () => {
+	await page.viewport(1440, 900);
+	const view = await render(Placement, { rows: 6 });
+	const full = await placedBox();
+	const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"/>';
+	const source = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+	await view.rerender({ rows: 0, picture: source });
+	const content = document.querySelector<HTMLElement>('[data-testid="placed-dialog"]')!;
+	const picture = content.querySelector('img')!;
+	await picture.decode();
+	// Halfway through the ease the dialog heads for the loaded picture, not for the empty slot.
+	const [ease] = content.getAnimations();
+	ease?.pause();
+	if (ease) ease.currentTime = 219;
+	expect(content.offsetHeight).toBeGreaterThan(full.height);
+	URL.revokeObjectURL(source);
+});
+
+it('gives a wide task room without touching the window edges', async () => {
+	await page.viewport(1440, 900);
+	const view = await render(Placement, { size: 'wide' });
+	expect((await placedBox()).width).toBe(896);
+	await page.viewport(800, 900);
+	// On Linux and Windows the page keeps room for a scrollbar.
+	await expect
+		.poll(
+			async () => document.documentElement.getBoundingClientRect().width - (await placedBox()).width
+		)
+		.toBe(32);
+	view.unmount();
+});
+
 it('allows an outside focus choice while a nontrapping dialog opens', async () => {
 	const outside = document.createElement('button');
 	outside.textContent = 'Continue outside';

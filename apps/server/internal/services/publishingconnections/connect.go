@@ -46,6 +46,9 @@ func authorizeBrowser(ctx context.Context, db bun.IDB, actor workspaceaccess.Act
 	if err != nil {
 		return err
 	}
+	if decision.PlanMissing {
+		return ErrPlan
+	}
 	if !decision.Allowed {
 		return ErrLogin
 	}
@@ -60,6 +63,9 @@ func (s Service) loginKey(ctx context.Context, actor workspaceaccess.ActorFacts,
 		return connection{}, "", ErrLogin
 	}
 	managed := s.ServerKey.InstanceEnabled(network)
+	if s.ServerKey.Hosted && !managed {
+		return connection{}, "", ErrLogin
+	}
 	c, err := loadBinding(ctx, s.DB, workspace, managed)
 	if err != nil {
 		return connection{}, "", err

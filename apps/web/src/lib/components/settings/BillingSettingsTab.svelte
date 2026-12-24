@@ -10,7 +10,13 @@
 	import type { components } from '#lib/api/types.js';
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { formatBytes as formatByteSize } from '#lib/byte-size.ts';
-	import { checkoutPathForPlan, hostedPlanFromSearchParams } from '#lib/billing.ts';
+	import {
+		billingPeriodFromSearchParams,
+		checkoutPathForPlan,
+		hostedPlanFromSearchParams,
+		type BillingPeriod,
+		type HostedPlanID
+	} from '#lib/billing.ts';
 	import {
 		billingPortalBody,
 		requiresBillingRecovery,
@@ -27,6 +33,8 @@
 	import SectionHeader from '#lib/components/section-header.svelte';
 	import AsyncActionButton from '#lib/components/async-action-button.svelte';
 	import Disclosure from '#lib/components/disclosure.svelte';
+	import PlanChangeDialog from '#lib/components/settings/plan-change-dialog.svelte';
+	import { segments } from '@openpost/ui/motion';
 	import { m } from '#lib/paraglide/messages.js';
 	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { resolveAppPath } from '#lib/app-path.ts';
@@ -42,6 +50,8 @@
 		SETTINGS_INITIAL_LOAD_PARTICIPANT
 	} from '#lib/settings-initial-load.svelte.ts';
 	import { auth } from '#lib/stores/auth.ts';
+	import { formatRecordDate, formatRecordTime } from '#lib/relative-time.ts';
+	import { formatCount, NO_VALUE } from '#lib/format-number.ts';
 
 	let billingBusyPlan = $state('');
 	let billingPortalBusy = $state(false);
@@ -105,7 +115,7 @@
 	}
 
 	function billingPlanLimitLabel(limit: { readonly kind: string; readonly count: number }) {
-		const value = new Intl.NumberFormat(getLocaleTag()).format(limit.count);
+		const value = formatCount(limit.count);
 		if (limit.kind === 'workspaces') {
 			return limit.count === 1
 				? m.settings_plan_limit_workspace_one()
@@ -145,7 +155,9 @@
 	}
 
 	function providerCostName(provider: string) {
-		return provider === 'x' ? 'X API' : provider;
+		return provider === 'x_activity'
+			? m.settings_provider_costs_messages()
+			: m.settings_provider_costs();
 	}
 
 	function providerCostOperationLabel(operation: string) {
@@ -155,18 +167,19 @@
 		if (operation === 'post_create_with_url') {
 			return m.settings_provider_cost_post_create_with_url();
 		}
+		if (operation === 'dm_received') return m.settings_provider_cost_dm_received();
 		return operation;
 	}
 
 	function providerCostRequestLabel(count: number) {
-		const formatted = new Intl.NumberFormat(getLocaleTag()).format(count);
+		const formatted = formatCount(count);
 		return count === 1
 			? m.settings_provider_cost_request_one()
 			: m.settings_provider_cost_requests({ count: formatted });
 	}
 
 	function providerCostReservationLabel(count: number) {
-		const formatted = new Intl.NumberFormat(getLocaleTag()).format(count);
+		const formatted = formatCount(count);
 		return count === 1
 			? m.settings_provider_cost_reservation_one()
 			: m.settings_provider_cost_reservations({ count: formatted });
@@ -218,11 +231,36 @@
 		if (workspaceID) await billingQuery.refetch();
 	}
 
-	async function startCheckout(planID: string) {
+	async function startCheckout(planID: HostedPlanID, period: BillingPeriod) {
 		if (billingStatus && !billingStatus.can_manage_billing) return;
 		billingBusyPlan = planID;
-		await goto(resolveAppPath(checkoutPathForPlan(planID, 'monthly')));
+		await goto(resolveAppPath(checkoutPathForPlan(planID, period)));
 		billingBusyPlan = '';
+	}
+
+	function choosePlan(planID: HostedPlanID, period: BillingPeriod) {
+		if (!hasActiveBillingPlan) return startCheckout(planID, period);
+		if (!canChangePlan || isCurrentPlan(planID, period)) return;
+		planChange = { planID, period, title: planChangeLabel(planID, period) };
+		planChangeOpen = true;
+	}
+
+	function isCurrentPlan(planID: string, period: BillingPeriod) {
+		if (!hasActiveBillingPlan || billingStatus?.plan_id !== planID) return false;
+		return !currentPeriod || currentPeriod === period;
+	}
+
+	/** Names the result, so the button that opens the dialog and the one that confirms agree. */
+	function planChangeLabel(planID: HostedPlanID, period: BillingPeriod) {
+		const yearly = period === 'annual';
+		if (planID === billingStatus?.plan_id) {
+			return yearly ? m.settings_plan_switch_yearly() : m.settings_plan_switch_monthly();
+		}
+		const plan = billingPlanName(planID);
+		if (period === currentPeriod) return m.settings_plan_switch({ plan });
+		return yearly
+			? m.settings_plan_switch_plan_yearly({ plan })
+			: m.settings_plan_switch_plan_monthly({ plan });
 	}
 
 	async function openBillingPortal(purpose: BillingPortalPurpose = 'manage') {
@@ -286,7 +324,7 @@
 		if (metric.includes('bytes')) {
 			return formatBytes(value);
 		}
-		return new Intl.NumberFormat(getLocaleTag()).format(value);
+		return formatCount(value);
 	}
 
 	function formatPlanPrice(amount: number): string {
@@ -299,18 +337,16 @@
 
 	function formatBytes(value: number): string {
 		// Billing surfaces quote decimal (SI) sizes, matching plan catalog limits.
-		return formatByteSize(value, { locale: getLocaleTag(), base: 'si' }) ?? '—';
+		return formatByteSize(value, { locale: getLocaleTag(), base: 'si' }) ?? NO_VALUE;
 	}
 
-	function formatDate(value: string): string {
-		return new Intl.DateTimeFormat(getLocaleTag()).format(new Date(value));
-	}
-
-	function formatDateTime(value: string): string {
-		return new Intl.DateTimeFormat(getLocaleTag(), {
-			dateStyle: 'medium',
-			timeStyle: 'short'
-		}).format(new Date(value));
+	function planPrice(
+		plan: { monthlyPriceUSD: number; annualPriceUSD: number },
+		period: BillingPeriod
+	) {
+		return period === 'annual'
+			? m.settings_plan_price_yearly({ amount: formatPlanPrice(plan.annualPriceUSD) })
+			: m.settings_plan_price_monthly({ amount: formatPlanPrice(plan.monthlyPriceUSD) });
 	}
 
 	const billingPlans = $derived(
@@ -325,21 +361,42 @@
 	const currentBillingPlan = $derived(
 		billingPlans.find((plan) => plan.id === billingStatus?.plan_id) ?? null
 	);
-	const providerCosts = $derived(billingStatus?.provider_costs ?? []);
+	// A limit of nothing that nothing was spent from says nothing.
+	const providerCosts = $derived(
+		(billingStatus?.provider_costs ?? []).filter(
+			(cost) => cost.budget_microusd > 0 || providerCostExposure(cost) > 0
+		)
+	);
 	const hasActiveBillingPlan = $derived(
 		Boolean(
 			billingStatus?.plan_id &&
 			['active', 'trialing'].includes((billingStatus.status ?? '').toLowerCase())
 		)
 	);
+	const currentPeriod = $derived(billingStatus?.billing_period);
+	const currentPrice = $derived(
+		currentBillingPlan && currentPeriod ? planPrice(currentBillingPlan, currentPeriod) : ''
+	);
+	const billingRecoveryRequired = $derived(requiresBillingRecovery(billingStatus));
+	const canChangePlan = $derived(
+		hasActiveBillingPlan &&
+			billingStatus?.provider === 'paddle' &&
+			billingStatus.can_manage_billing &&
+			!billingStatus.cancel_at_period_end
+	);
+	const canChoosePlan = $derived(
+		hasActiveBillingPlan
+			? canChangePlan
+			: !billingRecoveryRequired && (!billingStatus || billingStatus.can_manage_billing)
+	);
+	let pickedPeriod = $state<BillingPeriod>();
+	const shownPeriod = $derived(pickedPeriod ?? currentPeriod ?? 'monthly');
+	let planChange = $state<{ planID: HostedPlanID; period: BillingPeriod; title: string }>();
+	let planChangeOpen = $state(false);
 	const hasBillingSubscription = $derived(
 		Boolean(billingStatus?.provider && billingStatus.plan_id)
 	);
-	const billingRecoveryRequired = $derived(requiresBillingRecovery(billingStatus));
-	const requestedBillingPlan = $derived.by(() => {
-		const planID = hostedPlanFromSearchParams(page.url.searchParams);
-		return billingPlans.some((plan) => plan.id === planID) ? planID : '';
-	});
+	const requestedBillingPlan = $derived(hostedPlanFromSearchParams(page.url.searchParams));
 	const monthlyBillingUsageRows = $derived.by(() => {
 		if (!billingStatus) return [];
 		return Object.entries(billingStatus.limits ?? {})
@@ -361,7 +418,10 @@
 			!billingBusyPlan
 		) {
 			handledCheckoutPlan = requestedBillingPlan;
-			void startCheckout(requestedBillingPlan);
+			void choosePlan(
+				requestedBillingPlan,
+				billingPeriodFromSearchParams(page.url.searchParams) || 'monthly'
+			);
 		}
 	});
 </script>
@@ -412,7 +472,7 @@
 					{#if billingStatus.past_due_since}
 						<p class="mt-1 text-xs">
 							{m.billing_recovery_notice_since({
-								date: formatDateTime(billingStatus.past_due_since)
+								date: formatRecordTime(billingStatus.past_due_since)
 							})}
 						</p>
 					{/if}
@@ -437,30 +497,57 @@
 		{/if}
 
 		<div class="mb-4 rounded-lg border bg-muted/20 p-4" data-testid="billing-plan-usage">
-			<div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+			<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
 				<div class="min-w-0">
 					<p class="text-xs font-medium text-muted-foreground">{m.settings_current_plan()}</p>
 					<div class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
 						<p class="text-2xl font-semibold">
 							{currentBillingPlan?.name ?? (billingStatus.plan_id || m.settings_no_active_plan())}
 						</p>
+						{#if currentPrice}<p class="text-sm">{currentPrice}</p>{/if}
 						<p class="text-sm text-muted-foreground">
 							{billingStatusLabel(billingStatus.status ?? '')}
 						</p>
 					</div>
-				</div>
-				<p class="text-sm text-muted-foreground">
-					{#if billingStatus.current_period_end}
-						{m.settings_billing_period_ends({
-							date: formatDate(billingStatus.current_period_end)
-						})}
-						{#if billingStatus.cancel_at_period_end}
-							· {m.settings_billing_cancels_after_period()}
+					<p class="mt-1 text-sm text-muted-foreground">
+						{#if billingStatus.current_period_end && billingStatus.provider === 'paddle'}
+							{@const date = formatRecordDate(billingStatus.current_period_end)}
+							{#if billingStatus.cancel_at_period_end}
+								{m.settings_plan_ends({ date })}
+							{:else if billingStatus.status === 'trialing' && currentPrice}
+								{m.settings_plan_trial_until({ date, price: currentPrice })}
+							{:else if billingStatus.status === 'active'}
+								{m.settings_plan_renews({ date })}
+							{:else}
+								{m.settings_billing_period_ends({ date })}
+							{/if}
+						{:else if !hasActiveBillingPlan}
+							{m.settings_start_checkout()}
 						{/if}
-					{:else if !hasActiveBillingPlan}
-						{m.settings_start_checkout()}
-					{/if}
-				</p>
+					</p>
+				</div>
+				{#if canChangePlan && currentBillingPlan && currentPeriod}
+					{@const other = currentPeriod === 'monthly' ? 'annual' : 'monthly'}
+					<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+						{#if other === 'annual'}
+							<p class="text-sm text-muted-foreground">
+								{m.settings_plan_save_yearly({
+									amount: formatPlanPrice(
+										currentBillingPlan.monthlyPriceUSD * 12 - currentBillingPlan.annualPriceUSD
+									)
+								})}
+							</p>
+						{/if}
+						<Button
+							variant={other === 'annual' ? 'outline' : 'ghost'}
+							size="sm"
+							class={other === 'annual' ? undefined : '-ms-2.5 sm:ms-0'}
+							onclick={() => void choosePlan(currentBillingPlan.id, other)}
+						>
+							{planChangeLabel(currentBillingPlan.id, other)}
+						</Button>
+					</div>
+				{/if}
 			</div>
 			<div class="mt-5 border-t pt-4">
 				<p class="text-xs font-medium text-muted-foreground">{m.settings_usage_month()}</p>
@@ -527,10 +614,17 @@
 					>
 						{m.settings_update_billing_details()}
 					</Button>
+					{#if billingStatus.status === 'trialing' && !billingStatus.cancel_at_period_end && billingStatus.current_period_end}
+						<p class="text-sm text-muted-foreground">
+							{m.checkout_cancel_before({
+								date: formatRecordDate(billingStatus.current_period_end)
+							})}
+						</p>
+					{/if}
 					<Button
 						variant="ghost"
 						size="sm"
-						class="text-destructive hover:text-destructive sm:ms-auto"
+						class="-ms-2.5 text-destructive hover:text-destructive sm:ms-auto"
 						onclick={() => void openBillingPortal('cancel_subscription')}
 						disabled={billingPortalBusy}
 					>
@@ -546,17 +640,17 @@
 	{/if}
 
 	{#if providerCosts.length}
-		<div class="mb-4 rounded-lg border bg-background p-4" data-testid="provider-cost-usage">
+		<div
+			class="mb-4 space-y-6 rounded-lg border bg-background p-4"
+			data-testid="provider-cost-usage"
+		>
 			{#each providerCosts as providerCost (providerCost.provider)}
 				<div class="min-w-0">
 					<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 						<div class="max-w-2xl">
-							<h3 class="font-semibold">{m.settings_provider_costs()}</h3>
+							<h3 class="font-semibold">{providerCostName(providerCost.provider)}</h3>
 						</div>
 						<div class="shrink-0 text-start sm:text-end">
-							<p class="font-medium">
-								{providerCostName(providerCost.provider)}
-							</p>
 							<p class="text-sm text-muted-foreground">
 								{providerCostBudgetLabel(providerCost)}
 							</p>
@@ -654,33 +748,43 @@
 	summary={hasActiveBillingPlan ? m.settings_compare_plan() : m.settings_choose_plan()}
 >
 	<div class="mt-4 grid gap-3 lg:grid-cols-3">
-		<p class="text-sm text-muted-foreground lg:col-span-3">
-			{m.settings_plan_price_estimate_note()}
-		</p>
-		{#each billingPlans as plan (plan.id)}
-			{@const checkoutLabel =
-				hasActiveBillingPlan && billingStatus?.plan_id === plan.id
-					? m.settings_current_plan()
-					: hasActiveBillingPlan
-						? m.settings_use_portal()
-						: m.settings_choose_named_plan({ plan: plan.name })}
-			<article
-				class={`rounded-lg border p-4 ${plan.featured ? 'border-primary bg-primary/5 shadow-sm' : 'bg-background'}`}
+		<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 lg:col-span-3">
+			<p class="max-w-2xl text-sm text-muted-foreground">
+				{hasActiveBillingPlan &&
+				billingStatus?.can_manage_billing &&
+				billingStatus.cancel_at_period_end
+					? m.settings_plan_ending_hint()
+					: m.settings_plan_price_estimate_note()}
+			</p>
+			<div
+				class="segments flex rounded-lg bg-muted p-1"
+				{@attach segments}
+				role="group"
+				aria-label={m.checkout_billing_period()}
 			>
-				<div class="mb-3 flex items-start justify-between gap-3">
-					<div>
-						<h3 class="font-semibold">{plan.name}</h3>
-						<p class="text-sm text-muted-foreground">{plan.description}</p>
-					</div>
-					<div class="text-end">
-						<div class="text-xl font-semibold">
-							{formatPlanPrice(plan.monthlyPriceUSD)}
-						</div>
-						<div class="text-xs text-muted-foreground">
-							{m.settings_price_per_month()}
-						</div>
-					</div>
+				{#each [['monthly', m.checkout_monthly()], ['annual', m.settings_plan_yearly()]] as const as [period, label] (period)}
+					<Button
+						variant="ghost"
+						size="sm"
+						class={shownPeriod === period ? 'hover:bg-transparent' : 'text-muted-foreground'}
+						aria-pressed={shownPeriod === period}
+						onclick={() => (pickedPeriod = period)}
+					>
+						{label}
+					</Button>
+				{/each}
+			</div>
+		</div>
+		{#each billingPlans as plan (plan.id)}
+			{@const current = isCurrentPlan(plan.id, shownPeriod)}
+			<article
+				class={`flex flex-col rounded-lg border p-4 ${plan.featured ? 'border-primary bg-primary/5 shadow-sm' : 'bg-background'}`}
+			>
+				<div class="flex items-baseline justify-between gap-3">
+					<h3 class="font-semibold">{plan.name}</h3>
+					<p class="font-semibold">{planPrice(plan, shownPeriod)}</p>
 				</div>
+				<p class="mb-3 text-sm text-muted-foreground">{plan.description}</p>
 				<p class="mb-3 text-sm">{plan.workspaceLabel}</p>
 				<p class="mb-1 text-sm font-medium">{m.settings_plan_limits_per_workspace()}</p>
 				<ul class="mb-4 space-y-1 text-sm text-muted-foreground">
@@ -688,18 +792,22 @@
 						<li>{limit}</li>
 					{/each}
 				</ul>
-				<AsyncActionButton
-					class="w-full"
-					variant={plan.featured ? 'default' : 'outline'}
-					label={checkoutLabel}
-					pendingLabel={checkoutLabel}
-					state={billingBusyPlan === plan.id ? 'pending' : 'idle'}
-					disabled={Boolean(billingBusyPlan) ||
-						hasActiveBillingPlan ||
-						billingRecoveryRequired ||
-						Boolean(billingStatus && !billingStatus.can_manage_billing)}
-					onclick={() => startCheckout(plan.id)}
-				/>
+				{#if current || canChoosePlan}
+					{@const label = current
+						? m.settings_current_plan()
+						: hasActiveBillingPlan
+							? planChangeLabel(plan.id, shownPeriod)
+							: m.settings_choose_named_plan({ plan: plan.name })}
+					<AsyncActionButton
+						class="mt-auto w-full"
+						variant={plan.featured && !hasActiveBillingPlan ? 'default' : 'outline'}
+						{label}
+						pendingLabel={label}
+						state={billingBusyPlan === plan.id ? 'pending' : 'idle'}
+						disabled={current || Boolean(billingBusyPlan)}
+						onclick={() => void choosePlan(plan.id, shownPeriod)}
+					/>
+				{/if}
 			</article>
 		{/each}
 	</div>
@@ -707,4 +815,16 @@
 
 {#if billingError}
 	<InlineNotice tone="error" message={billingError} class="mt-4" />
+{/if}
+
+{#if planChange && billingStatus}
+	<PlanChangeDialog
+		bind:open={planChangeOpen}
+		{workspaceID}
+		organizationID={billingStatus.organization_id}
+		planID={planChange.planID}
+		planName={billingPlanName(planChange.planID)}
+		period={planChange.period}
+		title={planChange.title}
+	/>
 {/if}

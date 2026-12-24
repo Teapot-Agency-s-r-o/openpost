@@ -60,24 +60,25 @@ type RenditionInput struct {
 }
 
 type CreatePublicationBody struct {
-	WorkspaceID        string                    `json:"workspace_id" doc:"Workspace ID"`
-	Title              string                    `json:"title" doc:"Internal publication title"`
-	Intent             string                    `json:"intent,omitempty" enum:"post,thread,story,short_video,video" doc:"Deprecated compatibility alias for creation_preset"`
-	CreationPreset     string                    `json:"creation_preset,omitempty" enum:"post,thread,story,short_video,video" doc:"Starter preset; destination renditions own their formats"`
-	SocialSetID        string                    `json:"social_set_id,omitempty" doc:"Social Set used to initialize the snapshotted destinations"`
-	ContentProfile     string                    `json:"content_profile" doc:"Content profile"`
-	SourceText         string                    `json:"source_text" doc:"Canonical source text"`
-	SourceURL          string                    `json:"source_url,omitempty" doc:"Source URL for link shares"`
-	Goal               string                    `json:"goal,omitempty" doc:"Publication goal"`
-	Audience           string                    `json:"audience,omitempty" doc:"Target audience"`
-	ScheduledAt        *time.Time                `json:"scheduled_at,omitempty" doc:"Optional schedule time"`
-	RandomDelayMinutes *int                      `json:"random_delay_minutes,omitempty" minimum:"0" maximum:"60" doc:"Optional random schedule delay in minutes (±N); omit to inherit the Workspace setting when scheduled"`
-	Metadata           map[string]interface{}    `json:"metadata,omitempty" doc:"Publication metadata"`
-	SocialAccountIDs   []string                  `json:"social_account_ids,omitempty" doc:"Accounts to create default renditions for"`
-	Media              []PublicationMediaInput   `json:"media,omitempty" doc:"Default ordered media"`
-	Segments           []PublicationSegmentInput `json:"segments,omitempty" doc:"Ordered canonical publication segments"`
-	Renditions         []RenditionInput          `json:"renditions,omitempty" doc:"Explicit platform/account renditions"`
-	RepostOverride     *repostservice.Override   `json:"repost_override,omitempty" doc:"Optional per-publication repost override"`
+	WorkspaceID           string                    `json:"workspace_id" doc:"Workspace ID"`
+	Title                 string                    `json:"title" doc:"Internal publication title"`
+	Intent                string                    `json:"intent,omitempty" enum:"post,thread,story,short_video,video" doc:"Deprecated compatibility alias for creation_preset"`
+	CreationPreset        string                    `json:"creation_preset,omitempty" enum:"post,thread,story,short_video,video" doc:"Starter preset; destination renditions own their formats"`
+	SocialSetID           string                    `json:"social_set_id,omitempty" doc:"Social Set used to initialize the snapshotted destinations"`
+	ContentProfile        string                    `json:"content_profile" doc:"Content profile"`
+	SourceText            string                    `json:"source_text" doc:"Canonical source text"`
+	SourceURL             string                    `json:"source_url,omitempty" doc:"Source URL for link shares"`
+	Goal                  string                    `json:"goal,omitempty" doc:"Publication goal"`
+	Audience              string                    `json:"audience,omitempty" doc:"Target audience"`
+	ScheduledAt           *time.Time                `json:"scheduled_at,omitempty" doc:"Optional schedule time"`
+	RandomDelayMinutes    *int                      `json:"random_delay_minutes,omitempty" minimum:"0" maximum:"60" doc:"Optional random schedule delay in minutes (±N); omit to inherit the Workspace setting when scheduled"`
+	Metadata              map[string]interface{}    `json:"metadata,omitempty" doc:"Publication metadata"`
+	SocialAccountIDs      []string                  `json:"social_account_ids,omitempty" doc:"Accounts to create default renditions for"`
+	Media                 []PublicationMediaInput   `json:"media,omitempty" doc:"Default ordered media"`
+	Segments              []PublicationSegmentInput `json:"segments,omitempty" doc:"Ordered canonical publication segments"`
+	Renditions            []RenditionInput          `json:"renditions,omitempty" doc:"Explicit platform/account renditions"`
+	RepostOverride        *repostservice.Override   `json:"repost_override,omitempty" doc:"Optional per-publication repost override"`
+	CorrectsPublicationID string                    `json:"corrects_publication_id,omitempty" doc:"Failed Publication this draft corrects. Renditions may only name destinations that refused it. When a corrected draft already exists for them, it is returned instead of a second one."`
 }
 
 type PublicationUpdateBody struct {
@@ -104,13 +105,13 @@ type PublicationUpdateBody struct {
 type ListPublicationsInput struct {
 	WorkspaceID      string `query:"workspace_id" required:"true" doc:"Workspace ID"`
 	Status           string `query:"status" doc:"Optional status filter"`
-	ActivityBucket   string `query:"activity_bucket" enum:"scheduled,published,failed,draft,all" doc:"Optional Publication activity bucket filter; all keeps every bucket together"`
+	ActivityBucket   string `query:"activity_bucket" enum:"scheduled,published,failed,draft,all" doc:"Optional Publication activity bucket filter; all keeps every bucket together. The scheduled bucket lists posts in the order they go out"`
 	ContentProfile   string `query:"content_profile" doc:"Optional content profile filter"`
 	Platform         string `query:"platform" doc:"Optional destination platform filter"`
 	SocialAccountIDs string `query:"social_account_ids" doc:"Optional comma-separated social account IDs; keeps posts with a destination on any of them"`
 	ReviewState      string `query:"review_state" doc:"Optional comma-separated review states: none, pending, approved, changes_requested, rejected, needs_review"`
 	Search           string `query:"search" doc:"Case-insensitive title or source-text search"`
-	Cursor           string `query:"cursor" doc:"Opaque cursor for stable newest-first pagination"`
+	Cursor           string `query:"cursor" doc:"Opaque cursor for stable pagination in the order of the list"`
 	CreatedFrom      string `query:"created_from" doc:"Include publications created at or after this RFC3339 timestamp"`
 	CreatedBefore    string `query:"created_before" doc:"Include publications created before this RFC3339 timestamp"`
 	CalendarOrder    bool   `query:"calendar_order" doc:"List dated calendar occurrences earliest first without requiring date bounds. Uses offset pagination."`
@@ -122,24 +123,25 @@ type ListPublicationsInput struct {
 }
 
 type PublicationResponse struct {
-	ID             string `json:"id"`
-	WorkspaceID    string `json:"workspace_id"`
-	CreatedByID    string `json:"created_by"`
-	Title          string `json:"title"`
-	Intent         string `json:"intent"`
-	CreationPreset string `json:"creation_preset"`
-	CreationSource string `json:"creation_source" enum:"web,api,sdk,mcp,cli,autopost,unknown" doc:"Low-cardinality channel that created the Publication"`
-	SocialSetID    string `json:"social_set_id,omitempty"`
-	ContentProfile string `json:"content_profile"`
-	SourceText     string `json:"source_text"`
-	SourceURL      string `json:"source_url,omitempty"`
-	Goal           string `json:"goal,omitempty"`
-	Audience       string `json:"audience,omitempty"`
-	Status         string `json:"status"`
-	Revision       int    `json:"revision"`
-	ReviewID       string `json:"review_id,omitempty"`
-	ReviewEpoch    int    `json:"review_epoch,omitempty"`
-	ReviewState    string `json:"review_state,omitempty" enum:"pending,approved,changes_requested,rejected,needs_review"`
+	ID                    string `json:"id"`
+	WorkspaceID           string `json:"workspace_id"`
+	CreatedByID           string `json:"created_by"`
+	Title                 string `json:"title"`
+	Intent                string `json:"intent"`
+	CreationPreset        string `json:"creation_preset"`
+	CreationSource        string `json:"creation_source" enum:"web,api,sdk,mcp,cli,autopost,unknown" doc:"Low-cardinality channel that created the Publication"`
+	SocialSetID           string `json:"social_set_id,omitempty"`
+	ContentProfile        string `json:"content_profile"`
+	SourceText            string `json:"source_text"`
+	SourceURL             string `json:"source_url,omitempty"`
+	Goal                  string `json:"goal,omitempty"`
+	Audience              string `json:"audience,omitempty"`
+	Status                string `json:"status"`
+	Revision              int    `json:"revision"`
+	ReviewID              string `json:"review_id,omitempty"`
+	ReviewEpoch           int    `json:"review_epoch,omitempty"`
+	ReviewState           string `json:"review_state,omitempty" enum:"pending,approved,changes_requested,rejected,needs_review"`
+	CorrectsPublicationID string `json:"corrects_publication_id,omitempty" doc:"Failed Publication this one corrects. It can never send to a destination that Publication already reached."`
 
 	ScheduledAt          string                       `json:"scheduled_at,omitempty"`
 	ActualRunAt          string                       `json:"actual_run_at,omitempty"`
@@ -153,6 +155,13 @@ type PublicationResponse struct {
 	Segments             []PublicationSegmentResponse `json:"segments"`
 	Media                []MediaSummary               `json:"media"`
 	RepostOverride       repostservice.Override       `json:"repost_override"`
+	HeadlineMetric       *PublicationHeadlineMetric   `json:"headline_metric,omitempty" doc:"Stored result of a published post, on signed-in list reads only. Omitted until a network reports a number."`
+}
+
+// PublicationHeadlineMetric is one stored number across a post's destinations.
+type PublicationHeadlineMetric struct {
+	Kind  string `json:"kind" enum:"views,engagements" doc:"Engagements stand in when no destination reports views"`
+	Value int64  `json:"value"`
 }
 
 type PublicationSegmentResponse struct {

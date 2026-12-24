@@ -19,6 +19,8 @@ export interface ComposerIssue {
 	segmentId?: string;
 	scopeId?: string;
 	mediaId?: string;
+	/** Where a problem with the whole post is fixed, when it has no account or post of its own. */
+	place?: 'accounts' | 'text';
 }
 
 export interface ComposerIssueDestination {
@@ -109,16 +111,31 @@ function issueMessage(issue: ValidationIssue): string {
 	return size && limit ? m.compose_image_size_limit({ size, limit }) : issue.message;
 }
 
+const issueLocation = ['segmentId', 'scopeId', 'field', 'mediaId'] as const;
+
+/**
+ * The same problem can arrive twice: from the account's capabilities with its exact place, and
+ * from validation without one. Only the more exact report stays.
+ */
+function repeatsIssue(issue: ComposerIssue, other: ComposerIssue, otherIsEarlier: boolean) {
+	if (issueLocation.some((key) => issue[key] && issue[key] !== other[key])) return false;
+	if (!issue.accountId && other.accountId) return true;
+	return otherIsEarlier || issueLocation.some((key) => !issue[key] && other[key]);
+}
+
+export type LocalBlocker = Pick<ComposerIssue, 'message' | 'place'>;
+
 export function composerIssues(
-	localErrors: string[],
+	localErrors: LocalBlocker[],
 	validationIssues: ValidationIssue[],
 	destinations: ComposerIssueDestination[] = [],
 	targetedIssues: TargetedComposerIssue[] = []
 ): ComposerIssue[] {
-	const issues: ComposerIssue[] = localErrors.map((message, index) => ({
+	const issues: ComposerIssue[] = localErrors.map(({ message, place }, index) => ({
 		id: `local-${index}-${message}`,
 		message,
-		severity: 'error'
+		severity: 'error',
+		place
 	}));
 	for (const issue of targetedIssues) {
 		issues.push({
@@ -160,15 +177,13 @@ export function composerIssues(
 	}
 	return issues.filter(
 		(issue, index) =>
-			issues.findIndex(
-				(candidate) =>
-					candidate.message === issue.message &&
-					candidate.severity === issue.severity &&
-					candidate.accountId === issue.accountId &&
-					candidate.segmentId === issue.segmentId &&
-					candidate.scopeId === issue.scopeId &&
-					candidate.field === issue.field &&
-					candidate.mediaId === issue.mediaId
-			) === index
+			!issues.some(
+				(other, otherIndex) =>
+					otherIndex !== index &&
+					other.message === issue.message &&
+					other.severity === issue.severity &&
+					(other.accountId === issue.accountId || !issue.accountId) &&
+					repeatsIssue(issue, other, otherIndex < index)
+			)
 	);
 }

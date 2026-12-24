@@ -60,6 +60,7 @@ func (h *PublicationHandler) registerPublicationReviews(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "list-publication-reviews", Method: http.MethodGet, Path: "/publications/{id}/reviews", Summary: "Read the last 50 review requests and submitted versions", Tags: []string{tagPublications}, Middlewares: huma.Middlewares{middleware.AuthMiddleware(api, h.auth)}}, h.listPublicationReviews)
 	h.registerPublicationReviewBatches(api)
 	h.registerPublicationMessages(api)
+	h.registerReviewLinks(api)
 }
 
 func (h *PublicationHandler) requestPublicationReview(ctx context.Context, input *PublicationReviewInput) (*PublicationReviewOutput, error) {
@@ -70,7 +71,7 @@ func (h *PublicationHandler) requestPublicationReview(ctx context.Context, input
 	var response PublicationReviewResponse
 	err := h.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var err error
-		response, _, err = h.requestPublicationReviewTx(ctx, tx, userID, "", input, true)
+		response, _, err = h.requestPublicationReviewTx(ctx, tx, userID, "", "", input, true)
 		if err != nil {
 			return err
 		}
@@ -87,9 +88,11 @@ func errClientReviewsDisabled() error {
 }
 
 // requestPublicationReviewTx sends one post for review inside the caller's
-// transaction. A non-empty workspaceID confines it to that workspace. It
-// reports whether a new review was created; false means an exact replay.
-func (h *PublicationHandler) requestPublicationReviewTx(ctx context.Context, tx bun.Tx, userID, workspaceID string, input *PublicationReviewInput, notify bool) (PublicationReviewResponse, bool, error) {
+// transaction. A non-empty workspaceID confines it to that workspace. A
+// non-empty linkID sends it through that review link instead of to a named
+// client. It reports whether a new review was created; false means an exact
+// replay.
+func (h *PublicationHandler) requestPublicationReviewTx(ctx context.Context, tx bun.Tx, userID, workspaceID, linkID string, input *PublicationReviewInput, notify bool) (PublicationReviewResponse, bool, error) {
 	post, err := h.loadAuthorizedPublicationForMutationTx(ctx, tx, input.PathID, func(postWorkspaceID string) error {
 		if workspaceID != "" && postWorkspaceID != workspaceID {
 			return errPublicationNotFound
@@ -106,14 +109,14 @@ func (h *PublicationHandler) requestPublicationReviewTx(ctx context.Context, tx 
 	if err != nil {
 		return PublicationReviewResponse{}, false, err
 	}
-	prior, err := replayPublicationReviewTx(ctx, tx, post, userID, input)
+	prior, err := replayPublicationReviewTx(ctx, tx, post, userID, linkID, input)
 	if err != nil {
 		return PublicationReviewResponse{}, false, err
 	}
 	if prior != nil {
 		return *prior, false, nil
 	}
-	review, err := h.preparePublicationReviewTx(ctx, tx, post, userID, input)
+	review, err := h.preparePublicationReviewTx(ctx, tx, post, userID, linkID, input)
 	if err != nil {
 		return PublicationReviewResponse{}, false, err
 	}
@@ -158,6 +161,21 @@ func reviewDecisionHTTPError(err error) error {
 	}
 }
 
+// reviewDecider is who answers a review: a signed-in client, or whoever holds
+// the link it was sent through. The caller has locked and checked the link.
+type reviewDecider struct {
+	UserID, LinkID, LinkWorkspaceID, TypedName string
+}
+
+// holds reports whether this review was sent to the decider. approver says
+// whether a signed-in decider is a client of the workspace.
+func (d reviewDecider) holds(review models.PublicationReview, approver bool) bool {
+	if d.LinkID != "" {
+		return review.LinkID == d.LinkID
+	}
+	return approver && review.LinkID == "" && review.ReviewerID == d.UserID
+}
+
 type publicationReviewDecision struct {
 	PublicationID, ReviewID, WorkspaceID string
 	ExpectedEpoch                        int
@@ -169,7 +187,7 @@ func (h *PublicationHandler) decidePublicationReview(ctx context.Context, input 
 	var response PublicationReviewResponse
 	err := h.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var err error
-		response, _, err = h.decidePublicationReviewTx(ctx, tx, userID, publicationReviewDecision{PublicationID: input.PathID, ReviewID: input.ReviewID, ExpectedEpoch: input.Body.ExpectedEpoch, Decision: input.Body.Decision, Feedback: input.Body.Feedback}, true)
+		response, _, err = h.decidePublicationReviewTx(ctx, tx, reviewDecider{UserID: userID}, publicationReviewDecision{PublicationID: input.PathID, ReviewID: input.ReviewID, ExpectedEpoch: input.Body.ExpectedEpoch, Decision: input.Body.Decision, Feedback: input.Body.Feedback}, true)
 		if err != nil {
 			return err
 		}
@@ -184,8 +202,8 @@ func (h *PublicationHandler) decidePublicationReview(ctx context.Context, input 
 // decidePublicationReviewTx records the assigned client's decision inside the
 // caller's transaction. It reports whether it wrote; false means the same
 // decision was already recorded and is returned as a replay.
-func (h *PublicationHandler) decidePublicationReviewTx(ctx context.Context, tx bun.Tx, userID string, input publicationReviewDecision, notify bool) (PublicationReviewResponse, bool, error) {
-	post, review, err := h.loadAssignedPublicationReviewTx(ctx, tx, userID, input)
+func (h *PublicationHandler) decidePublicationReviewTx(ctx context.Context, tx bun.Tx, decider reviewDecider, input publicationReviewDecision, notify bool) (PublicationReviewResponse, bool, error) {
+	post, review, err := h.loadAssignedPublicationReviewTx(ctx, tx, decider, input)
 	if err != nil {
 		return PublicationReviewResponse{}, false, err
 	}
@@ -240,7 +258,8 @@ func (h *PublicationHandler) decidePublicationReviewTx(ctx context.Context, tx b
 	review.Decision = input.Decision
 	review.Feedback = feedback
 	review.DecidedAt = time.Now().UTC()
-	if _, err := tx.NewUpdate().Model(&review).Column("decision", "feedback", "decided_at").WherePK().Exec(ctx); err != nil {
+	review.DecidedByName = decider.TypedName
+	if _, err := tx.NewUpdate().Model(&review).Column("decision", "feedback", "decided_at", "decided_by_name").WherePK().Exec(ctx); err != nil {
 		return PublicationReviewResponse{}, false, err
 	}
 	post.ReviewState = review.Decision
@@ -349,16 +368,17 @@ func (h *PublicationHandler) notifyPublicationReview(ctx context.Context, tx bun
 	if h.notifications == nil {
 		return nil
 	}
-	outcome, err := notifications.NewPostReviewOutcome(notifications.PostReviewFacts{RecipientUserID: recipientID, WorkspaceID: review.WorkspaceID, PublicationID: review.PublicationID, ReviewID: review.ID, State: state})
+	outcome, err := notifications.NewPostReviewOutcome(notifications.PostReviewFacts{RecipientUserID: recipientID, WorkspaceID: review.WorkspaceID, PublicationID: review.PublicationID, ReviewID: review.ID, State: state, LinkName: review.DecidedByName})
 	if err != nil {
 		return err
 	}
 	return h.notifications.RecordWithDB(ctx, tx, outcome)
 }
 
-func replayPublicationReviewTx(ctx context.Context, tx bun.Tx, post *models.Publication, userID string, input *PublicationReviewInput) (*PublicationReviewResponse, error) {
+func replayPublicationReviewTx(ctx context.Context, tx bun.Tx, post *models.Publication, userID, linkID string, input *PublicationReviewInput) (*PublicationReviewResponse, error) {
 	// Replay a lost submission response only for this exact submitted
-	// version, author, reviewer and note. A later edit cannot reuse it.
+	// version, author, reviewer, link and note. A later edit cannot reuse it,
+	// and neither can a new link, which would then hold no post at all.
 	if post.ReviewID != "" && post.Revision == input.Body.ExpectedRevision+1 && post.ReviewState == "pending" {
 		var previous models.PublicationReview
 		if err := tx.NewSelect().Model(&previous).Where("id = ?", post.ReviewID).Scan(ctx); err != nil {
@@ -368,14 +388,14 @@ func replayPublicationReviewTx(ctx context.Context, tx bun.Tx, post *models.Publ
 		if err != nil {
 			return nil, err
 		}
-		if previous.RequestedBy == userID && previous.ReviewerID == strings.TrimSpace(input.Body.ReviewerID) && previous.Note == strings.TrimSpace(input.Body.Note) && prior.Snapshot.Revision == input.Body.ExpectedRevision && prior.Current {
+		if previous.RequestedBy == userID && previous.LinkID == linkID && previous.ReviewerID == strings.TrimSpace(input.Body.ReviewerID) && previous.Note == strings.TrimSpace(input.Body.Note) && prior.Snapshot.Revision == input.Body.ExpectedRevision && prior.Current {
 			return &prior, nil
 		}
 	}
 	return nil, nil
 }
 
-func (h *PublicationHandler) preparePublicationReviewTx(ctx context.Context, tx bun.Tx, post *models.Publication, userID string, input *PublicationReviewInput) (models.PublicationReview, error) {
+func (h *PublicationHandler) preparePublicationReviewTx(ctx context.Context, tx bun.Tx, post *models.Publication, userID, linkID string, input *PublicationReviewInput) (models.PublicationReview, error) {
 	if post.Revision != input.Body.ExpectedRevision {
 		return models.PublicationReview{}, h.publicationRevisionConflict(ctx, tx, post, input.Body.ExpectedRevision)
 	}
@@ -383,15 +403,17 @@ func (h *PublicationHandler) preparePublicationReviewTx(ctx context.Context, tx 
 		return models.PublicationReview{}, huma.Error409Conflict("this post was rejected; create a new post to request another review")
 	}
 	if post.Status != models.PublicationStatusDraft {
-		return models.PublicationReview{}, huma.Error409Conflict("cancel the schedule before sending this post for review")
+		return models.PublicationReview{}, huma.Error409Conflict("This post is scheduled. Cancel the schedule before you send it for review.")
 	}
 	reviewer := strings.TrimSpace(input.Body.ReviewerID)
-	valid, err := tx.NewSelect().Model((*models.WorkspaceMember)(nil)).Where("workspace_id = ? AND user_id = ? AND role = ? AND status = ?", post.WorkspaceID, reviewer, models.WorkspaceRoleApprover, models.WorkspaceMemberStatusActive).Exists(ctx)
-	if err != nil {
-		return models.PublicationReview{}, err
-	}
-	if !valid {
-		return models.PublicationReview{}, huma.Error400BadRequest("choose an active client in this workspace")
+	if linkID == "" {
+		valid, err := tx.NewSelect().Model((*models.WorkspaceMember)(nil)).Where("workspace_id = ? AND user_id = ? AND role = ? AND status = ?", post.WorkspaceID, reviewer, models.WorkspaceRoleApprover, models.WorkspaceMemberStatusActive).Exists(ctx)
+		if err != nil {
+			return models.PublicationReview{}, err
+		}
+		if !valid {
+			return models.PublicationReview{}, huma.Error400BadRequest("choose an active client in this workspace")
+		}
 	}
 	snapshot, err := h.loadPublicationRevisionResponseTx(ctx, tx, post)
 	if err != nil {
@@ -416,24 +438,30 @@ func (h *PublicationHandler) preparePublicationReviewTx(ctx context.Context, tx 
 	if err != nil {
 		return models.PublicationReview{}, err
 	}
-	review := models.PublicationReview{FingerprintsJSON: fingerprints, ID: uuid.NewString(), PublicationID: post.ID, WorkspaceID: post.WorkspaceID, RequestedBy: userID, ReviewerID: reviewer, Epoch: post.ReviewEpoch + 1, IncludesSchedule: includesSchedule, SnapshotJSON: string(encoded), Note: strings.TrimSpace(input.Body.Note), CreatedAt: time.Now().UTC()}
+	review := models.PublicationReview{FingerprintsJSON: fingerprints, ID: uuid.NewString(), PublicationID: post.ID, WorkspaceID: post.WorkspaceID, RequestedBy: userID, ReviewerID: reviewer, LinkID: linkID, Epoch: post.ReviewEpoch + 1, IncludesSchedule: includesSchedule, SnapshotJSON: string(encoded), Note: strings.TrimSpace(input.Body.Note), CreatedAt: time.Now().UTC()}
 	return review, nil
 }
 
-func (h *PublicationHandler) loadAssignedPublicationReviewTx(ctx context.Context, tx bun.Tx, userID string, input publicationReviewDecision) (*models.Publication, models.PublicationReview, error) {
-	var decision workspaceaccess.Decision
+func (h *PublicationHandler) loadAssignedPublicationReviewTx(ctx context.Context, tx bun.Tx, decider reviewDecider, input publicationReviewDecision) (*models.Publication, models.PublicationReview, error) {
+	approver := false
 	post, err := h.loadAuthorizedPublicationForMutationTx(ctx, tx, input.PublicationID, func(workspaceID string) error {
 		if input.WorkspaceID != "" && workspaceID != input.WorkspaceID {
 			return errReviewAccessDenied
 		}
-		var err error
-		decision, err = workspaceDecision(ctx, tx, workspaceID, userID, workspaceaccess.LevelApprove)
+		if decider.LinkID != "" {
+			if workspaceID != decider.LinkWorkspaceID {
+				return errReviewAccessDenied
+			}
+			return nil
+		}
+		decision, err := workspaceDecision(ctx, tx, workspaceID, decider.UserID, workspaceaccess.LevelApprove)
 		if err != nil {
 			return err
 		}
 		if !decision.Allowed {
 			return errReviewAccessDenied
 		}
+		approver = decision.Role == models.WorkspaceRoleApprover
 		return nil
 	})
 	if err != nil {
@@ -448,7 +476,7 @@ func (h *PublicationHandler) loadAssignedPublicationReviewTx(ctx context.Context
 		}
 		return nil, models.PublicationReview{}, err
 	}
-	if review.ReviewerID != userID || decision.Role != models.WorkspaceRoleApprover {
+	if !decider.holds(review, approver) {
 		return nil, models.PublicationReview{}, errReviewNotAssigned
 	}
 	if post.ReviewID != input.ReviewID || post.ReviewEpoch != input.ExpectedEpoch {

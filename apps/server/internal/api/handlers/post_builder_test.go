@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humaecho"
@@ -31,6 +32,7 @@ func (f postBuilderFunc) Build(ctx context.Context, input postgeneration.Input) 
 type recordingPostBuilder struct {
 	built     []postgeneration.Input
 	suggested []postgeneration.SuggestInput
+	rewritten []postgeneration.RewriteInput
 }
 
 func (b *recordingPostBuilder) Build(_ context.Context, input postgeneration.Input) (postgeneration.Result, error) {
@@ -42,8 +44,9 @@ func (b *recordingPostBuilder) Build(_ context.Context, input postgeneration.Inp
 	return postgeneration.Result{SourceText: "Shipped", Renditions: renditions, Model: "test"}, nil
 }
 
-func (*recordingPostBuilder) Shorten(context.Context, postgeneration.ShortenInput) (postgeneration.ShortenResult, error) {
-	return postgeneration.ShortenResult{}, nil
+func (b *recordingPostBuilder) Rewrite(_ context.Context, input postgeneration.RewriteInput) (postgeneration.RewriteResult, error) {
+	b.rewritten = append(b.rewritten, input)
+	return postgeneration.RewriteResult{Versions: []postgeneration.RewriteVersion{{Text: "Exports are fast.", Fits: true}}, Model: "test"}, nil
 }
 
 func (b *recordingPostBuilder) Suggest(_ context.Context, input postgeneration.SuggestInput) (postgeneration.SuggestResult, error) {
@@ -124,6 +127,42 @@ func TestGeneratePostUsesAccountAssignedVoice(t *testing.T) {
 	require.Equal(t, "Founder", builder.built[0].Destinations[0].Voice.Name)
 }
 
+func TestAnUntaughtVoiceLearnsFromWhatItsAuthorPublished(t *testing.T) {
+	t.Parallel()
+	builder := &recordingPostBuilder{}
+	server := newPostBuilderTestServer(t, builder)
+	voices := voiceprofiles.New(server.db)
+	voice, err := voices.Create(t.Context(), voiceprofiles.CreateInput{WorkspaceID: "ws-1", CreatedByID: "user-1", Name: "Workspace default"})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	published := func(id, workspaceID, status, source, text string, age time.Duration) {
+		publication := models.Publication{ID: id, WorkspaceID: workspaceID, CreatedByID: "user-1", Status: status, CreationSource: source, ActualRunAt: now.Add(-age), CreatedAt: now, UpdatedAt: now}
+		_, err := server.db.NewInsert().Model(&publication).Exec(t.Context())
+		require.NoError(t, err)
+		_, err = server.db.NewInsert().Model(&models.PublicationSegment{ID: "segment-" + id, PublicationID: id, Body: text, CreatedAt: now, UpdatedAt: now}).Exec(t.Context())
+		require.NoError(t, err)
+	}
+	mine := "ok so I finally shipped the thing I kept talking about lol"
+	published("mine", "ws-1", "published", "web", mine, time.Hour)
+	published("again", "ws-1", "published", "web", mine+" (again)", 2*time.Hour)
+	published("draft", "ws-1", "draft", "web", "a draft that nobody has ever seen, so it proves nothing yet", 0)
+	published("feed", "ws-1", "published", "autopost", "New release available: version 9.29.0 is out now, read more", 0)
+	published("theirs", "ws-2", "published", "web", "somebody else wrote this in a workspace that is not mine", 0)
+
+	response := server.request(t, []string{"account-x"})
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, []postgeneration.VoiceExample{{Text: mine}}, builder.built[0].Destinations[0].Voice.Examples)
+
+	saved, err := voices.Get(t.Context(), "ws-1", voice.ID)
+	require.NoError(t, err)
+	require.Empty(t, saved.Definition.Examples, "borrowed examples are never saved as the author's own choice")
+	_, err = voices.Update(t.Context(), voice.ID, voiceprofiles.UpdateInput{WorkspaceID: "ws-1", ExpectedRevision: saved.Revision, Name: saved.Name, Definition: voiceprofiles.Definition{Examples: []voiceprofiles.Example{{Text: "The example I picked."}}}})
+	require.NoError(t, err)
+	response = server.request(t, []string{"account-x"})
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, []postgeneration.VoiceExample{{Text: "The example I picked."}}, builder.built[1].Destinations[0].Voice.Examples)
+}
+
 func TestGeneratePostRejectsAccountFromAnotherWorkspaceBeforeGeneration(t *testing.T) {
 	t.Parallel()
 	called := false
@@ -142,8 +181,8 @@ type postBuilderTestServer struct {
 	db   *bun.DB
 }
 
-func (f postBuilderFunc) Shorten(context.Context, postgeneration.ShortenInput) (postgeneration.ShortenResult, error) {
-	return postgeneration.ShortenResult{}, nil
+func (f postBuilderFunc) Rewrite(context.Context, postgeneration.RewriteInput) (postgeneration.RewriteResult, error) {
+	return postgeneration.RewriteResult{}, nil
 }
 
 func (f postBuilderFunc) Suggest(context.Context, postgeneration.SuggestInput) (postgeneration.SuggestResult, error) {

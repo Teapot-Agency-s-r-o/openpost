@@ -4,6 +4,7 @@
 	import PasswordField from '#lib/components/password-field.svelte';
 	import { Input } from '@openpost/ui/components/input';
 	import { Label } from '@openpost/ui/components/label';
+	import ConnectStage from '#lib/components/connect-stage.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 
@@ -18,7 +19,6 @@
 		instance?: string;
 		username?: string;
 		password?: string;
-		channel?: string;
 		loading: boolean;
 		error: string;
 		channels: FediverseChannel[];
@@ -34,7 +34,6 @@
 		instance = $bindable(''),
 		username = $bindable(''),
 		password = $bindable(''),
-		channel = $bindable(''),
 		loading,
 		error,
 		channels,
@@ -59,13 +58,21 @@
 				? m.accounts_provider_lemmy()
 				: m.accounts_provider_piefed()
 	);
+	const required = $derived([instance, username, password]);
+	const progress = $derived(required.filter((value) => value.trim()).length / required.length);
 	const choosingChannel = $derived(Boolean(connectionID && channels.length));
 </script>
 
 <Dialog.Root bind:open>
 	<Dialog.Content class="sm:max-w-md">
+		<ConnectStage
+			platform={provider}
+			progress={choosingChannel ? 1 : progress}
+			busy={loading}
+			broken={Boolean(error)}
+		/>
 		<Dialog.Header>
-			<Dialog.Title class="pe-9">{title}</Dialog.Title>
+			<Dialog.Title>{title}</Dialog.Title>
 			<Dialog.Description>
 				{choosingChannel ? m.accounts_fediverse_channel_description() : description}
 			</Dialog.Description>
@@ -119,42 +126,30 @@
 						required
 					/>
 				</div>
-				<div class="space-y-2">
-					<Label for="fediverse-username">{m.common_username()}</Label>
-					<Input
-						type="text"
-						id="fediverse-username"
-						class="max-sm:min-h-11"
-						autocorrect="off"
-						bind:value={username}
-						autocomplete="username"
-						autocapitalize="none"
-						spellcheck="false"
+				<div class="grid gap-4 sm:grid-cols-2">
+					<div class="space-y-2">
+						<Label for="fediverse-username">{m.common_username()}</Label>
+						<Input
+							type="text"
+							id="fediverse-username"
+							class="max-sm:min-h-11"
+							autocorrect="off"
+							bind:value={username}
+							autocomplete="username"
+							autocapitalize="none"
+							spellcheck="false"
+							required
+						/>
+					</div>
+					<PasswordField
+						label={m.common_password()}
+						id="fediverse-password"
+						bind:value={password}
+						autocomplete="current-password"
 						required
 					/>
 				</div>
-				<PasswordField
-					label={m.common_password()}
-					id="fediverse-password"
-					bind:value={password}
-					autocomplete="current-password"
-					required
-				/>
-				{#if isPeertube}
-					<div class="space-y-2">
-						<Label for="fediverse-channel">{m.accounts_fediverse_channel()}</Label>
-						<Input
-							type="text"
-							id="fediverse-channel"
-							class="max-sm:min-h-11"
-							placeholder={m.common_optional()}
-							autocorrect="off"
-							bind:value={channel}
-							autocapitalize="none"
-							spellcheck="false"
-						/>
-					</div>
-				{/if}
+				<p class="-mt-2 text-xs text-muted-foreground">{m.accounts_password_once()}</p>
 				{#if error}
 					<InlineNotice
 						tone="error"
@@ -163,10 +158,10 @@
 						onDismiss={() => onErrorDismiss()}
 					/>
 				{/if}
-				<Dialog.Footer class="flex-row flex-wrap justify-end">
+				<Dialog.Footer>
 					<Dialog.Close>
 						{#snippet child({ props })}
-							<Button {...props} variant="ghost" type="button">{m.common_cancel()}</Button>
+							<Button {...props} variant="outline" type="button">{m.common_cancel()}</Button>
 						{/snippet}
 					</Dialog.Close>
 					<Button type="submit" disabled={loading}>

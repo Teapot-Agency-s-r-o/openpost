@@ -6,7 +6,9 @@
 	import type { components } from '#lib/api/types.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import CopyButton from './copy-button.svelte';
+	import ConnectStage from './connect-stage.svelte';
 	import InlineNotice from './inline-notice.svelte';
+	import { formatClockTime } from '#lib/relative-time.ts';
 
 	let {
 		challenge,
@@ -72,6 +74,7 @@
 	}}
 >
 	<Dialog.Content class="sm:max-w-md">
+		<ConnectStage platform="telegram" progress={expired ? 0 : 0.5} broken={expired} />
 		<Dialog.Header>
 			<Dialog.Title>{m.accounts_telegram_title()}</Dialog.Title>
 			<Dialog.Description>{m.accounts_telegram_private_intro()}</Dialog.Description>
@@ -93,10 +96,12 @@
 					class="ph-no-capture flex min-w-0 items-center justify-between gap-2 rounded-md border p-3"
 				>
 					<div class="min-w-0 space-y-1">
-						<code class="font-medium break-all select-all" dir="ltr">{challenge.code}</code>
+						<code class="font-medium break-all select-all" dir="ltr" data-feedback-redact
+							>{challenge.code}</code
+						>
 						<p class="text-xs text-muted-foreground">
 							{m.accounts_telegram_expires()}
-							<time datetime={challenge.expires_at}>{expiry.toLocaleTimeString()}</time>
+							<time datetime={challenge.expires_at}>{formatClockTime(expiry)}</time>
 						</p>
 					</div>
 					<CopyButton

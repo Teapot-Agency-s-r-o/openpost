@@ -12,6 +12,83 @@ import { randomUUID } from "node:crypto";
 import { execute } from "./database";
 import AxeBuilder from "@axe-core/playwright";
 
+// A service worker that takes over mid-load carries requests past Playwright's routes.
+test.use({ serviceWorkers: "block" });
+
+test.describe("sidebar drafts", () => {
+  test("deleting the open draft right after an autosave returns to a new post", async ({
+    page,
+    request,
+  }) => {
+    const auth = await registerUser(request, `sidebar-delete-${randomUUID()}@example.com`);
+    await createWorkspace(request, auth.token, "Sidebar delete");
+    await authenticatePage(page, auth.token);
+    await page.addInitScript(() => localStorage.setItem("openpost-sidebar-drafts", "true"));
+    await page.goto("/");
+    const editor = page.getByRole("textbox", { name: "Post text", exact: true });
+    await editor.fill("First version");
+    await expect(page).toHaveURL(/\/publications\//);
+    const draft = page.getByTestId("sidebar-draft-list").getByRole("link");
+    await expect(draft).toContainText("First version");
+
+    // The sidebar list still holds the previous revision for a moment after this save.
+    const saved = page.waitForResponse(
+      (response) =>
+        response.url().includes("/publications/") && response.request().method() === "PUT",
+    );
+    await editor.fill("Second version");
+    expect((await saved).ok()).toBe(true);
+    await draft.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(draft).toHaveCount(0);
+    await expectPostText(editor, "");
+  });
+});
+
+test("a draft that could not be saved says so and saves itself when the server is back", async ({
+  page,
+  request,
+}) => {
+  const auth = await registerUser(request, `save-retry-${randomUUID()}@example.com`);
+  const workspace = await createWorkspace(request, auth.token, "Patchy signal");
+  await authenticatePage(page, auth.token);
+  await page.goto("/");
+  const editor = page.getByRole("textbox", { name: "Post text", exact: true });
+  await expect(editor).toBeVisible();
+
+  let refused = 0;
+  await page.route("**/api/v1/publications", (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    refused++;
+    return route.fulfill({ status: 502, contentType: "text/plain", body: "bad gateway" });
+  });
+  await editor.fill("Two seats left on Saturday");
+  const retry = page.getByRole("button", { name: "Not saved. Try again", exact: true });
+  await expect(retry).toBeVisible();
+  // It tries again by itself, and pressing the message does not wait for that.
+  await expect.poll(() => refused).toBeGreaterThan(1);
+  await expect(retry).toBeVisible();
+  const before = refused;
+  await retry.click();
+  await expect.poll(() => refused).toBeGreaterThan(before);
+
+  await page.unroute("**/api/v1/publications");
+  await expect(page).toHaveURL(/\/publications\//, { timeout: 40_000 });
+  await expect(retry).toHaveCount(0);
+  const drafts = await (
+    await request.get(`/api/v1/publications?workspace_id=${workspace.id}`, {
+      headers: { Authorization: `Bearer ${auth.token}` },
+    })
+  ).json();
+  const saved = (Array.isArray(drafts) ? drafts : drafts.publications).map(
+    (post: { source_text: string }) => post.source_text,
+  );
+  expect(saved).toEqual(["Two seats left on Saturday"]);
+});
+
 test.describe("thread preservation", () => {
   test("an older open editor cannot delete a reply added by another editor", async ({
     page,
@@ -609,7 +686,7 @@ test.describe("polls", () => {
       await custom.getByRole("textbox", { name: "Question", exact: true }).fill("Usarias isto?");
       await custom.getByRole("button", { name: "Save", exact: true }).click();
       await expect(poll.getByText("Usarias isto?", { exact: true })).toBeVisible();
-      await expect(poll.getByRole("checkbox")).toHaveCount(0);
+      await expect(poll.getByRole("switch")).toHaveCount(0);
       await composerDestinations(page)
         .getByRole("tab", { name: /polllinkedin,/ })
         .click();
@@ -646,13 +723,13 @@ test.describe("polls", () => {
         .click();
       await poll.getByRole("button", { name: "Edit poll", exact: true }).click();
       await poll
-        .getByRole("checkbox", {
+        .getByRole("switch", {
           name: "Allow multiple selections",
           exact: true,
         })
         .check();
       await expect(
-        poll.getByRole("checkbox", {
+        poll.getByRole("switch", {
           name: "Allow multiple selections",
           exact: true,
         }),
@@ -786,16 +863,16 @@ test.describe("polls", () => {
       await composerDestinations(page)
         .getByRole("tab", { name: /@pollx,/ })
         .click();
-      await expect(poll.getByText(/does not support the selected voting options/)).toBeVisible();
+      await expect(poll.getByText(/doesn.t support the selected voting options/)).toBeVisible();
       await poll.getByRole("button", { name: "Edit poll", exact: true }).click();
       await poll
-        .getByRole("checkbox", {
+        .getByRole("switch", {
           name: "Allow multiple selections",
           exact: true,
         })
         .uncheck();
       await poll
-        .getByRole("checkbox", {
+        .getByRole("switch", {
           name: "Hide totals until voting ends",
           exact: true,
         })
@@ -804,7 +881,7 @@ test.describe("polls", () => {
         .getByTestId("preview-poll-editor")
         .getByRole("button", { name: "Save", exact: true })
         .click();
-      await expect(poll.getByText(/does not support the selected voting options/)).toHaveCount(0);
+      await expect(poll.getByText(/doesn.t support the selected voting options/)).toHaveCount(0);
       await expect
         .poll(async () => {
           const detail = await (
@@ -833,7 +910,9 @@ test.describe("polls", () => {
       await poll.getByRole("button", { name: "Remove poll", exact: true }).click();
       const unavailablePoll = page.getByRole("button", { name: "Add poll", exact: true });
       await expect(unavailablePoll).toBeDisabled();
-      await unavailablePoll.locator("xpath=..").focus();
+      await page.getByRole("button", { name: "Add media", exact: true }).focus();
+      await page.keyboard.press("Tab");
+      await expect(unavailablePoll.locator("xpath=..")).toBeFocused();
       await expect(
         page.getByText("This account cannot publish a native poll.", { exact: false }),
       ).toBeVisible();
@@ -1314,8 +1393,40 @@ test.describe("schedule dialog", () => {
     await clickComposerDeliveryAction(page, "Schedule");
     const dialog = page.getByTestId("schedule-dialog-shell");
     const time = dialog.getByLabel("Publish time", { exact: true });
-    await expect(time).toHaveAccessibleDescription("Select a date and time.");
+    const readback = dialog.getByTestId("schedule-readback");
+    await expect(readback).toHaveText("Select a date and time.");
     await time.fill("23:59");
-    await expect(dialog.getByText("Select a date and time.", { exact: true })).toHaveCount(0);
+    await expect(readback).toContainText("11:59 PM");
+  });
+
+  test("keeps a planned date on a draft that has no account yet", async ({ page, request }) => {
+    const auth = await registerUser(request, `schedule-plan-${randomUUID()}@example.com`);
+    const workspace = await createWorkspace(request, auth.token, "Planned draft");
+    await authenticatePage(page, auth.token);
+    await page.goto(`/?workspace_id=${workspace.id}`);
+    await page.getByRole("textbox", { name: "Post text" }).fill("Launch day is coming.");
+    await clickComposerDeliveryAction(page, "Schedule");
+    const dialog = page.getByTestId("schedule-dialog-shell");
+    await expect(dialog.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+    await dialog.getByLabel("Schedule time").fill("2099-07-21T09:00");
+    await dialog.getByLabel("Schedule time").press("Enter");
+    await expect(page.getByText(/^Planned for .* It stays a draft\.$/)).toBeVisible();
+    const planned = page.getByRole("button", { name: /^Planned · .*9:00/ });
+    await expect(planned).toHaveAccessibleDescription("Connect an account first.");
+    await planned.click();
+    await expect(dialog.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Clear date", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(planned).toHaveCount(0);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(page.getByText(/^Planned for .* It stays a draft\.$/)).toBeVisible();
+    await expect(planned).toBeVisible();
+    await page.goto("/publications");
+    await expect(page.getByRole("tab", { name: "Drafts", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await page.getByRole("tab", { name: "Scheduled", exact: true }).click();
+    await expect(page.getByText("Nothing scheduled", { exact: true })).toBeVisible();
   });
 });

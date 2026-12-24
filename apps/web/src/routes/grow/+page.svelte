@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { appBranding } from '#lib/app-branding.svelte.ts';
 	import { ThemeIcon, ProtectedIcon } from '@openpost/ui/themes/icons/index';
 	import {
 		accountFeaturesQueryOptions,
@@ -54,6 +55,7 @@
 	} from '#lib/growth-helpers.ts';
 	import { captureTelemetryEvent } from '@openpost/telemetry';
 	import { isFeatureEffective, staleGrowReasonDetail } from '#lib/feature-disabled.ts';
+	import { formatDateTime } from '#lib/relative-time.ts';
 
 	let selectedAccountID = $state<string | null>(null);
 	let items = $state.raw<RecommendationView[]>([]);
@@ -165,7 +167,7 @@
 	);
 	const showGrid = $derived(!loading && !noCompatible && !noEligible && items.length > 0);
 	const lastUpdatedText = $derived(
-		lastSuccessAt ? m.common_last_updated({ date: formatDate(lastSuccessAt) }) : ''
+		lastSuccessAt ? m.common_last_updated({ date: formatDateTime(lastSuccessAt) }) : ''
 	);
 	const refreshPlacement = $derived(
 		!initialLoading &&
@@ -575,19 +577,6 @@
 		}
 	}
 
-	function formatDate(dateStr: string): string {
-		try {
-			const d = new Date(dateStr);
-			if (Number.isNaN(d.getTime())) return dateStr;
-			return new Intl.DateTimeFormat(localeTag, {
-				dateStyle: 'medium',
-				timeStyle: 'short'
-			}).format(d);
-		} catch {
-			return dateStr;
-		}
-	}
-
 	function accountName(account: SocialAccount): string {
 		return (
 			formatSocialAccountName(account.account_username, account.platform) ||
@@ -603,10 +592,13 @@
 	}
 </script>
 
+<svelte:head>
+	<title>{m.grow_find_people()} · {appBranding.profile.display_name}</title>
+</svelte:head>
+
 <PageContainer
 	title={m.grow_find_people()}
 	headerActionLayout="inline"
-	themeIconRole="growth"
 	loading={initialLoading}
 	loadingLayout="grid"
 	loadingItems={6}
@@ -707,11 +699,12 @@
 				{/snippet}
 			</InlineNotice>
 		{:else if backgroundReadError}
-			<InlineNotice tone="error" message={backgroundReadError}>
-				{#snippet actions()}
-					<Button variant="outline" size="sm" onclick={retryReads}>{m.common_retry()}</Button>
-				{/snippet}
-			</InlineNotice>
+			<AppToast
+				message={backgroundReadError}
+				tone="error"
+				actionLabel={m.common_retry()}
+				onAction={retryReads}
+			/>
 		{/if}
 
 		{#if staleGrowFeature}
@@ -960,11 +953,6 @@
 	</div>
 
 	{#if toastMessage}
-		<AppToast
-			message={toastMessage}
-			tone={toastTone}
-			onDismiss={() => (toastMessage = '')}
-			dismissLabel={m.common_dismiss()}
-		/>
+		<AppToast message={toastMessage} tone={toastTone} onDismiss={() => (toastMessage = '')} />
 	{/if}
 </PageContainer>

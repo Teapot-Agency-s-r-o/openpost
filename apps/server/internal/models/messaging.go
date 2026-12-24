@@ -34,6 +34,9 @@ type EngagementItem struct {
 	RepliedAt           time.Time      `bun:"replied_at,nullzero" json:"replied_at,omitempty,omitzero"`
 	bun.BaseModel       `bun:"table:engagement_items"`
 
+	// ReplyText is what was last answered, kept after the job that sent it is gone.
+	ReplyText string `bun:"reply_text,notnull,default:''" json:"-"`
+
 	ID                   string                 `bun:",pk" json:"id"`
 	WorkspaceID          string                 `bun:"workspace_id,notnull" json:"workspace_id"`
 	RenditionID          string                 `bun:"rendition_id,nullzero" json:"rendition_id,omitempty"`
@@ -80,6 +83,9 @@ type EngagementItem struct {
 	PublicationExcerpt   string                 `bun:"-" json:"publication_excerpt,omitempty"`
 	AccountUsername      string                 `bun:"-" json:"account_username,omitempty"`
 	Attachments          []EngagementAttachment `bun:"-" json:"attachments"`
+
+	// PublicationThumbnailURL shows the first picture of the post this item answers.
+	PublicationThumbnailURL string `bun:"-" json:"publication_thumbnail_url,omitempty"`
 }
 
 // Conversation is a provider DM thread. It stores only the normalized
@@ -96,12 +102,13 @@ type Conversation struct {
 	CounterpartName          string    `bun:"counterpart_name,notnull,default:''" json:"counterpart_name"`
 	CounterpartHandle        string    `bun:"counterpart_handle,notnull,default:''" json:"counterpart_handle"`
 	CounterpartAvatarURL     string    `bun:"counterpart_avatar_url,notnull,default:''" json:"counterpart_avatar_url"`
-	LastMessageAt            time.Time `bun:"last_message_at,nullzero" json:"last_message_at"`
+	LastMessageAt            time.Time `bun:"last_message_at,nullzero" json:"last_message_at,omitempty,omitzero"`
 	LastMessagePreview       string    `bun:"last_message_preview,notnull,default:''" json:"last_message_preview"`
 	LastRemoteMessageID      string    `bun:"last_remote_message_id,notnull,default:''" json:"last_remote_message_id"`
 	UnreadCount              int       `bun:"unread_count,notnull,default:0" json:"unread_count"`
 	ReadAt                   time.Time `bun:"read_at,nullzero" json:"read_at,omitempty,omitzero"`
 	ArchivedAt               time.Time `bun:"archived_at,nullzero" json:"archived_at,omitempty,omitzero"`
+	FollowUpAt               time.Time `bun:"follow_up_at,nullzero" json:"follow_up_at,omitempty,omitzero"`
 	MessagingWindowExpiresAt time.Time `bun:"messaging_window_expires_at,nullzero" json:"messaging_window_expires_at,omitempty,omitzero"`
 	CreatedAt                time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
 	UpdatedAt                time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"updated_at"`
@@ -125,7 +132,7 @@ type DirectMessage struct {
 	AttachmentsJSON   string    `bun:"attachments_json,notnull,default:'[]'" json:"attachments_json"`
 	SendStatus        string    `bun:"send_status,notnull,default:'received'" json:"send_status"`
 	ErrorMessage      string    `bun:"error_message,notnull,default:''" json:"error_message"`
-	RemoteCreatedAt   time.Time `bun:"remote_created_at,nullzero" json:"remote_created_at"`
+	RemoteCreatedAt   time.Time `bun:"remote_created_at,nullzero" json:"remote_created_at,omitempty,omitzero" doc:"When the network says it was sent. Absent until the network confirms it."`
 	CreatedAt         time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
 	UpdatedAt         time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"updated_at"`
 }
@@ -205,6 +212,7 @@ type UserNotification struct {
 	ReadAt      time.Time            `bun:"read_at,nullzero" json:"read_at,omitempty,omitzero"`
 	CreatedAt   time.Time            `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
 	Actions     []NotificationAction `bun:"-" json:"actions,omitempty"`
+	Subject     *NotificationSubject `bun:"-" json:"subject,omitempty"`
 }
 
 // NotificationAction is a safe in-app action. Only local application paths are

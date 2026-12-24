@@ -639,14 +639,16 @@
 			<Button href="/video-editor/new?preset=quick-trim" variant="outline">
 				{m.video_editor_quick_trim_title()}
 			</Button>
-			<Button onclick={() => openNewVideo(null)}>
+			<Button variant="outline" onclick={() => openNewVideo(null)}>
 				<ThemeIcon role="add" class="size-4" />
 				{m.common_new_video()}
 			</Button>
 		{/snippet}
 
 		<section aria-label={m.video_editor_format()} class="mb-8">
-			<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+			<div
+				class="-mx-4 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 py-1 *:w-60 *:shrink-0 *:snap-start sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 sm:py-0 sm:*:w-auto lg:grid-cols-5"
+			>
 				{#each PROJECT_PRESETS as preset (preset.id)}
 					<EditorFormatButton
 						label={projectPresetName(preset.id)}

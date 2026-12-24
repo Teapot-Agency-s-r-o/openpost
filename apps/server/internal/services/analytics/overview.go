@@ -55,6 +55,7 @@ type DailyBreakdownItem struct {
 	Platform      string `json:"platform"`
 	PublicationID string `json:"publication_id,omitempty"`
 	Value         int64  `json:"value"`
+	Since         string `json:"since,omitempty" doc:"Date of the reading this change starts from, when days without a reading lie between"`
 }
 
 type DailyBreakdownPoint struct {
@@ -89,6 +90,10 @@ type AccountOverview struct {
 	LastSyncedAt         time.Time                                   `json:"last_synced_at,omitempty"`
 	NextSyncAt           time.Time                                   `json:"next_sync_at,omitempty"`
 	Stale                bool                                        `json:"stale"`
+
+	// followerBaseline is the reading just before the range. Without one, the
+	// range's first reading has no known change.
+	followerBaseline *SeriesPoint
 }
 
 type ContentReference struct {
@@ -107,6 +112,7 @@ type ContentMeasurement struct {
 type ContentOverview struct {
 	Freshness          *contentfreshness.ContentFreshness          `json:"freshness,omitempty"`
 	Visibility         *ContentVisibility                          `json:"visibility,omitempty"`
+	Usual              *UsualResult                                `json:"usual,omitempty" doc:"Median result of the same account's other recent posts. Set on highlights and on one post's results."`
 	Reference          ContentReference                            `json:"reference"`
 	PublicationID      string                                      `json:"publication_id,omitempty"`
 	RenditionID        string                                      `json:"rendition_id,omitempty"`
@@ -162,6 +168,9 @@ type Overview struct {
 	Accounts            []AccountOverview     `json:"accounts"`
 	FollowerSeries      []SeriesPoint         `json:"follower_series"`
 	Trends              TrendSeries           `json:"trends"`
+	PeriodTotals        PeriodTotals          `json:"period_totals"`
+	Posts               []TimelinePost        `json:"posts"`
+	PostingTimes        PostingTimes          `json:"posting_times"`
 	Publications        []PublicationOverview `json:"publications"`
 	Content             []ContentOverview     `json:"content"`
 	// ContentMetricKeys covers the complete filtered population, independent of pagination.
@@ -219,18 +228,26 @@ func contentForAggregation(allContent []ContentOverview) []ContentOverview {
 	return comparableContent
 }
 
+// overviewMoment is now, or the moment the first page was read at.
+func (s *Service) overviewMoment(workspaceID string, options OverviewOptions, days int) (time.Time, error) {
+	if options.Cursor == "" {
+		return s.now(), nil
+	}
+	cursor, err := s.decodeSignedOverviewCursor(workspaceID, options, days)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return cursor.RangeEnd.UTC(), nil
+}
+
 func (s *Service) OverviewWithOptions(ctx context.Context, workspaceID string, days int, options OverviewOptions) (Overview, error) {
 	options = normalizeOverviewOptions(options)
 	if err := s.admitOverviewRead(ctx, workspaceID, days, options); err != nil {
 		return Overview{}, err
 	}
-	now := s.now()
-	if options.Cursor != "" {
-		cursor, err := s.decodeSignedOverviewCursor(workspaceID, options, days)
-		if err != nil {
-			return Overview{}, err
-		}
-		now = cursor.RangeEnd.UTC()
+	now, err := s.overviewMoment(workspaceID, options, days)
+	if err != nil {
+		return Overview{}, err
 	}
 	location, err := s.workspaceLocation(ctx, workspaceID)
 	if err != nil {
@@ -267,12 +284,12 @@ func (s *Service) OverviewWithOptions(ctx context.Context, workspaceID string, d
 		return Overview{}, err
 	}
 	result.LastSyncedAt = lastSyncedAt
-	history, err := s.loadFollowerHistory(ctx, workspaceID, start, end, location)
+	followers, err := s.loadFollowerPeriods(ctx, workspaceID, start, end, location)
 	if err != nil {
 		return Overview{}, err
 	}
 
-	result.Accounts = s.buildAccountOverviews(activeAccounts, stateByID, history)
+	result.Accounts = s.buildAccountOverviews(activeAccounts, stateByID, followers.current, followerBaselines(followers.earlier, start, location))
 	selectedAccounts := filterOverviewAccounts(result.Accounts, options.AccountIDs)
 	// YouTube API Services policies III.E.2 and III.E.4(h) restrict aggregation
 	// and derived metrics. Preserve provider values on their source rows only.
@@ -283,7 +300,16 @@ func (s *Service) OverviewWithOptions(ctx context.Context, workspaceID string, d
 	if err != nil {
 		return Overview{}, err
 	}
+	result.PeriodTotals, err = s.loadPeriodTotals(ctx, workspaceID, start, end, options.AccountIDs, location, result.Trends)
+	if err != nil {
+		return Overview{}, err
+	}
+	result.PeriodTotals.Followers = followerPeriodTotal(comparableAccounts, followers.earlier, followers.previousStart, location)
 	allContent, err := s.loadManagedContent(ctx, workspaceID, start, end, options.AccountIDs, accountByID, now)
+	if err != nil {
+		return Overview{}, err
+	}
+	result.Posts, err = s.loadTimelinePosts(ctx, workspaceID, allContent, result.Trends)
 	if err != nil {
 		return Overview{}, err
 	}
@@ -300,6 +326,12 @@ func (s *Service) OverviewWithOptions(ctx context.Context, workspaceID string, d
 	// Account recovery notices use sync status, including YouTube connection failures.
 	result.Takeaways = buildTakeaways(insightContent, selectedAccounts)
 	result.Highlights = buildHighlights(comparableContent, options.Sort)
+	usualPopulation, err := s.loadUsualPopulation(ctx, workspaceID, comparableContent, end, accountByID, now)
+	if err != nil {
+		return Overview{}, err
+	}
+	addUsualResults(result.Highlights, usualPopulation, options.Sort)
+	result.PostingTimes = buildPostingTimes(comparableContent, usualPopulation, options.Sort, location)
 	result.ContentMetricKeys = measuredContentMetrics(allContent)
 	result.ContentTotal = len(allContent)
 	result.PublicationTotal = uniquePublicationCount(allContent)
@@ -308,27 +340,44 @@ func (s *Service) OverviewWithOptions(ctx context.Context, workspaceID string, d
 	result.Summary.Followers = selectedFollowerSummary(comparableAccounts)
 	result.Summary.FollowerScope = "account_wide"
 
-	if options.Unpaged {
-		result.Content = allContent
-		result.Publications = buildPublicationOverviews(allContent)
-		return result, nil
+	page := overviewPage{workspaceID: workspaceID, days: days, options: options, now: now, all: allContent, comparable: comparableContent}
+	if err := s.addContentPage(ctx, page, &result); err != nil {
+		return Overview{}, err
 	}
-	populationRevision := overviewPopulationRevision(allContent)
-	offset, err := s.decodeOverviewOffset(workspaceID, options, days, len(allContent), populationRevision)
+	return result, nil
+}
+
+// overviewPage is what one page of an overview's posts is cut from.
+type overviewPage struct {
+	workspaceID     string
+	days            int
+	options         OverviewOptions
+	now             time.Time
+	all, comparable []ContentOverview
+}
+
+func (s *Service) addContentPage(ctx context.Context, page overviewPage, result *Overview) error {
+	if page.options.Unpaged {
+		result.Content = page.all
+		result.Publications = buildPublicationOverviews(page.all)
+		return nil
+	}
+	populationRevision := overviewPopulationRevision(page.all)
+	offset, err := s.decodeOverviewOffset(page.workspaceID, page.options, page.days, len(page.all), populationRevision)
 	if err != nil {
-		return Overview{}, err
+		return err
 	}
-	endIndex := min(offset+options.Limit, len(allContent))
-	result.Content = allContent[offset:endIndex]
-	if err := s.addFreshness(ctx, workspaceID, &result, now); err != nil {
-		return Overview{}, err
+	endIndex := min(offset+page.options.Limit, len(page.all))
+	result.Content = page.all[offset:endIndex]
+	if err := s.addFreshness(ctx, page.workspaceID, result, page.now); err != nil {
+		return err
 	}
 	result.Publications = buildPublicationOverviews(result.Content)
-	applyPublicationVisibility(result.Publications, comparableContent)
-	nextCursor := s.encodeOverviewNextCursor(workspaceID, offset, len(result.Content), len(allContent), options, days, populationRevision, now)
+	applyPublicationVisibility(result.Publications, page.comparable)
+	nextCursor := s.encodeOverviewNextCursor(page.workspaceID, offset, len(result.Content), len(page.all), page.options, page.days, populationRevision, page.now)
 	result.ContentNextCursor = nextCursor
 	result.PublicationNextCursor = nextCursor
-	return result, nil
+	return nil
 }
 
 func (s *Service) addFreshness(ctx context.Context, workspaceID string, result *Overview, now time.Time) error {
@@ -475,6 +524,7 @@ func (s *Service) buildAccountOverviews(
 	accounts []models.SocialAccount,
 	stateByID map[string]models.AnalyticsSyncState,
 	history map[string][]SeriesPoint,
+	baselines map[string]*SeriesPoint,
 ) []AccountOverview {
 	overviews := make([]AccountOverview, 0, len(accounts))
 	for _, account := range accounts {
@@ -482,7 +532,9 @@ func (s *Service) buildAccountOverviews(
 		if account.Platform == "youtube" {
 			overview.FollowerSeries = append(overview.FollowerSeries, history[account.ID]...)
 		} else {
-			overview.FollowerSeries, overview.FollowerDelta = followerSeriesDelta(history[account.ID])
+			overview.FollowerSeries = append(overview.FollowerSeries, history[account.ID]...)
+			overview.followerBaseline = baselines[account.ID]
+			overview.FollowerDelta = followerDelta(overview)
 		}
 		overviews = append(overviews, overview)
 	}
@@ -779,17 +831,6 @@ func combinedFollowerSeries(accounts []AccountOverview) []SeriesPoint {
 		}
 	}
 	return series
-}
-
-func followerSeriesDelta(points []SeriesPoint) ([]SeriesPoint, *int64) {
-	if points == nil {
-		points = []SeriesPoint{}
-	}
-	if len(points) < 2 {
-		return points, nil
-	}
-	delta := points[len(points)-1].Value - points[0].Value
-	return points, &delta
 }
 
 func decodeAnalyticsValues(raw string) platform.AnalyticsValues {

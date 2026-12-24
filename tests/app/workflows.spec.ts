@@ -33,7 +33,7 @@ test.describe("workflows", () => {
     });
     if (await close.isVisible()) {
       await close.click();
-      await expect(page.getByRole("dialog")).toBeHidden();
+      await expect(page.locator("[data-workflow-inspector]")).toHaveCount(0);
     }
     await page.getByRole("button", { name: "Add step", exact: true }).click();
     await page
@@ -54,7 +54,7 @@ test.describe("workflows", () => {
       `INSERT INTO social_accounts (id,workspace_id,slug,platform,account_id,account_username,access_token_encrypted,is_active) VALUES ('${accountID}','${workspace.id}','x-workflow-founder','x','${accountID}','workflow-founder','\\x00',true);`,
     );
     await page.reload();
-    const completedRun = page.getByRole("paragraph").filter({ hasText: /^Completed$/ });
+    const completedRun = page.getByRole("paragraph").filter({ hasText: /^Completed ·/ });
     await page.getByRole("button", { name: "New workflow", exact: true }).click();
     await page.getByLabel("Workflow name", { exact: true }).fill("Release announcement");
     await addStep(page, "Create draft");
@@ -98,18 +98,18 @@ test.describe("workflows", () => {
     await page.getByRole("button", { name: "Test data", exact: true }).click();
     await page.getByText("Live", { exact: true }).click();
     await page.getByRole("button", { name: "Run live", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: "Approve shown revision", exact: true }),
-    ).toBeVisible({ timeout: 30000 });
+    await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible({
+      timeout: 30000,
+    });
     // Step outputs repeat the text; the approval card must show the revision it approves.
     const approval = page.locator("section").filter({
-      has: page.getByRole("heading", { name: "Review post", exact: true }),
+      has: page.getByRole("button", { name: "Approve", exact: true }),
     });
     await expect(
       approval.getByText("Shipping version 2: Smaller daily tasks.", { exact: true }),
     ).toBeVisible();
     await expect(completedRun).toHaveCount(0);
-    await page.getByRole("button", { name: "Approve shown revision", exact: true }).click();
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(completedRun).toBeVisible({
       timeout: 30000,
     });
@@ -123,9 +123,12 @@ test.describe("workflows", () => {
       "Release announcement",
     );
     await page.getByRole("button", { name: "Publish workflow", exact: true }).click();
-    await page.getByRole("button", { name: "Pause new runs", exact: true }).click();
+    await page.getByRole("switch", { name: "Active", exact: true }).click();
     await page.getByRole("link", { name: "All workflows", exact: true }).click();
-    await page.getByRole("button", { name: "Delete: Release announcement", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Actions for Release announcement", exact: true })
+      .click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
     await expect(page.getByRole("link", { name: /Release announcement/ })).toHaveCount(0);
     await page.goto("/publications?tab=drafts");
@@ -310,6 +313,78 @@ test.describe("workflows", () => {
     await page.getByRole("button", { name: "Save connection", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Release API", exact: true })).toBeVisible();
     await expect(page.getByLabel("Personal access token", { exact: true })).toHaveCount(0);
+  });
+
+  test("a step opens in a workspace where values are dragged, tested and followed", async ({
+    page,
+  }) => {
+    const { token, workspace } = await openWorkflows(page);
+    const created = await page.request.post(`/api/v1/workflows?workspace_id=${workspace.id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        name: "Three panes",
+        description: "",
+        expected_revision: 0,
+        definition: {
+          schema: 1,
+          source: { kind: "manual" },
+          steps: [
+            {
+              id: "shape",
+              kind: "text",
+              name: "Trim it",
+              inputs: { text: { literal: "New: " }, operation: { literal: "trim" } },
+            },
+            { id: "pause", kind: "wait", name: "Cool off", inputs: { minutes: { literal: 5 } } },
+          ],
+        },
+      },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const workflow = await created.json();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`/workflows/${workflow.id}`);
+    const trim = page.getByRole("button", { name: /^Trim it / });
+    await trim.click();
+    const dialog = page.getByRole("dialog", { name: "Trim it", exact: true });
+    const input = dialog.getByRole("region", { name: "Input", exact: true });
+    const output = dialog.getByRole("region", { name: "Output", exact: true });
+    await expect(input).toBeVisible();
+    await expect(output).toBeVisible();
+    // The value lands where it is dropped, as a chip.
+    const text = dialog.getByLabel("Text", { exact: true });
+    await input
+      .locator('[data-variable="source.title"]')
+      .dragTo(text, { targetPosition: { x: 200, y: 20 } });
+    await expect(text.locator(".workflow-token")).toHaveText("Source: title");
+    await expect(dialog.getByText("New: A new release", { exact: true })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(output.getByText("New: A new release", { exact: true })).toBeVisible({
+      timeout: 30000,
+    });
+    await dialog.getByRole("button", { name: "Next step: Cool off", exact: true }).click();
+    const wait = page.getByRole("dialog", { name: "Cool off", exact: true });
+    await expect(
+      wait
+        .getByRole("region", { name: "Input", exact: true })
+        .getByText("New: A new release", { exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(trim).toBeFocused();
+    // On a phone it is one pane at a time.
+    await page.setViewportSize({ width: 390, height: 780 });
+    await page.keyboard.press("Enter");
+    await expect(text).toBeVisible();
+    await expect(input).toBeHidden();
+    await dialog.getByRole("button", { name: "Input", exact: true }).click();
+    await expect(input).toBeVisible();
+    await expect(text).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(trim).toBeFocused();
   });
 
   test("canvas shortcuts undo and redo without stealing text history", async ({ page }) => {

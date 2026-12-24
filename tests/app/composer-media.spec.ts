@@ -14,6 +14,8 @@ import { readFile } from "node:fs/promises";
 import { type components } from "@openpost/api-contract";
 
 test.describe("account media", () => {
+  test.use({ serviceWorkers: "block" });
+
   test("TikTok via Zernio explains the media requirement before showing audience and consent", async ({
     page,
     request,
@@ -33,11 +35,11 @@ test.describe("account media", () => {
     await authenticatePage(page, auth.token);
     await page.goto("/");
     await page.getByTestId("composer-account-control").click();
-    await page.getByRole("checkbox", { name: /studio, TikTok via Zernio/ }).check();
+    await page.getByRole("checkbox", { name: /studio, TikTok/ }).check();
     await page.keyboard.press("Escape");
     await page.locator(`#composer-destination-${id}`).click();
     await openComposerPlatformSettings(page);
-    const settings = page.getByRole("dialog", { name: "TikTok via Zernio settings" });
+    const settings = page.getByRole("dialog", { name: "TikTok settings" });
     await expect(settings).toContainText("Needs media");
     await settings.getByRole("button", { name: "Add media" }).click();
     await page
@@ -47,10 +49,18 @@ test.describe("account media", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await openComposerPlatformSettings(page);
     // The fixture has no Zernio credential. A failed lookup must not expose
-    // the catalogue's audiences. Simulate a public-only creator on retry.
+    // the catalogue's audiences. Simulate a public-only creator on retry, and only then: the
+    // composer also refreshes capabilities on its own shortly after new media arrives.
     await expect(settings).toContainText("Couldn’t load TikTok audiences.");
     await expect(settings.getByRole("button", { name: "Who can view this post" })).toHaveCount(0);
+    await page.evaluate(() =>
+      document.addEventListener("click", () => (document.body.dataset.retried = "true"), {
+        capture: true,
+        once: true,
+      }),
+    );
     await page.route("**/api/v1/capabilities/resolve", async (route) => {
+      if (!(await page.evaluate(() => document.body.dataset.retried))) return route.continue();
       const response = await route.fetch();
       const data: components["schemas"]["ResolveCapabilitiesOutputBody"] = await response.json();
       const account = data.accounts?.find((item) => item.account_id === id);
@@ -445,7 +455,7 @@ test.describe("alt text failure", () => {
     await expect(
       page
         .getByTestId("composer-variant-toolbar")
-        .getByRole("button", { name: /^(Variant options|Platform settings)$/ }),
+        .getByRole("button", { name: "Platform settings", exact: true }),
     ).toBeEnabled();
 
     const tile = page

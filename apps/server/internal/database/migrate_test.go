@@ -21,9 +21,10 @@ import (
 // scratchpad_items, scratchpad_media and scratchpad_references (0083), plus four
 // management tables (0084), four analytics tables and the totals view (0085),
 // decision_ai_calls (0090), two comment triage tables (0091),
-// content_freshness_assessments (0092), account_connection_links (0095), and
+// content_freshness_assessments (0092), account_connection_links (0095), review_links and
+// review_link_events (0102), person_notes (0104), link_site_icons (0105), and
 // Teapot's publication_messages (0900).
-const v8Tables = 233
+const v8Tables = 237
 
 func appliedSchemaVersions(t *testing.T, db *bun.DB) []int64 {
 	t.Helper()

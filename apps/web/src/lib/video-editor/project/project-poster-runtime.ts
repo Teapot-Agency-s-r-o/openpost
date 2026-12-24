@@ -21,6 +21,7 @@ const service = createProjectPosterService({
 		// SAFETY: the editor only requests posters for complete projects.
 		const renderer = new TimelineFrameRenderer(source as Project, size);
 		try {
+			renderer.expectUntil(frame);
 			await renderer.render(frame);
 			return await renderer.canvas.convertToBlob({
 				type: 'image/jpeg',
@@ -46,11 +47,16 @@ const service = createProjectPosterService({
 		}
 	},
 	defer(task, delayMs) {
-		if (delayMs === undefined && 'requestIdleCallback' in window) {
-			requestIdleCallback(task, { timeout: 5000 });
-		} else {
-			setTimeout(task, delayMs ?? 1000);
-		}
+		// Wait briefly before scheduling idle poster work so opening a project
+		// or immediate scrolling/editing stays responsive.
+		const waitMs = delayMs ?? 3000;
+		setTimeout(() => {
+			if (delayMs === undefined && 'requestIdleCallback' in window) {
+				requestIdleCallback(task, { timeout: 5000 });
+			} else {
+				task();
+			}
+		}, waitMs);
 	}
 });
 

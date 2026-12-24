@@ -13,6 +13,8 @@
 	import PlanDraftDialog from '#lib/calendar/plan-draft-dialog.svelte';
 	import type { PlannableDraft } from '#lib/calendar/draft-plan.ts';
 	import { moveNotes } from './client.ts';
+	import { formatDate } from '#lib/relative-time.ts';
+	import SectionLoading from '#lib/components/section-loading.svelte';
 
 	let {
 		collection,
@@ -35,16 +37,33 @@
 	let draft = $state<PlannableDraft | null>(null);
 	let dialogOpen = $state(false);
 	let suggestedDate = $state('');
+	// What still needs a date comes first; dated drafts follow in the order they are planned.
 	const choices = $derived([
 		...collection.planning
 			.filter((n) => !n.publication_id && !n.planned_date && !isInspiration(n))
-			.map((n) => ({ id: n.id, label: collection.title(n), revision: n.revision, post: null })),
-		...collection.allDrafts.map((post) => ({
-			id: post.id,
-			label: collection.publicationTitles.get(post.id) ?? m.common_untitled_post(),
-			revision: post.revision,
-			post
-		}))
+			.map((n) => ({
+				id: n.id,
+				label: collection.title(n),
+				revision: n.revision,
+				post: null,
+				at: '',
+				day: ''
+			})),
+		...collection.allDrafts
+			.map((post) => {
+				const idea = collection.planning.find((n) => n.publication_id === post.id)?.planned_date;
+				const at = post.scheduled_at ?? idea ?? '';
+				return {
+					id: post.id,
+					label: collection.publicationTitles.get(post.id) ?? m.common_untitled_post(),
+					revision: post.revision,
+					post,
+					at,
+					// An idea's date is a day without a time zone.
+					day: at && formatDate(at, post.scheduled_at ? timeZone : 'UTC')
+				};
+			})
+			.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0))
 	]);
 	function choose(item: (typeof choices)[number]) {
 		const { post } = item;
@@ -65,6 +84,7 @@
 		open = false;
 		dialogOpen = true;
 	}
+	const undatedCount = $derived(choices.filter((c) => !c.at).length);
 	let selected = $state<(typeof choices)[number]>();
 	function reset() {
 		search = '';
@@ -80,7 +100,7 @@
 			const { id, revision } = selected;
 			await moveNotes(workspaceId, [{ id, expected_revision: revision, planned_date: date }]);
 			open = false;
-			showToast(m.scratchpad_single_plan({ date: date }), 'success');
+			showToast(m.scratchpad_single_plan({ date: formatDate(date, 'UTC') }), 'success');
 		} catch (cause) {
 			error = toUserMessage(cause, m.scratchpad_failed());
 		} finally {
@@ -99,8 +119,8 @@
 		{#snippet child({ props })}
 			<Button {...props} variant="ghost" size="sm" disabled={busy}>
 				<ThemeIcon role="file" class="size-4" />{m.scratchpad_undated()}
-				{#if choices.length}<span class="text-xs text-muted-foreground tabular-nums"
-						>{choices.length}</span
+				{#if undatedCount}<span class="text-xs text-muted-foreground tabular-nums"
+						>{undatedCount}</span
 					>{/if}
 			</Button>
 		{/snippet}
@@ -108,8 +128,8 @@
 	<Popover.Content align="end" class="grid w-80 max-w-[calc(100vw-2rem)] gap-3 p-3">
 		<div class="flex items-center justify-between gap-2">
 			<strong class="text-sm">{m.scratchpad_undated()}</strong>
-			<Button variant="ghost" size="sm" href={resolveAppPath('/ideate')}
-				>{m.scratchpad_calendar_create()}</Button
+			<Button variant="ghost" size="sm" href={resolveAppPath('/ideas')}
+				>{m.scratchpad_open_ideas()}</Button
 			>
 		</div>
 		{#if error}<InlineNotice tone="error" message={error} />{/if}
@@ -134,7 +154,7 @@
 					>{m.common_plan()}</Button
 				>
 			</div>
-		{:else if collection.pending}<p class="text-sm">{m.common_loading()}</p>
+		{:else if collection.pending}<SectionLoading rows={3} height="h-9" />
 		{:else if choices.length}
 			<p class="text-sm text-muted-foreground">{m.scratchpad_tentative_help()}</p>
 			<Input
@@ -157,7 +177,10 @@
 							dir="auto"
 							class="truncate">{item.label}</span
 						>
-						{#if item.post}<span class="ms-auto text-xs text-muted-foreground"
+						{#if item.day}<time
+								datetime={item.at}
+								class="ms-auto shrink-0 text-xs text-muted-foreground tabular-nums">{item.day}</time
+							>{:else if item.post}<span class="ms-auto shrink-0 text-xs text-muted-foreground"
 								>{m.activity_status_draft()}</span
 							>{/if}
 					</Button>

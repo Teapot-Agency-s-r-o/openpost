@@ -6,7 +6,7 @@
 	import { composerPreferences } from '#lib/stores/composer-preferences.svelte.ts';
 	import { Button } from '@openpost/ui/components/button';
 	import { Tabs, TabsList, TabsTrigger } from '@openpost/ui/components/tabs';
-	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
+	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	import { destinationPlatformName } from './account-presentation';
 	import type { SocialAccount } from '#lib/api/client.ts';
@@ -34,24 +34,7 @@
 		const account = accounts.find((account) => account.id === activeAccountId);
 		return account ? isCustomFor(account) : false;
 	});
-	// Two accounts with the same handle are told apart by their network.
-	const tabLabels = $derived.by(() => {
-		const counts = new Map<string, number>();
-		for (const account of accounts) {
-			const label = accountLabel(account);
-			counts.set(label, (counts.get(label) ?? 0) + 1);
-		}
-		return new Map(
-			accounts.map((account) => {
-				const label = accountLabel(account);
-				// SocialAccountIdentity always renders YouTube attribution beside the name.
-				const showNetwork =
-					account.platform !== 'youtube' &&
-					((counts.get(label) ?? 0) > 1 || account.publishing_backend === 'zernio');
-				return [account.id, showNetwork ? `${label} · ${destinationPlatformName(account)}` : label];
-			})
-		);
-	});
+	const compact = $derived(composerPreferences.compactDestinationTabs);
 	const fadeMask = $derived.by(() => {
 		if (!overflowStart && !overflowEnd) return undefined;
 		const [left, right] = rightToLeft ? [overflowEnd, overflowStart] : [overflowStart, overflowEnd];
@@ -86,6 +69,20 @@
 		observer.observe(node);
 		return () => observer.disconnect();
 	}
+
+	// Names and marks change how far the row reaches without resizing it.
+	const drawnTabs = $derived(
+		accounts
+			.map((account) =>
+				[accountLabel(account), isCustomFor(account), issuesFor(account).length > 0].join()
+			)
+			.join('|')
+	);
+	$effect(() => {
+		void drawnTabs;
+		void compact;
+		void tick().then(measureOverflow);
+	});
 
 	$effect(() => {
 		const accountId = activeAccountId;
@@ -139,9 +136,7 @@
 			{#each accounts as account (account.id)}
 				{@const issues = issuesFor(account)}
 				{@const custom = isCustomFor(account)}
-				{@const label = tabLabels.get(account.id) ?? accountLabel(account)}
-				{@const compact = composerPreferences.compactDestinationTabs}
-				<!-- Only what the tab cannot show: the account behind a compact avatar, and problems to fix. -->
+				<!-- Only what the tab cannot show: the account behind a compact avatar, problems to fix, and what the customized dot means. -->
 				<Tip
 					label={compact
 						? `${accountLabel(account)} · ${destinationPlatformName(account)}`
@@ -149,15 +144,26 @@
 							? m.compose_destination_issue_count_one()
 							: issues.length > 1
 								? m.common_issues({ count: issues.length })
-								: ''}
-					hint={issues.join(' ')}
+								: custom
+									? m.tip_custom_destination()
+									: ''}
+					hint={issues.length > 0
+						? issues.join(' ')
+						: custom
+							? compact
+								? `${m.tip_custom_destination()}. ${m.tip_custom_destination_hint()}`
+								: m.tip_custom_destination_hint()
+							: ''}
 				>
 					{#snippet trigger(tipProps)}
 						<TabsTrigger
 							{...tipProps}
 							id="composer-destination-{account.id}"
 							value={account.id}
-							class={compact ? 'flex-none gap-1 px-1.5' : 'max-w-full flex-none gap-1.5 px-3'}
+							class={[
+								'max-w-full flex-none gap-1.5 [@media(pointer:coarse)]:min-w-11',
+								compact ? 'px-2' : 'px-3'
+							]}
 							aria-label={[
 								// The network follows as its own part, so the visible disambiguation is not repeated.
 								accountLabel(account),
@@ -182,12 +188,11 @@
 							{:else}
 								<SocialAccountIdentity
 									class="max-w-52"
-									name={label}
+									name={accountLabel(account)}
 									platform={account.platform}
 									platformLabel={destinationPlatformName(account)}
 									avatarUrl={account.account_avatar_url}
 									size="sm"
-									compactOnMobile
 									showPlatform={false}
 								/>
 							{/if}
@@ -199,10 +204,7 @@
 								></span>
 							{/if}
 							{#if issues.length > 0}
-								<span
-									class="rounded-full bg-destructive/10 px-1.5 py-0.5 text-xs text-destructive"
-									aria-hidden="true">{issues.length}</span
-								>
+								<ProtectedIcon icon="warning" class="size-3.5 shrink-0 text-warning-foreground" />
 							{/if}
 						</TabsTrigger>
 					{/snippet}

@@ -31,6 +31,7 @@
 	import { cancelActivity, demoSession } from '#lib/video-editor/demo/session.svelte.ts';
 	import { timelineCommands } from '#lib/video-editor/commands/timeline-commands.ts';
 	import { cutCommands } from '#lib/video-editor/commands/cut-commands.ts';
+	import { assemblyCommands } from '#lib/video-editor/commands/assembly-commands.ts';
 	import { speechCommands } from '#lib/video-editor/commands/speech-commands.ts';
 	import { inspectorCommands } from '#lib/video-editor/commands/inspector-commands.ts';
 	import { keyframeCommands } from '#lib/video-editor/commands/keyframe-commands.ts';
@@ -65,12 +66,15 @@
 	import EditorInspectorPanel from '#lib/video-editor/components/shell/editor-inspector-panel.svelte';
 	import EditorMobileNav from '#lib/video-editor/components/shell/editor-mobile-nav.svelte';
 	import EditorDialogHost from '#lib/video-editor/components/shell/editor-dialog-host.svelte';
+	import EditorFileDrop from '#lib/video-editor/components/shell/editor-file-drop.svelte';
+	import StageStart from '#lib/video-editor/components/stage-start.svelte';
 	import PreviewPlayer from '#lib/video-editor/components/preview-player.svelte';
 	import TransportBar from '#lib/video-editor/components/transport-bar.svelte';
 	import TimelinePanel from '#lib/video-editor/components/timeline-panel.svelte';
 
 	const projectId = $derived(page.params.id ?? '');
 	const cloudStorage = $derived(page.url.searchParams.get('storage') === 'cloud');
+	const requestedWorkspace = $derived(page.url.searchParams.get('workspace'));
 	const displayedProject = $derived(
 		!editorSession.loading && !editorSession.loadError && editorSession.project?.id === projectId
 			? editorSession.project
@@ -185,6 +189,7 @@
 				...timelineCommands,
 				...demoCommands,
 				...cutCommands,
+				...assemblyCommands,
 				...speechCommands,
 				...inspectorCommands,
 				...keyframeCommands,
@@ -263,10 +268,12 @@
 		voiceoverRecorder.reconcileProject(projectId, shell.imports.projectAssetImporter);
 		const workspaceId = cloudStorage ? (workspaceCtx.currentWorkspace?.id ?? '') : '';
 		if (!projectId || (cloudStorage ? !workspaceId : gate.state !== 'ready')) return;
-		const requestedWorkspace = page.url.searchParams.get('workspace');
+		// Read the value, not the URL: closing a dialog on a phone replaces the URL object,
+		// and loading the project again would stop a running export.
+		const openEdit = requestedWorkspace === 'edit';
 		untrack(() => {
 			editorSelection.clear();
-			if (requestedWorkspace === 'edit') shell.changeWorkspace('edit');
+			if (openEdit) shell.changeWorkspace('edit');
 			void editorSession.load(projectId, workspaceId);
 		});
 		return () => {
@@ -372,7 +379,6 @@
 			[rightToLeft ? 'left' : 'right']: TOAST_GAP_PX
 		}}
 		visibleToasts={1}
-		richColors
 		closeButton
 	/>
 
@@ -508,7 +514,9 @@
 											showTransformControls={activeWorkspace !== 'color'}
 											ondeselect={() => editorSelection.clear()}
 											onedit={shell.scheduleAutosave}
-										/>
+										>
+											{#snippet start()}<StageStart />{/snippet}
+										</PreviewPlayer>
 									{/key}
 									{#if activeWorkspace === 'color'}
 										{#await import('#lib/video-editor/components/color-compare-overlay.svelte') then { default: ColorCompareOverlay }}
@@ -614,7 +622,7 @@
 								maximum={layout.timelinePanelMaximum}
 								defaultValue={layout.panelDefaults.timeline}
 								label={m.video_editor_resize_timeline()}
-								class="!top-0 [@media(pointer:coarse)]:!top-0"
+								class="!top-0 [@media(pointer:coarse)]:!top-0 [@media(pointer:coarse)]:!h-4 [@media(pointer:coarse)]:!w-24"
 								onresize={(value) => layout.resizeTimeline(value)}
 								oncommit={(value) => layout.persistTimeline(value)}
 							/>
@@ -647,6 +655,7 @@
 </div>
 
 <EditorDialogHost />
+{#if displayedProject}<EditorFileDrop />{/if}
 
 <style>
 	/* Phone sheets: panels float above the always-visible preview and timeline,

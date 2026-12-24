@@ -21,6 +21,8 @@
 					kind: 'schedule';
 					/** The quick action, kept in the menu: next queue slot or the chosen time. */
 					label: string;
+					/** The draft keeps a date it cannot be queued for yet. */
+					plannedLabel?: string;
 					busy: boolean;
 					enabled: boolean;
 					disabledReason: string;
@@ -44,6 +46,8 @@
 		shortcutHint?: string;
 		class?: string;
 		onSchedule: () => void;
+		/** The menu opened; load what its items open. */
+		onMenuOpen?: () => void;
 		onPublish: () => Promise<void>;
 		onDelete?: (event: MouseEvent) => void;
 	}
@@ -63,6 +67,7 @@
 		shortcutHint = '',
 		class: className = '',
 		onSchedule,
+		onMenuOpen,
 		onPublish,
 		onDelete
 	}: Props = $props();
@@ -77,6 +82,8 @@
 	class={cn(
 		'flex min-w-0 items-center justify-end gap-1.5 md:gap-2',
 		!editing && 'flex-wrap max-md:[&>*]:flex-1',
+		// The date takes its own line on a phone rather than losing its end.
+		editing && 'max-md:flex-wrap',
 		className
 	)}
 	data-testid={editing ? 'composer-edit-actions' : 'composer-action-controls'}
@@ -86,7 +93,7 @@
 			type="button"
 			variant="outline"
 			size="sm"
-			class="h-11 min-w-0 gap-1.5 px-3 md:h-8"
+			class="h-11 max-w-full min-w-0 shrink gap-1.5 px-3 md:h-8 max-md:grow"
 			disabled={busy || !canOpenSchedule}
 			onclick={onSchedule}
 			aria-label={scheduleLabel
@@ -98,8 +105,9 @@
 			<span class="truncate">{scheduleLabel || m.compose_schedule()}</span>
 		</Button>
 		<Button
+			variant="focal"
 			size="sm"
-			class="h-11 shrink-0 gap-1.5 px-3 md:h-8"
+			class="h-11 shrink-0 gap-1.5 px-3 md:h-8 max-md:grow"
 			onclick={primary.onSave}
 			disabled={busy || !primary.enabled}
 			data-testid="composer-save-changes"
@@ -116,7 +124,7 @@
 			type="button"
 			variant="outline"
 			size="sm"
-			class="min-h-11 max-md:px-2 max-md:text-xs max-md:leading-tight max-md:whitespace-normal md:min-h-8 [@media(pointer:coarse)]:min-h-11"
+			class="min-h-11 md:min-h-8 max-md:px-2 max-md:text-xs max-md:leading-tight max-md:whitespace-normal [@media(pointer:coarse)]:min-h-11"
 			disabled={busy || !canSaveDraft}
 			onclick={onSaveDraft}>{saveDraftLabel}</Button
 		>
@@ -127,8 +135,9 @@
 					<Button
 						{...tipProps}
 						type="button"
+						variant="focal"
 						size="sm"
-						class="min-h-11 max-md:flex-1 max-md:px-2 max-md:text-xs md:min-h-8 [@media(pointer:coarse)]:min-h-11"
+						class="min-h-11 md:min-h-8 max-md:flex-1 max-md:px-2 max-md:text-xs [@media(pointer:coarse)]:min-h-11"
 						disabled={busy || !canOpenSchedule}
 						onclick={onSchedule}
 						data-testid="composer-primary-delivery-action">{scheduleLabel}</Button
@@ -141,7 +150,7 @@
 </div>
 
 {#snippet deliveryMenu()}
-	<DropdownMenu.Root>
+	<DropdownMenu.Root onOpenChange={(opened) => opened && onMenuOpen?.()}>
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}
 				<Tooltip.Tip label={m.compose_other_ways_to_publish()}>
@@ -183,7 +192,15 @@
 				onSelect={onPublish}
 			>
 				<ThemeIcon role="send" class="size-4" />
-				{m.compose_publish_now()}
+				<span class="min-w-0">
+					{m.compose_publish_now()}
+					<!-- Menus explain a disabled row on hover, which touch does not have. -->
+					{#if !canPublish && publishDisabledReason}<span
+							aria-hidden="true"
+							class="hidden text-xs text-balance text-foreground pointer-coarse:block"
+							>{publishDisabledReason}</span
+						>{/if}
+				</span>
 			</DropdownMenu.Item>
 			{#if primary.kind === 'edit' && primary.onMoveToDrafts}
 				<DropdownMenu.Item onclick={primary.onMoveToDrafts} data-testid="composer-move-to-drafts">

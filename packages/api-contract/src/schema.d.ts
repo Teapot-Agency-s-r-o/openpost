@@ -1039,6 +1039,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/analytics/posts/{publication_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the stored results of one post
+         * @description Returns each published output's stored metrics beside its account's usual result. Never contacts a provider.
+         */
+        get: operations["get-post-results"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/analytics/refresh": {
         parameters: {
             query?: never;
@@ -1090,6 +1110,57 @@ export interface paths {
          * @description Checks the published variant for time-sensitive wording using AI. Reuses a current assessment. Does not verify offers or factual claims.
          */
         post: operations["check-analytics-freshness"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/analytics/week": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one week of a workspace */
+        get: operations["get-analytics-week"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/analytics/week/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Draw a week as a picture */
+        post: operations["preview-week-card"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/analytics/week/card/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save the picture of a week to Media */
+        post: operations["export-week-card"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3205,7 +3276,7 @@ export interface paths {
         put?: never;
         /**
          * Queue a user-approved feedback report
-         * @description Only the message and optional screenshot and diagnostics selected by the user are queued.
+         * @description Queues the message and the optional screenshot and diagnostics the user selected. When includes_sender is true in the feedback settings, the recipient also sees the sender's name, email and workspace.
          */
         post: operations["submit-feedback"];
         delete?: never;
@@ -4385,7 +4456,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark a conversation read or archived */
+        /** Mark a conversation read, archived or for follow-up */
         post: operations["set-conversation-state"];
         delete?: never;
         options?: never;
@@ -4699,6 +4770,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organizations/{id}/billing/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change an organization plan
+         * @description Moves the subscription to another plan or billing period and collects any payment due. Send the amount from the preview; the change is refused with `plan_change_amount_changed` when Paddle now asks for a different one.
+         */
+        post: operations["change-organization-plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{id}/billing/plan/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an organization plan change
+         * @description Returns what Paddle would charge or credit for moving to another plan or billing period. Nothing changes.
+         */
+        post: operations["preview-organization-plan-change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizations/{id}/billing/portal": {
         parameters: {
             query?: never;
@@ -4923,6 +5034,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/people/person": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read who wrote a comment, mention, review or message */
+        get: operations["get-person"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/people/regulars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the people who come back most */
+        get: operations["list-regulars"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/people/{person_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what a person wrote and what was answered */
+        get: operations["list-person-history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/people/{person_id}/note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Write, change or remove the note about a person */
+        put: operations["set-person-note"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/post-builder/generate": {
         parameters: {
             query?: never;
@@ -4943,7 +5122,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/post-builder/shorten": {
+    "/post-builder/rewrite": {
         parameters: {
             query?: never;
             header?: never;
@@ -4953,10 +5132,27 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Shorten post text to fit a character limit
-         * @description Returns lightly edited copy that fits the limit, or truncated copy when meaning cannot be kept. It does not save anything.
+         * Rewrite selected post text
+         * @description Returns up to three replacements for the selected text, in the Workspace's voice. Links, mentions and hashtags are kept, and nothing is saved.
          */
-        post: operations["shorten-post"];
+        post: operations["rewrite-post-text"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/post-builder/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check which writing help is available */
+        get: operations["get-post-builder-status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4992,6 +5188,23 @@ export interface paths {
         put?: never;
         /** Atomically delete a weekly posting time row */
         post: operations["batch-delete-posting-schedules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posting-schedules/free-times": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List posting times that no post holds yet */
+        get: operations["list-free-posting-times"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5393,7 +5606,7 @@ export interface paths {
         put?: never;
         /**
          * Discover current content opportunities
-         * @description Starts a background search for tailored idea cards with selectable angles and platform treatments and returns at once. Poll GET /publication-opportunities/discover/{id} until it is ready. It never drafts or publishes a post.
+         * @description Starts a background search for post ideas that fit the voice and platforms and returns at once. Poll GET /publication-opportunities/discover/{id} until it is ready. It never drafts or publishes a post.
          */
         post: operations["discover-publication-opportunities"];
         delete?: never;
@@ -5972,6 +6185,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/review-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List recent review links */
+        get: operations["list-review-links"];
+        put?: never;
+        /** Send posts for approval through a link */
+        post: operations["create-review-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/review-links/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve posts or ask for changes through a review link
+         * @description Requires a review link. Signed-in credentials are ignored, and the link grants nothing else.
+         */
+        post: operations["decide-review-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/review-links/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show the posts sent through a review link
+         * @description Requires a review link. Signed-in credentials are ignored, and the link grants nothing else.
+         */
+        post: operations["open-review-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/review-links/{id}/posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send new versions through an open review link */
+        post: operations["resend-review-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/review-links/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a review link */
+        post: operations["stop-review-link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scratchpad": {
         parameters: {
             query?: never;
@@ -6160,6 +6465,26 @@ export interface paths {
         };
         /** Get the editable recipe for a screenshot export */
         get: operations["get-screenshot-template-recipe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search a workspace
+         * @description Finds posts (with their thread parts and each network's own text), messages, notes, links, media and accounts in stored state. Returns what the caller may read directly: notes need edit access, and a review-only approver finds only the posts in their review scope.
+         */
+        get: operations["search-workspace"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6603,6 +6928,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read today and tomorrow, what needs attention, and the last seven days */
+        get: operations["get-today"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/user/preferences": {
         parameters: {
             query?: never;
@@ -7004,6 +7346,26 @@ export interface paths {
         put?: never;
         /** Set the Workspace default Voice Profile */
         post: operations["set-default-voice-profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/website-start/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a website for a starting brand, voice and first posts
+         * @description Streams newline-delimited JSON events as each finding is known, ending with one done or error event. Nothing is saved: keep a finding through the brand kit, Voice Profile and Publication operations.
+         */
+        post: operations["read-website"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7527,7 +7889,7 @@ export interface paths {
         };
         /**
          * Get workspace setup progress
-         * @description Projects role- and deployment-applicable setup progress from the Workspace, subscription, connected-destination, and Publication state without storing a separate onboarding step index.
+         * @description Projects role- and deployment-applicable setup progress from the Workspace, connected-destination, and Publication state without storing a separate onboarding step index.
          */
         get: operations["get-workspace-setup"];
         put?: never;
@@ -7610,6 +7972,23 @@ export interface paths {
          * @description Requires Workspace admin access. Verification checks the TXT record, the CNAME record and HTTPS. Disabling a domain stops its links immediately.
          */
         post: operations["manage-link-domain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/links/icons/{host}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the stored icon of a site your links point to */
+        get: operations["get-link-site-icon"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7861,6 +8240,7 @@ export interface components {
             generated_at: string;
             media: components["schemas"]["AccountExportMedia"][] | null;
             organizations: components["schemas"]["AccountExportOrganization"][] | null;
+            person_notes: components["schemas"]["AccountExportPersonNote"][] | null;
             posts: components["schemas"]["AccountExportPost"][] | null;
             publication_authorizations: components["schemas"]["AccountExportPublicationAuthorization"][] | null;
             publications: components["schemas"]["AccountExportPublication"][] | null;
@@ -7892,6 +8272,16 @@ export interface components {
             id: string;
             name: string;
             role: string;
+        };
+        AccountExportPersonNote: {
+            /** Format: date-time */
+            created_at: string;
+            note: string;
+            platform: string;
+            remote_id: string;
+            /** Format: date-time */
+            updated_at: string;
+            workspace_id: string;
         };
         AccountExportPost: {
             content: string;
@@ -8274,12 +8664,6 @@ export interface components {
             /** @enum {string} */
             unit: "count" | "milliseconds" | "basis_points";
         };
-        Angle: {
-            approach: string;
-            id: string;
-            label: string;
-            thesis: string;
-        };
         AngleOption: {
             approach: string;
             build_direction: components["schemas"]["DirectionInput"];
@@ -8291,6 +8675,12 @@ export interface components {
             media: components["schemas"]["MediaPlan"];
             objective: string;
             thesis: string;
+        };
+        Answer: {
+            /** Format: date-time */
+            at?: string;
+            /** @description Omitted when it was written on the network and never collected */
+            text?: string;
         };
         AppBootstrapOutputBody: {
             /**
@@ -8356,6 +8746,8 @@ export interface components {
             username: string;
         } | null;
         AppBootstrapWorkspaceSettings: {
+            /** @description Whether an approval through a review link counts when every post needs client review. Links are always available when it does not. */
+            allow_review_links: boolean;
             /** @description Whether members with the approver role are limited to posts sent to them for review plus scheduled and published posts */
             approver_review_only: boolean;
             avatar_url: string;
@@ -8877,10 +9269,22 @@ export interface components {
             access_restricted: boolean;
             /** @description Billing contact email from the latest Paddle customer snapshot, only for people who can manage billing */
             billing_contact_email?: string;
+            /**
+             * @description How often the plan is paid. Absent when the subscription's price is not in the catalogue
+             * @enum {string}
+             */
+            billing_period?: "monthly" | "annual";
             /** @description Whether the current user may manage organization billing */
             can_manage_billing: boolean;
             /** @description Whether the subscription cancels at period end */
             cancel_at_period_end: boolean;
+            /**
+             * @description Without a plan: the billing period that goes with chosen_plan_id
+             * @enum {string}
+             */
+            chosen_billing_period?: "monthly" | "annual";
+            /** @description Without a plan: the plan the current user last chose at checkout and did not pay for */
+            chosen_plan_id?: string;
             /** @description Current billing period end */
             current_period_end?: string;
             /** @description Entitlement limits from the local subscription snapshot */
@@ -9170,6 +9574,28 @@ export interface components {
             message: string;
             /** Format: int64 */
             revoked_sessions: number;
+        };
+        ChangePlanInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ChangePlanInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description Billing period
+             * @enum {string}
+             */
+            billing_period: "monthly" | "annual";
+            /** @description currency_code from the same preview */
+            expected_currency: string;
+            /** @description due_now from the preview the person confirmed */
+            expected_due_now: string;
+            /**
+             * @description Plan ID: founder (Solo), team, or agency
+             * @enum {string}
+             */
+            plan_id: "founder" | "team" | "agency";
         };
         ChangeVideoProjectTrashInputBody: {
             /**
@@ -9622,6 +10048,8 @@ export interface components {
             status: string;
             title: string;
             username: string;
+            /** @description Median result of the same account's other recent posts. Set on highlights and on one post's results. */
+            usual?: components["schemas"]["UsualResult"];
             visibility?: components["schemas"]["ContentVisibility"];
         };
         ContentReference: {
@@ -9660,9 +10088,11 @@ export interface components {
             counterpart_remote_id: string;
             /** Format: date-time */
             created_at: string;
+            /** Format: date-time */
+            follow_up_at?: string;
             id: string;
             /** Format: date-time */
-            last_message_at: string;
+            last_message_at?: string;
             last_message_preview: string;
             last_remote_message_id: string;
             /** Format: date-time */
@@ -10146,6 +10576,8 @@ export interface components {
             audience?: string;
             /** @description Content profile */
             content_profile: string;
+            /** @description Failed Publication this draft corrects. Renditions may only name destinations that refused it. When a corrected draft already exists for them, it is returned instead of a second one. */
+            corrects_publication_id?: string;
             /**
              * @description Starter preset; destination renditions own their formats
              * @enum {string}
@@ -10253,6 +10685,23 @@ export interface components {
             plan_id: string;
             /** @description Existing integrity-protected choice to validate against the supplied plan and period */
             purchase_choice_token?: string;
+        };
+        CreateReviewLinkInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/CreateReviewLinkInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description How long the link works
+             * @default 14
+             */
+            days: number;
+            note: string;
+            publications: components["schemas"]["PublicationReviewBatchItem"][] | null;
+            workspace_id: string;
         };
         CreateScratchpadDraftInputBody: {
             /**
@@ -10424,12 +10873,27 @@ export interface components {
             /** @description Shown once. Share in the URL fragment only. */
             token: string;
         };
+        CreatedReviewLinkBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/CreatedReviewLinkBody.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            /** @description Shown once. Share in the URL fragment only. */
+            token: string;
+        };
         DailyBreakdownItem: {
             account_id?: string;
             key: string;
             label: string;
             platform: string;
             publication_id?: string;
+            /** @description Date of the reading this change starts from, when days without a reading lie between */
+            since?: string;
             /** Format: int64 */
             value: number;
         };
@@ -10438,6 +10902,41 @@ export interface components {
             items: components["schemas"]["DailyBreakdownItem"][] | null;
             /** Format: int64 */
             value: number;
+        };
+        DayCount: {
+            /** @description One number per local day, oldest first */
+            daily: number[];
+            /**
+             * Format: int64
+             * @description The same span one week earlier. Omitted when there is nothing to compare with.
+             */
+            previous?: number;
+            /** Format: int64 */
+            value: number;
+        };
+        DecideReviewLinkInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/DecideReviewLinkInputBody.json
+             */
+            readonly $schema?: string;
+            /** @enum {string} */
+            decision: "approved" | "changes_requested";
+            feedback?: string;
+            items: components["schemas"]["ReviewLinkDecisionItem"][] | null;
+            /** @description Who is answering. Kept with the decision; never verified. */
+            name: string;
+            token: string;
+        };
+        DecideReviewLinkOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/DecideReviewLinkOutputBody.json
+             */
+            readonly $schema?: string;
+            results: components["schemas"]["ReviewLinkDecisionResult"][];
         };
         Decision: {
             advertisable: boolean;
@@ -10813,8 +11312,11 @@ export interface components {
             id: string;
             /** Format: date-time */
             provider_read_at?: string;
-            /** Format: date-time */
-            remote_created_at: string;
+            /**
+             * Format: date-time
+             * @description When the network says it was sent. Absent until the network confirms it.
+             */
+            remote_created_at?: string;
             remote_message_id: string;
             send_status: string;
             /** Format: date-time */
@@ -11223,6 +11725,9 @@ export interface components {
             readonly $schema?: string;
             item: components["schemas"]["EngagementItem"];
             parents: components["schemas"]["EngagementItem"][] | null;
+            replies: components["schemas"]["EngagementItem"][] | null;
+            /** @description The latest reply that was not sent, or that the network never confirmed. Only people who may reply see it. */
+            unresolved_reply?: components["schemas"]["UnresolvedReply"];
         };
         EngagementItem: {
             account_username?: string;
@@ -11265,6 +11770,7 @@ export interface components {
             provider_post_url?: string;
             publication_excerpt?: string;
             publication_id?: string;
+            publication_thumbnail_url?: string;
             publication_title?: string;
             /** Format: date-time */
             read_at?: string;
@@ -11400,6 +11906,47 @@ export interface components {
             server_name: string;
             /** @description Workspace ID */
             workspace_id: string;
+        };
+        ExportWeekCardInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ExportWeekCardInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Alt text saved with the image */
+            alt_text?: string;
+            /** @enum {string} */
+            appearance: "light" | "dark";
+            /** @description Any local day of the week, as YYYY-MM-DD. Defaults to the last whole week. */
+            date?: string;
+            /** @description Leave out the comparison with the week before */
+            hide_change?: boolean;
+            hide_followers?: boolean;
+            /** @description Leave out the OpenPost mark */
+            hide_mark?: boolean;
+            /** @description Leave out the Workspace name and logo */
+            hide_names?: boolean;
+            /** @description The words on the picture, in the reader's language */
+            labels: components["schemas"]["WeekCardLabels"];
+            /** @description BCP 47 locale of the numbers. Defaults to English. */
+            locale?: string;
+            /**
+             * @description 1:1, 4:5 or 16:9
+             * @enum {string}
+             */
+            shape: "square" | "portrait" | "landscape";
+            workspace_id: string;
+        };
+        ExportWeekCardOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ExportWeekCardOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description The picture in the Media library */
+            media_id: string;
         };
         ExternalApplicationResponse: {
             allowed_scopes: string;
@@ -11590,6 +12137,94 @@ export interface components {
             /** @description Workspace receiving the connected destination */
             workspace_id: string;
         };
+        Finding: {
+            avatar_url?: string;
+            /** @description The words around the match, in order */
+            excerpt: components["schemas"]["QuotedText"][];
+            id: string;
+            /** @enum {string} */
+            kind: "post" | "message" | "note" | "link" | "media" | "account";
+            link?: components["schemas"]["FindingLink"];
+            /** @description The picture or video to show */
+            media_id?: string;
+            /** @enum {string} */
+            media_type?: "image" | "video" | "audio" | "document";
+            message?: components["schemas"]["FindingMessage"];
+            /** @description Stored result of a published post. Omitted when nothing was measured. */
+            metric?: components["schemas"]["FindingMetric"];
+            /**
+             * Format: date-time
+             * @description When it went out, is planned to go out, arrived or was saved
+             */
+            occurred_at: string;
+            /**
+             * Format: int64
+             * @description The part of the thread, counted from 1
+             */
+            part?: number;
+            /**
+             * @description Where the match is: thread is a later part of a post and version is the text of one network
+             * @enum {string}
+             */
+            place: "text" | "title" | "thread" | "version" | "person" | "draft" | "source" | "address" | "tag" | "alt_text" | "name";
+            /** @description Networks of the post, or the network of the message or account */
+            platforms?: string[] | null;
+            /** @description Status of the post or link */
+            status?: string;
+            /** @description The post's first line, the person's name, the link's title or the file's name */
+            title: string;
+            /** @description The network whose own text matched */
+            version?: string;
+        };
+        FindingGroup: {
+            /** @enum {string} */
+            kind: "post" | "message" | "note" | "link" | "media" | "account";
+            /** @description More than 200 matched. The newest 200 were ranked. */
+            more: boolean;
+            results: components["schemas"]["Finding"][];
+            /**
+             * Format: int64
+             * @description Results of this kind, up to 200
+             */
+            total: number;
+        };
+        FindingLink: {
+            /**
+             * Format: int64
+             * @description Stored clicks in the last 30 days
+             */
+            clicks: number;
+            destination: string;
+            short_url: string;
+        };
+        FindingMessage: {
+            account_id: string;
+            /** @description The direct conversation */
+            conversation_id?: string;
+            handle?: string;
+            /** @description Written from a connected account */
+            own: boolean;
+            /** @enum {string} */
+            type: "comment" | "mention" | "review" | "direct";
+        };
+        FindingMetric: {
+            /** @enum {string} */
+            kind: "views" | "engagements";
+            /** Format: int64 */
+            value: number;
+        };
+        Findings: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/Findings.json
+             */
+            readonly $schema?: string;
+            /** @description Nothing holds these exact words, so the results hold words that start alike */
+            close: boolean;
+            /** @description One group for each kind with a result, best group first */
+            groups: components["schemas"]["FindingGroup"][];
+        };
         FinishPasskeyLoginInputBody: {
             /**
              * Format: uri
@@ -11661,6 +12296,20 @@ export interface components {
             id: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        FreePostingTime: {
+            /**
+             * Format: date-time
+             * @description The instant, in UTC
+             */
+            at: string;
+            /**
+             * Format: date
+             * @description Workspace-local day
+             */
+            date: string;
+            /** @description Workspace-local clock time (HH:MM) */
+            time: string;
         };
         GenerateMediaAltTextInputBody: {
             /**
@@ -11846,6 +12495,15 @@ export interface components {
             /** @description Publications and reusable assets using this media */
             usage: components["schemas"]["MediaUsageItem"][] | null;
         };
+        GetPostResultsOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/GetPostResultsOutputBody.json
+             */
+            readonly $schema?: string;
+            items: components["schemas"]["ContentOverview"][];
+        };
         GetPromptCategoriesOutputBody: {
             /**
              * Format: uri
@@ -11863,6 +12521,8 @@ export interface components {
              * @example https://example.com/api/v1/schemas/GetWorkspaceSettingsOutputBody.json
              */
             readonly $schema?: string;
+            /** @description Whether an approval through a review link counts when every post needs client review. Links are always available when it does not. */
+            allow_review_links: boolean;
             /** @description Whether members with the approver role are limited to posts sent to them for review plus scheduled and published posts */
             approver_review_only: boolean;
             avatar_url: string;
@@ -11931,6 +12591,17 @@ export interface components {
             readonly $schema?: string;
             /** @description Health status */
             status: string;
+        };
+        History: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/History.json
+             */
+            readonly $schema?: string;
+            /** @description Newest first */
+            items: components["schemas"]["Moment"][];
+            next_cursor?: string;
         };
         IdentityAuditEvent: {
             action: string;
@@ -13250,6 +13921,18 @@ export interface components {
             switch_at?: string;
             targets?: components["schemas"]["TrackedLinkTarget"][] | null;
         };
+        ListFreePostingTimesOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ListFreePostingTimesOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Free posting times, earliest first */
+            times: components["schemas"]["FreePostingTime"][] | null;
+            /** @description IANA time zone of the local days and times */
+            timezone: string;
+        };
         ListImageEditorDesignsOutputBody: {
             /**
              * Format: uri
@@ -13977,6 +14660,27 @@ export interface components {
             /** Format: int64 */
             value: number;
         };
+        Moment: {
+            answer?: components["schemas"]["Answer"];
+            /** Format: date-time */
+            at: string;
+            /** Format: int64 */
+            attachments?: number;
+            /** @description The direct conversation it belongs to */
+            conversation_id?: string;
+            /** @description Hidden on the network */
+            hidden?: boolean;
+            id: string;
+            /** @enum {string} */
+            kind: "comment" | "mention" | "review" | "message";
+            /** @description A direct message from this workspace */
+            own?: boolean;
+            post_id?: string;
+            post_title?: string;
+            /** Format: int64 */
+            stars?: number;
+            text: string;
+        };
         MultipartMediaUploadPlan: {
             /** @description API path that cancels the upload and releases its storage */
             abort_url: string;
@@ -14037,6 +14741,21 @@ export interface components {
             /** @enum {string} */
             provider: "bluesky" | "mastodon" | "linkedin";
         };
+        NetworkGrowth: {
+            /**
+             * Format: int64
+             * @description Followers at the end of the span
+             */
+            followers: number;
+            /** Format: int64 */
+            gained: number;
+            platform: string;
+            /**
+             * Format: int64
+             * @description The gain over the same span one week earlier. Omitted when it was not measured.
+             */
+            previous?: number;
+        };
         NextAvailableSlotOutputBody: {
             /**
              * Format: uri
@@ -14051,6 +14770,18 @@ export interface components {
             /** @description The suggested time in ISO 8601 format */
             slot_time: string;
         };
+        Note: {
+            /**
+             * Format: int64
+             * @description Send it back as expected_revision to change the note
+             */
+            revision: number;
+            text: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Who wrote it last. Omitted when they left. */
+            updated_by?: string;
+        };
         NoticeLink: {
             label: string;
             url: string;
@@ -14061,6 +14792,15 @@ export interface components {
             label: string;
             operation?: string;
             target_id?: string;
+        };
+        NotificationDestination: {
+            account?: string;
+            /** @description What fixes it, such as retry, edit or reconnect */
+            action?: string;
+            platform: string;
+            reason?: string;
+            /** @enum {string} */
+            status: "published" | "failed";
         };
         NotificationPage: {
             /**
@@ -14073,6 +14813,24 @@ export interface components {
             next_cursor?: string;
             /** Format: int64 */
             unread_count: number;
+        };
+        NotificationSubject: {
+            /** @description Username of the connected account */
+            account?: string;
+            destinations?: components["schemas"]["NotificationDestination"][] | null;
+            /** @description The first words the person, or for a failed message the sender, wrote */
+            excerpt?: string;
+            /** @description comment, mention, review or message */
+            kind?: string;
+            person?: string;
+            person_avatar_url?: string;
+            platform?: string;
+            post_id?: string;
+            /** @description The post's first attachment */
+            post_media_id?: string;
+            post_status?: string;
+            /** @description The first words of the post */
+            post_text?: string;
         };
         OIDCAuthenticatedStartInputBody: {
             /**
@@ -14300,10 +15058,8 @@ export interface components {
             reauth_grant: string;
         };
         Opportunity: {
-            angles: components["schemas"]["Angle"][] | null;
             hook: string;
             id: string;
-            platform_treatments: components["schemas"]["PlatformTreatment"][] | null;
             signal_date: string;
             title: string;
             why_it_fits: string;
@@ -14536,6 +15292,9 @@ export interface components {
             /** Format: date-time */
             last_synced_at?: string;
             performance: components["schemas"]["AccountPerformance"][] | null;
+            period_totals: components["schemas"]["PeriodTotals"];
+            posting_times: components["schemas"]["PostingTimes"];
+            posts: components["schemas"]["TimelinePost"][] | null;
             publication_next_cursor?: string;
             /** Format: int64 */
             publication_total: number;
@@ -14617,6 +15376,133 @@ export interface components {
             /** @description Pending transfer when one exists */
             transfer?: components["schemas"]["OwnershipTransferResponse"];
         };
+        PeriodTotal: {
+            /** Format: int64 */
+            previous?: number;
+            /** Format: int64 */
+            value: number;
+        };
+        PeriodTotals: {
+            engagement: components["schemas"]["PeriodTotal"];
+            /** @description Net follower change. Omitted when no account has two readings to compare. */
+            followers?: components["schemas"]["PeriodTotal"];
+            visibility: components["schemas"]["PeriodTotal"];
+        };
+        Person: {
+            avatar_url?: string;
+            /** Format: int64 */
+            comments: number;
+            /**
+             * Format: date-time
+             * @description The oldest activity counted here
+             */
+            first_at?: string;
+            /** @description They wrote for the first time, on an account that was already collecting two weeks earlier */
+            first_time?: boolean;
+            handle?: string;
+            /** @description Identifies one identity on one network in this workspace */
+            id: string;
+            /**
+             * Format: date-time
+             * @description The last answer from this workspace. Omitted when none is known.
+             */
+            last_answered_at?: string;
+            /** Format: date-time */
+            last_at?: string;
+            /** Format: int64 */
+            mentions: number;
+            /**
+             * Format: int64
+             * @description Direct messages they sent. Omitted while older ones may still be on the network.
+             */
+            messages?: number;
+            /** @description The name on their latest activity */
+            name: string;
+            note?: components["schemas"]["Note"];
+            platform: string;
+            /** Format: int64 */
+            reviews: number;
+        };
+        PersonFound: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/PersonFound.json
+             */
+            readonly $schema?: string;
+            /** @description Omitted when nothing can be said about who this is, such as an anonymous review or a network whose comments expire */
+            person?: components["schemas"]["Person"];
+        };
+        PersonNote: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/PersonNote.json
+             */
+            readonly $schema?: string;
+            note?: components["schemas"]["Note"];
+        };
+        PlanChangeResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/PlanChangeResponse.json
+             */
+            readonly $schema?: string;
+            /** @description Credit the customer already had that is taken off due_now, in the lowest unit */
+            balance_used: string;
+            /**
+             * @description Billing period after the change
+             * @enum {string}
+             */
+            billing_period: "monthly" | "annual";
+            /** @description Credit kept for later payments, in the lowest unit */
+            credit_to_balance: string;
+            /** @description ISO 4217 currency of every amount */
+            currency_code: string;
+            /** @description Charged when the change is made, in the currency's lowest unit. 0 when nothing is due */
+            due_now: string;
+            /**
+             * @description When the first payment for the new plan is taken
+             * @enum {string}
+             */
+            effective: "now" | "after_trial";
+            /** @description When the next payment is taken */
+            next_billed_at?: string;
+            /** @description Charged on next_billed_at, in the lowest unit */
+            next_total: string;
+            /**
+             * @description Plan after the change
+             * @enum {string}
+             */
+            plan_id: "founder" | "team" | "agency";
+            /** @description Tax included in recurring_total, in the lowest unit */
+            recurring_tax: string;
+            /** @description Charged each billing period, in the lowest unit */
+            recurring_total: string;
+            /** @description Whether the free trial continues */
+            trialing: boolean;
+            /** @description Value of the unused time on the current plan, already taken off due_now, in the lowest unit */
+            unused_credit: string;
+        };
+        PlanChangeSelection: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/PlanChangeSelection.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description Billing period
+             * @enum {string}
+             */
+            billing_period: "monthly" | "annual";
+            /**
+             * @description Plan ID: founder (Solo), team, or agency
+             * @enum {string}
+             */
+            plan_id: "founder" | "team" | "agency";
+        };
         PlanScratchpadInputBody: {
             /**
              * Format: uri
@@ -14626,13 +15512,6 @@ export interface components {
             readonly $schema?: string;
             items: components["schemas"]["ScratchpadPlanChange"][] | null;
             workspace_id: string;
-        };
-        PlatformTreatment: {
-            format: string;
-            media: string;
-            objective: string;
-            platform: string;
-            rationale: string;
         };
         Policy: {
             /**
@@ -14698,6 +15577,16 @@ export interface components {
             status: string;
             token?: string;
         };
+        PostBuilderStatusOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/PostBuilderStatusOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Whether this server can rewrite selected text */
+            rewrite: boolean;
+        };
         PostImportOverviewResponse: {
             /**
              * Format: uri
@@ -14731,6 +15620,17 @@ export interface components {
         PostReference: {
             cid: string;
             uri: string;
+        };
+        PostingDay: {
+            /** Format: double */
+            of_usual: number;
+            /** Format: int64 */
+            posts: number;
+            /**
+             * Format: int64
+             * @description Workspace-local day, 0=Sunday to 6=Saturday
+             */
+            weekday: number;
         };
         PostingScheduleResponse: {
             /**
@@ -14779,6 +15679,49 @@ export interface components {
             utc_minute: number;
             /** @description Workspace ID */
             workspace_id: string;
+        };
+        PostingTime: {
+            /**
+             * Format: int64
+             * @description Workspace-local hour
+             */
+            hour: number;
+            /**
+             * Format: double
+             * @description Median of each post's result divided by what its account usually gets. 1 is the usual result.
+             */
+            of_usual: number;
+            /**
+             * Format: int64
+             * @description Comparable posts published in this hour
+             */
+            posts: number;
+            /**
+             * Format: int64
+             * @description Median result of those posts, adding each post's destinations together
+             */
+            typical: number;
+            /**
+             * Format: int64
+             * @description Workspace-local day, 0=Sunday to 6=Saturday
+             */
+            weekday: number;
+        };
+        PostingTimes: {
+            /** @description Weekdays with enough posts to compare, best first */
+            days: components["schemas"]["PostingDay"][] | null;
+            /**
+             * Format: int64
+             * @description Posts in the range that can be compared with their account's usual result
+             */
+            posts: number;
+            /**
+             * Format: int64
+             * @description Comparable posts needed before times are returned
+             */
+            required: number;
+            /** @description Hours with at least one comparable post. Empty when there are too few posts. */
+            times: components["schemas"]["PostingTime"][] | null;
         };
         Preference: {
             /**
@@ -15023,6 +15966,25 @@ export interface components {
              */
             readonly $schema?: string;
             images: components["schemas"]["TextCardPreviewImage"][] | null;
+        };
+        PreviewWeekCardOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/PreviewWeekCardOutputBody.json
+             */
+            readonly $schema?: string;
+            /** @description How the first fact compares with the week before */
+            change?: string;
+            /** @description Base64-encoded PNG at its publishing size. Exports hold the same pixels. */
+            data_base64: string;
+            /** @description What the picture says, largest first, such as: 1,204 post views */
+            facts: string[];
+            /** Format: int64 */
+            height: number;
+            mime_type: string;
+            /** Format: int64 */
+            width: number;
         };
         Profile: {
             description: string;
@@ -15412,6 +16374,8 @@ export interface components {
             app_version: string;
             diagnostic_categories: string[] | null;
             enabled: boolean;
+            /** @description Whether the recipient sees the sender's name, email and workspace */
+            includes_sender: boolean;
             /** Format: int64 */
             max_message_characters: number;
             /** Format: int64 */
@@ -15523,6 +16487,15 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             workspace_id: string;
+        };
+        PublicationHeadlineMetric: {
+            /**
+             * @description Engagements stand in when no destination reports views
+             * @enum {string}
+             */
+            kind: "views" | "engagements";
+            /** Format: int64 */
+            value: number;
         };
         PublicationLifecycleActor: {
             /** @enum {string} */
@@ -15671,6 +16644,8 @@ export interface components {
             actual_run_at?: string;
             audience?: string;
             content_profile: string;
+            /** @description Failed Publication this one corrects. It can never send to a destination that Publication already reached. */
+            corrects_publication_id?: string;
             created_at: string;
             created_by: string;
             creation_preset: string;
@@ -15681,6 +16656,8 @@ export interface components {
             creation_source: "web" | "api" | "sdk" | "mcp" | "cli" | "autopost" | "unknown";
             failure_dismissed_at?: string;
             goal?: string;
+            /** @description Stored result of a published post, on signed-in list reads only. Omitted until a network reports a number. */
+            headline_metric?: components["schemas"]["PublicationHeadlineMetric"];
             id: string;
             intent: string;
             media: components["schemas"]["MediaSummary"][] | null;
@@ -15822,12 +16799,16 @@ export interface components {
             current: boolean;
             /** Format: date-time */
             decided_at?: string;
+            /** @description Name typed by the person who decided through a review link. Not verified. */
+            decided_by_name?: string;
             decision?: string;
             /** Format: int64 */
             epoch: number;
             feedback?: string;
             id: string;
             includes_schedule: boolean;
+            /** @description Review link this version was sent through, instead of to a named approver */
+            link_id?: string;
             note: string;
             publication_id: string;
             requested_by: string;
@@ -16094,6 +17075,23 @@ export interface components {
             /** Format: int64 */
             runway_days: number;
         };
+        QuotedText: {
+            /** @description These words answer the search */
+            match?: boolean;
+            text: string;
+        };
+        ReadWebsiteInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ReadWebsiteInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Public website address. https:// is added when missing */
+            url: string;
+            /** @description Workspace the reading is for */
+            workspace_id: string;
+        };
         Readiness: {
             /**
              * Format: uri
@@ -16331,6 +17329,58 @@ export interface components {
             purchase_choice_token?: string;
             /** @description Optional unique public username; OpenPost creates one from the email when omitted */
             username?: string;
+        };
+        Regular: {
+            avatar_url?: string;
+            /** Format: int64 */
+            comments: number;
+            /**
+             * Format: int64
+             * @description Workspace-local days in the period on which they wrote
+             */
+            days: number;
+            /**
+             * Format: date-time
+             * @description The oldest activity counted here
+             */
+            first_at?: string;
+            /** @description They wrote for the first time, on an account that was already collecting two weeks earlier */
+            first_time?: boolean;
+            handle?: string;
+            /** @description Identifies one identity on one network in this workspace */
+            id: string;
+            /**
+             * Format: date-time
+             * @description The last answer from this workspace. Omitted when none is known.
+             */
+            last_answered_at?: string;
+            /** Format: date-time */
+            last_at?: string;
+            /** Format: int64 */
+            mentions: number;
+            /**
+             * Format: int64
+             * @description Direct messages they sent. Omitted while older ones may still be on the network.
+             */
+            messages?: number;
+            /** @description The name on their latest activity */
+            name: string;
+            note?: components["schemas"]["Note"];
+            platform: string;
+            /** Format: int64 */
+            reviews: number;
+            /** @description What still has no answer, oldest first. Omitted when nothing waits. */
+            waiting?: components["schemas"]["Waiting"];
+        };
+        RegularPeople: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/RegularPeople.json
+             */
+            readonly $schema?: string;
+            /** @description Up to 50 people who wrote on at least two days, most days first */
+            items: components["schemas"]["Regular"][];
         };
         RemoveAvatarOutputBody: {
             /**
@@ -17124,6 +18174,123 @@ export interface components {
             message: string;
             severity: string;
         };
+        ReviewLinkDecision: {
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            decision: "approved" | "changes_requested";
+            /** @description Name typed by the person who decided. Not verified. */
+            name: string;
+        };
+        ReviewLinkDecisionItem: {
+            /**
+             * Format: int64
+             * @description The version the person was shown
+             */
+            epoch: number;
+            review_id: string;
+        };
+        ReviewLinkDecisionResult: {
+            /**
+             * @description changed: the post is no longer the version that was shown, and nothing was recorded
+             * @enum {string}
+             */
+            outcome: "recorded" | "changed" | "already_decided" | "unavailable";
+            review_id: string;
+        };
+        ReviewLinkInfo: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description Display name of the team member who made it, or their username. Empty when they have set neither. */
+            created_by_name: string;
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            last_decision?: components["schemas"]["ReviewLinkDecision"];
+            /**
+             * Format: date-time
+             * @description When someone last opened it
+             */
+            opened_at?: string;
+            posts: components["schemas"]["ReviewLinkPost"][];
+            /**
+             * @description unavailable: its maker can no longer send posts for review, or the workspace stopped accepting links
+             * @enum {string}
+             */
+            status: "open" | "finished" | "stopped" | "expired" | "unavailable";
+        };
+        ReviewLinkItem: {
+            /** Format: int64 */
+            epoch: number;
+            feedback?: string;
+            /** @description Address of each file in this version, valid only while the link is */
+            media?: {
+                [key: string]: string;
+            };
+            note?: string;
+            outputs?: components["schemas"]["ReviewLinkOutputSettings"][] | null;
+            /** @description The submitted version. Omitted while the author is changing the post. */
+            post?: components["schemas"]["PublicationResponse"];
+            post_id: string;
+            /** @description An earlier version of this post was sent through the same link */
+            resent: boolean;
+            review_id: string;
+            /** @enum {string} */
+            state: "pending" | "approved" | "changes_requested" | "updating";
+        };
+        ReviewLinkOutputSettings: {
+            output_profile: string;
+            platform: string;
+            settings: components["schemas"]["SettingDefinition"][];
+        };
+        ReviewLinkPage: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ReviewLinkPage.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            expires_at?: string;
+            /** @description The posts sent through this link, in the order they go out. Empty unless the link is open. */
+            items: components["schemas"]["ReviewLinkItem"][];
+            /** @enum {string} */
+            status: "open" | "finished" | "stopped" | "expired" | "unavailable";
+            /** @description Present while the link is open or finished */
+            workspace?: components["schemas"]["ReviewLinkWorkspace"];
+        };
+        ReviewLinkPost: {
+            id: string;
+            /** @description The post's title, or the start of its text */
+            label: string;
+            /** @enum {string} */
+            state: "pending" | "approved" | "changes_requested" | "updating";
+        };
+        ReviewLinkPosts: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ReviewLinkPosts.json
+             */
+            readonly $schema?: string;
+            note: string;
+            publications: components["schemas"]["PublicationReviewBatchItem"][] | null;
+            workspace_id: string;
+        };
+        ReviewLinkToken: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ReviewLinkToken.json
+             */
+            readonly $schema?: string;
+            token: string;
+        };
+        ReviewLinkWorkspace: {
+            avatar_url?: string;
+            color: string;
+            name: string;
+        };
         ReviewReply: {
             policy_violation?: string;
             state: string;
@@ -17178,6 +18345,64 @@ export interface components {
              */
             readonly $schema?: string;
             revoked: boolean;
+        };
+        RewriteLimitDTO: {
+            /**
+             * Format: int64
+             * @description Characters it accepts for the whole post
+             */
+            max_characters: number;
+            /** @description Network that counts the text */
+            platform: string;
+        };
+        RewritePostTextInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/RewritePostTextInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Post text after the selection */
+            after?: string;
+            /** @description Post text before the selection */
+            before?: string;
+            /** @description One line from the author. Required for instruction and not allowed otherwise. */
+            instruction?: string;
+            /**
+             * @description What to do with the selected text. instruction follows the instruction field; fit shortens until the whole post is inside every limit.
+             * @enum {string}
+             */
+            intent: "shorter" | "clearer" | "punchier" | "spelling" | "instruction" | "fit";
+            /** @description Networks this text goes to. Required for fit. */
+            limits?: components["schemas"]["RewriteLimitDTO"][] | null;
+            /** @description Selected mentions whose text must survive exactly. Links, handles and hashtags are found in the text. */
+            mentions?: string[] | null;
+            /** @description Text to replace */
+            selection: string;
+            /** @description Accounts this text goes to. One voice shared by all of them is used; otherwise the Workspace default. */
+            social_account_ids?: string[] | null;
+            /** @description Voice chosen for this post */
+            voice_profile_id?: string;
+            /** @description Workspace ID */
+            workspace_id: string;
+        };
+        RewriteResult: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/RewriteResult.json
+             */
+            readonly $schema?: string;
+            /** @description Model that wrote the versions */
+            model: string;
+            /** @description Up to three versions, best first. Empty when the selected text needs no change. */
+            versions: components["schemas"]["RewriteVersion"][];
+        };
+        RewriteVersion: {
+            /** @description Whether the whole post is inside every limit with this version in place */
+            fits: boolean;
+            /** @description Replacement for the selected text */
+            text: string;
         };
         RollbackThemeInputBody: {
             /**
@@ -17750,6 +18975,8 @@ export interface components {
              */
             readonly $schema?: string;
             archived?: boolean;
+            /** @description Flag or clear follow-up for the Workspace, independently of read and archive state */
+            follow_up?: boolean;
             read?: boolean;
             workspace_id: string;
         };
@@ -17780,6 +19007,22 @@ export interface components {
             follow_up?: boolean;
             ids: string[] | null;
             read?: boolean;
+            workspace_id: string;
+        };
+        SetPersonNoteInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/SetPersonNoteInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description The revision you read, or 0 when there was no note
+             */
+            expected_revision: number;
+            /** @description One line. Empty removes the note. */
+            text: string;
             workspace_id: string;
         };
         SetUserPlanInputBody: {
@@ -17928,36 +19171,6 @@ export interface components {
             manual_entry_key: string;
             otpauth_url: string;
             qr_code_data_url: string;
-        };
-        ShortenPostInputBody: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             * @example https://example.com/api/v1/schemas/ShortenPostInputBody.json
-             */
-            readonly $schema?: string;
-            /**
-             * Format: int64
-             * @description Character limit the text must fit
-             */
-            max_characters: number;
-            /** @description Destination platform that counts the text */
-            platform: string;
-            /** @description Post text to shorten */
-            text: string;
-            /** @description Workspace ID */
-            workspace_id: string;
-        };
-        ShortenResult: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             * @example https://example.com/api/v1/schemas/ShortenResult.json
-             */
-            readonly $schema?: string;
-            model: string;
-            text: string;
-            truncated: boolean;
         };
         SignMediaUploadPartsInputBody: {
             /**
@@ -18211,6 +19424,15 @@ export interface components {
             video_filters?: string[] | null;
             videos: boolean;
         };
+        StopReviewLinkInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/StopReviewLinkInputBody.json
+             */
+            readonly $schema?: string;
+            workspace_id: string;
+        };
         Style: {
             /**
              * Format: uri
@@ -18320,6 +19542,8 @@ export interface components {
             recipient?: string;
             /** @description Optional user-approved PNG or JPEG screenshot */
             screenshot?: components["schemas"]["Screenshot"];
+            /** @description Workspace the sender is in. Its name goes along only when they are a member. */
+            workspace_id?: string;
         };
         SubmitFeedbackOutputBody: {
             /**
@@ -18984,6 +20208,115 @@ export interface components {
             metadata: components["schemas"]["ThemeTypographyRoleTokens"];
             title: components["schemas"]["ThemeTypographyRoleTokens"];
         };
+        TimelinePost: {
+            media_id?: string;
+            /** @enum {string} */
+            media_type?: "image" | "video";
+            platforms: string[] | null;
+            publication_id: string;
+            /** Format: date-time */
+            published_at: string;
+            title: string;
+        };
+        Today: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/Today.json
+             */
+            readonly $schema?: string;
+            /** @description Direct conversations without an answer. Omitted for people who cannot reply. */
+            chats?: components["schemas"]["TodayChats"];
+            /** @description Today and tomorrow, in that order */
+            days: components["schemas"]["TodayDay"][] | null;
+            /** @description Undated drafts, most recently changed first. Omitted for people who cannot edit. */
+            drafts?: components["schemas"]["PublicationResponse"][];
+            failed: components["schemas"]["TodayFailed"];
+            /** @description Scratchpad notes that are not posts yet. Omitted for people who cannot edit. */
+            notes?: components["schemas"]["TodayNote"][];
+            /** @description Older posts that did best, by stored results. Omitted for people who cannot edit. */
+            repeats?: components["schemas"]["PublicationResponse"][];
+            /** @description IANA time zone of the local days and times */
+            timezone: string;
+            /** @description People without an answer. Omitted for people who cannot reply. */
+            waiting?: components["schemas"]["TodayWaiting"];
+            week: components["schemas"]["TodayWeek"];
+        };
+        TodayBestPost: {
+            media_id?: string;
+            /** @enum {string} */
+            media_type?: "image" | "video";
+            platforms: string[] | null;
+            publication_id: string;
+            /** Format: int64 */
+            reached: number;
+            title: string;
+        };
+        TodayChats: {
+            /** @description What someone chose to come back to first, then the oldest */
+            items: components["schemas"]["Conversation"][] | null;
+            /** Format: int64 */
+            total: number;
+        };
+        TodayCount: {
+            /** @description One number per local day, oldest first */
+            daily: number[] | null;
+            /**
+             * Format: int64
+             * @description The same span before. Omitted when it was not measured.
+             */
+            previous?: number;
+            /** Format: int64 */
+            value: number;
+        };
+        TodayDay: {
+            /**
+             * Format: date
+             * @description Workspace-local day
+             */
+            date: string;
+            /**
+             * Format: date-time
+             * @description The next local midnight, in UTC
+             */
+            ends_at: string;
+            /** @description Posting times still ahead that no post holds */
+            free_times: components["schemas"]["FreePostingTime"][] | null;
+            /** @description Posts of the day at the time they went or will go out, earliest first */
+            posts: components["schemas"]["PublicationResponse"][] | null;
+            /**
+             * Format: date-time
+             * @description Local midnight, in UTC
+             */
+            starts_at: string;
+        };
+        TodayFailed: {
+            /** @description Failed posts nobody dismissed, newest first */
+            posts: components["schemas"]["PublicationResponse"][] | null;
+            /** Format: int64 */
+            total: number;
+        };
+        TodayNote: {
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            /** Format: date */
+            planned_date?: string;
+            text: string;
+        };
+        TodayWaiting: {
+            /** @description The most valuable first, then the oldest */
+            items: components["schemas"]["EngagementItem"][] | null;
+            /** Format: int64 */
+            total: number;
+        };
+        TodayWeek: {
+            answered?: components["schemas"]["TodayCount"];
+            best?: components["schemas"]["TodayBestPost"];
+            /** @description Times posts were seen. Omitted when nothing was measured. */
+            reached?: components["schemas"]["TodayCount"];
+            sent: components["schemas"]["TodayCount"];
+        };
         ToggleImageEditorDesignFavoriteOutputBody: {
             /**
              * Format: uri
@@ -19024,6 +20357,8 @@ export interface components {
             domain: string;
             /** Format: date-time */
             expires_at?: string;
+            /** @description Path of the destination site's icon on this server, for signed-in members. Omitted until one is stored */
+            icon_url?: string;
             id: string;
             /** @description A reviewed or published post uses this link, so its destinations are frozen */
             locked: boolean;
@@ -19033,6 +20368,13 @@ export interface components {
              * @enum {string}
              */
             origin: "standalone" | "post";
+            /** @description Networks those posts went to. Only in the link list */
+            platforms?: string[];
+            /**
+             * Format: int64
+             * @description Published posts that carry this link. Only in the link list
+             */
+            posts?: number;
             /** Format: int64 */
             revision: number;
             short_url: string;
@@ -19044,6 +20386,8 @@ export interface components {
             tags: string[];
             targets?: components["schemas"]["TrackedLinkTarget"][];
             title: string;
+            /** @description Stored clicks per Workspace day for the last 30 days, oldest first. Only in the link list, and omitted without clicks */
+            trend?: number[];
         };
         TrackedLinkCreateInputBody: {
             /**
@@ -19152,6 +20496,8 @@ export interface components {
             network: components["schemas"]["LinkNetworkResult"][];
             partial: boolean;
             placements: components["schemas"]["LinkPlacement"][];
+            /** Format: int64 */
+            previous_clicks?: number;
             /** Format: date-time */
             updated_at: string;
             versions?: components["schemas"]["LinkVersion"][];
@@ -19226,6 +20572,19 @@ export interface components {
             followers: components["schemas"]["DailyBreakdownPoint"][] | null;
             views: components["schemas"]["DailyBreakdownPoint"][] | null;
             visibility: components["schemas"]["DailyBreakdownPoint"][] | null;
+        };
+        UnresolvedReply: {
+            /** Format: date-time */
+            attempted_at: string;
+            body: string;
+            job_id: string;
+            /** @enum {string} */
+            reason: "not_started" | "sign_in" | "rate_limited" | "rejected" | "unknown";
+            /**
+             * @description An unconfirmed reply may already be on the network. Check there before sending it again.
+             * @enum {string}
+             */
+            state: "not_sent" | "unconfirmed";
         };
         UpdateAccountInputBody: {
             /**
@@ -19562,6 +20921,8 @@ export interface components {
              * @example https://example.com/api/v1/schemas/UpdateWorkspaceSettingsInputBody.json
              */
             readonly $schema?: string;
+            /** @description Let an approval through a review link count when every post needs client review. Enabling needs a signed-in browser session. */
+            allow_review_links?: boolean;
             /** @description Limit members with the approver role to posts sent to them for review plus scheduled and published posts. They can no longer read other drafts or the media library, or connect accounts. */
             approver_review_only?: boolean;
             avatar_url?: string;
@@ -19596,6 +20957,8 @@ export interface components {
              * @example https://example.com/api/v1/schemas/UpdateWorkspaceSettingsOutputBody.json
              */
             readonly $schema?: string;
+            /** @description Whether an approval through a review link counts when every post needs client review. Links are always available when it does not. */
+            allow_review_links: boolean;
             /** @description Whether members with the approver role are limited to posts sent to them for review plus scheduled and published posts */
             approver_review_only: boolean;
             avatar_url: string;
@@ -19696,6 +21059,7 @@ export interface components {
             payload_json: string;
             /** Format: date-time */
             read_at?: string;
+            subject?: components["schemas"]["NotificationSubject"];
             title: string;
             type: string;
             user_id: string;
@@ -19794,6 +21158,12 @@ export interface components {
             last_used_at: string;
             /** @description Recorded user agent */
             user_agent: string;
+        };
+        UsualResult: {
+            /** Format: int64 */
+            posts: number;
+            /** Format: int64 */
+            value: number;
         };
         ValidationIssue: {
             code: string;
@@ -20019,6 +21389,189 @@ export interface components {
             name?: string;
             /** Format: int64 */
             revision?: number;
+        };
+        Waiting: {
+            conversation_id?: string;
+            item_id?: string;
+        };
+        WebsiteColor: {
+            /** @description The site's own name for the color, when it has one */
+            name?: string;
+            /** @enum {string} */
+            role: "main" | "accent" | "background" | "text";
+            /** @description Hexadecimal color */
+            value: string;
+        };
+        WebsiteLogo: {
+            data_url: string;
+            filename: string;
+        };
+        WebsitePage: {
+            description?: string;
+            headline?: string;
+            host: string;
+            language?: string;
+            name: string;
+            url: string;
+        };
+        WebsitePost: {
+            /** @enum {string} */
+            purpose: "what" | "detail" | "question";
+            /** @description The exact line of the site the post comes from */
+            source: string;
+            /** @description The text is the site's own words, ready to be rewritten */
+            starter?: boolean;
+            text: string;
+        };
+        WebsiteVoice: {
+            emoji: boolean;
+            /** @description The site's own sentences */
+            examples: string[] | null;
+            exclamation: boolean;
+            /**
+             * @description Who the site speaks as
+             * @enum {string}
+             */
+            person: "we" | "i" | "none";
+            /**
+             * @description Measured sentence length
+             * @enum {string}
+             */
+            sentences: "short" | "medium" | "long";
+            /** @description One sentence about how the site writes */
+            summary?: string;
+        };
+        Week: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/Week.json
+             */
+            readonly $schema?: string;
+            /** @description Comments, mentions and reviews answered. Omitted when none ever arrived. */
+            answered?: components["schemas"]["DayCount"];
+            /** @description The post that gained most in the week. It may have gone out earlier. */
+            best?: components["schemas"]["WeekBest"];
+            /**
+             * Format: int64
+             * @description Days of the week that have begun. Below 7 the week is still going, and it is compared with the same days one week earlier.
+             */
+            days: number;
+            /**
+             * Format: date
+             * @description Start of the week the first post went out. Omitted before that.
+             */
+            earliest?: string;
+            /**
+             * Format: date
+             * @description Last local day of the week
+             */
+            end: string;
+            /** @description Followers gained, by network */
+            growth?: components["schemas"]["WeekGrowth"];
+            /**
+             * Format: date
+             * @description Start of the current week
+             */
+            latest: string;
+            /** @description Times posts were seen, as the networks count it. Repeat views count, so it is not a number of people. */
+            seen?: components["schemas"]["DayCount"];
+            /** @description Posts that went out */
+            sent: components["schemas"]["DayCount"];
+            /**
+             * Format: date
+             * @description First local day of the week
+             */
+            start: string;
+            streak: components["schemas"]["WeekStreak"];
+            /** @description IANA time zone of the local days */
+            timezone: string;
+        };
+        WeekBest: {
+            /**
+             * Format: int64
+             * @description What this post gained in the week
+             */
+            gained: number;
+            /** @enum {string} */
+            kind: "views" | "engagements";
+            platform: string;
+            publication_id: string;
+            /** Format: date-time */
+            published_at: string;
+            /** @description The output that gained most */
+            rendition_id: string;
+            title: string;
+            /**
+             * Format: int64
+             * @description What all posts gained in the week, in the same kind
+             */
+            total: number;
+        };
+        WeekCardLabels: {
+            answered: string;
+            /** @description Short names of the days, first day of the week first */
+            days: string[];
+            followers: string;
+            /** @description The dates of the week */
+            period: string;
+            seen: string;
+            sent: string;
+            streak: string;
+            /** @description Follows the percent change, such as: on the week before */
+            versus: string;
+        };
+        WeekCardOptions: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/WeekCardOptions.json
+             */
+            readonly $schema?: string;
+            /** @enum {string} */
+            appearance: "light" | "dark";
+            /** @description Any local day of the week, as YYYY-MM-DD. Defaults to the last whole week. */
+            date?: string;
+            /** @description Leave out the comparison with the week before */
+            hide_change?: boolean;
+            hide_followers?: boolean;
+            /** @description Leave out the OpenPost mark */
+            hide_mark?: boolean;
+            /** @description Leave out the Workspace name and logo */
+            hide_names?: boolean;
+            /** @description The words on the picture, in the reader's language */
+            labels: components["schemas"]["WeekCardLabels"];
+            /** @description BCP 47 locale of the numbers. Defaults to English. */
+            locale?: string;
+            /**
+             * @description 1:1, 4:5 or 16:9
+             * @enum {string}
+             */
+            shape: "square" | "portrait" | "landscape";
+            workspace_id: string;
+        };
+        WeekGrowth: {
+            /**
+             * Format: int64
+             * @description Net followers gained over every measured network
+             */
+            gained: number;
+            /** @description Largest gain first */
+            networks: components["schemas"]["NetworkGrowth"][];
+        };
+        WeekStreak: {
+            /**
+             * Format: int64
+             * @description The longest run up to this week
+             */
+            longest: number;
+            /** @description Posts per week, oldest first, ending with this week */
+            recent: number[];
+            /**
+             * Format: int64
+             * @description Weeks in a row with a post, up to this one. A current week without a post yet does not break it.
+             */
+            weeks: number;
         };
         Workflow: {
             /**
@@ -20477,6 +22030,8 @@ export interface components {
              * @enum {string}
              */
             organization_role: "owner" | "admin" | "member";
+            /** @description Hosted only: this workspace has no plan, so its owner chooses one before anyone works in it */
+            plan_required?: boolean;
             /** @description Whether the current user is an approver limited to posts sent to them for review plus scheduled and published posts. Everything else in the workspace is refused. */
             review_only_access: boolean;
             /**
@@ -20515,12 +22070,12 @@ export interface components {
              * @description Authorized action for the next setup step
              * @enum {string}
              */
-            next_action?: "name_workspace" | "resume_checkout" | "connect_destination" | "create_publication";
+            next_action?: "name_workspace" | "connect_destination" | "create_publication";
             /**
              * @description First incomplete setup step available to the current user
              * @enum {string}
              */
-            next_step?: "workspace" | "subscription" | "destination" | "composition" | "publication";
+            next_step?: "workspace" | "destination" | "composition" | "publication";
             /** @description Ordered authoritative setup progress applicable to the current user's role and deployment */
             steps: components["schemas"]["WorkspaceSetupStepResponse"][] | null;
             /**
@@ -20538,7 +22093,7 @@ export interface components {
              * @description Setup step derived from Workspace state
              * @enum {string}
              */
-            id: "workspace" | "subscription" | "destination" | "composition" | "publication";
+            id: "workspace" | "destination" | "composition" | "publication";
         };
         WorkspaceTeamOutputBody: {
             /**
@@ -24789,6 +26344,68 @@ export interface operations {
             };
         };
     };
+    "get-post-results": {
+        parameters: {
+            query: {
+                /** @description Workspace ID */
+                workspace_id: string;
+            };
+            header?: never;
+            path: {
+                /** @description Publication ID */
+                publication_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetPostResultsOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "refresh-analytics": {
         parameters: {
             query?: never;
@@ -24978,6 +26595,242 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-analytics-week": {
+        parameters: {
+            query: {
+                /** @description Workspace ID */
+                workspace_id: string;
+                /** @description Any local day of the week, as YYYY-MM-DD. Defaults to the last whole week. */
+                date?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Week"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "preview-week-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WeekCardOptions"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewWeekCardOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "export-week-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportWeekCardInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportWeekCardOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37456,6 +39309,8 @@ export interface operations {
                 account_id?: string;
                 search?: string;
                 unread_only?: boolean;
+                /** @description Only conversations flagged for follow-up */
+                follow_up_only?: boolean;
                 archived?: boolean;
                 limit?: number;
                 offset?: number;
@@ -38931,6 +40786,186 @@ export interface operations {
             };
         };
     };
+    "change-organization-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePlanInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanChangeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "preview-organization-plan-change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanChangeSelection"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanChangeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "create-organization-billing-portal-session": {
         parameters: {
             query?: {
@@ -39931,6 +41966,278 @@ export interface operations {
             };
         };
     };
+    "get-person": {
+        parameters: {
+            query: {
+                workspace_id: string;
+                /** @description A comment, mention or review they wrote. Send this or conversation_id. */
+                item_id?: string;
+                /** @description A direct conversation with them */
+                conversation_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonFound"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-regulars": {
+        parameters: {
+            query: {
+                workspace_id: string;
+                /** @description The last days to count, today included. Zero counts everything stored. */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegularPeople"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-person-history": {
+        parameters: {
+            query: {
+                workspace_id: string;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["History"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-person-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPersonNoteInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonNote"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "generate-post": {
         parameters: {
             query?: never;
@@ -40018,7 +42325,7 @@ export interface operations {
             };
         };
     };
-    "shorten-post": {
+    "rewrite-post-text": {
         parameters: {
             query?: never;
             header?: never;
@@ -40027,7 +42334,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ShortenPostInputBody"];
+                "application/json": components["schemas"]["RewritePostTextInputBody"];
             };
         };
         responses: {
@@ -40037,7 +42344,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ShortenResult"];
+                    "application/json": components["schemas"]["RewriteResult"];
                 };
             };
             /** @description Bad Request */
@@ -40096,6 +42403,44 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-post-builder-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostBuilderStatusOutputBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -40235,6 +42580,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeletePostingScheduleOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-free-posting-times": {
+        parameters: {
+            query: {
+                /** @description Workspace ID */
+                workspace_id: string;
+                /** @description First workspace-local day (YYYY-MM-DD) */
+                from: string;
+                /** @description Last workspace-local day, included. At most 62 days after the first */
+                to: string;
+                /** @description The post being placed. Its own saved time counts as free */
+                publication_id?: string;
+                /** @description Random delay the post will use, in minutes (±N). -1 uses the Workspace setting */
+                random_delay_minutes?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListFreePostingTimesOutputBody"];
                 };
             };
             /** @description Bad Request */
@@ -42333,7 +44745,7 @@ export interface operations {
                 workspace_id: string;
                 /** @description Optional status filter */
                 status?: string;
-                /** @description Optional Publication activity bucket filter; all keeps every bucket together */
+                /** @description Optional Publication activity bucket filter; all keeps every bucket together. The scheduled bucket lists posts in the order they go out */
                 activity_bucket?: "scheduled" | "published" | "failed" | "draft" | "all";
                 /** @description Optional content profile filter */
                 content_profile?: string;
@@ -42345,7 +44757,7 @@ export interface operations {
                 review_state?: string;
                 /** @description Case-insensitive title or source-text search */
                 search?: string;
-                /** @description Opaque cursor for stable newest-first pagination */
+                /** @description Opaque cursor for stable pagination in the order of the list */
                 cursor?: string;
                 /** @description Include publications created at or after this RFC3339 timestamp */
                 created_from?: string;
@@ -44598,6 +47010,536 @@ export interface operations {
             };
         };
     };
+    "list-review-links": {
+        parameters: {
+            query: {
+                workspace_id: string;
+                /** @description Only links this post was last sent through */
+                publication_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewLinkInfo"][] | null;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-review-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReviewLinkInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedReviewLinkBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "decide-review-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideReviewLinkInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Referrer-Policy"?: string;
+                    "X-Robots-Tag"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecideReviewLinkOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "open-review-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewLinkToken"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Referrer-Policy"?: string;
+                    "X-Robots-Tag"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewLinkPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "resend-review-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewLinkPosts"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "stop-review-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopReviewLinkInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-scratchpad": {
         parameters: {
             query: {
@@ -46094,6 +49036,77 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "search-workspace": {
+        parameters: {
+            query: {
+                workspace_id: string;
+                /** @description Words to look for. Every word must match the start of a word. Accents and case do not matter. Quotes ask for a phrase and a minus leaves a word out. */
+                q: string;
+                /** @description Only these kinds. Repeat or separate with commas. */
+                kind?: ("post" | "message" | "note" | "link" | "media" | "account")[] | null;
+                /** @description Only posts, messages and accounts of this network */
+                platform?: string;
+                /** @description Only what happened at or after this time */
+                from?: string;
+                /** @description Only what happened before this time */
+                before?: string;
+                sort?: "best" | "newest";
+                /** @description Results in each group */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Findings"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -48333,6 +51346,56 @@ export interface operations {
             };
         };
     };
+    "get-today": {
+        parameters: {
+            query: {
+                /** @description Workspace ID */
+                workspace_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Today"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-user-preferences": {
         parameters: {
             query?: never;
@@ -50283,6 +53346,116 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "read-website": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadWebsiteInputBody"];
+            };
+        };
+        responses: {
+            /** @description NDJSON stream of findings, one JSON object per line */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": {
+                        /**
+                         * @description Why the site could not be read, on error events
+                         * @enum {string}
+                         */
+                        code?: "invalid_url" | "not_public" | "blocked" | "not_found" | "login" | "too_large" | "not_a_page" | "timeout" | "unavailable";
+                        /** @description Colors found, strongest first, on colors events */
+                        colors?: components["schemas"]["WebsiteColor"][] | null;
+                        /** @description Font families by name, headings first, on fonts events */
+                        fonts?: string[] | null;
+                        /** @description Logo found, on logo events */
+                        logo?: components["schemas"]["WebsiteLogo"];
+                        /** @description What the page says about itself, on page events */
+                        page?: components["schemas"]["WebsitePage"];
+                        /** @description First posts, on posts events */
+                        posts?: components["schemas"]["WebsitePost"][] | null;
+                        /**
+                         * @description Event kind
+                         * @enum {string}
+                         */
+                        type: "started" | "heartbeat" | "page" | "logo" | "colors" | "fonts" | "voice" | "posts" | "done" | "error";
+                        /** @description How the site writes, on voice events */
+                        voice?: components["schemas"]["WebsiteVoice"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -53647,6 +56820,72 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-link-site-icon": {
+        parameters: {
+            query?: {
+                /** @description Version from icon_url. A matching version is cached for a year */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                /** @description Destination host of a link in this Workspace */
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PNG site icon */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Content-Type"?: string;
+                    "X-Content-Type-Options"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

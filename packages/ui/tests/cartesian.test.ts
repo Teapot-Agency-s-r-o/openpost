@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { labelAnchor, layoutPlot, xLabelIndices } from "../src/lib/components/dither/cartesian.js";
+import {
+  labelAnchor,
+  layoutPlot,
+  stackScale,
+  stackSpans,
+  xLabelIndices,
+} from "../src/lib/components/dither/cartesian.js";
 
 test("the full value label fits inside the exported plot at the theme font size", () => {
   const { plot } = layoutPlot({
@@ -110,4 +116,26 @@ describe("xLabelIndices", () => {
     expect(shown.has(0)).toBe(true);
     expect(shown.has(11)).toBe(true);
   });
+});
+
+test("a wide first bar label uses the axis gutter while the last stays inside the chart", () => {
+  expect(labelAnchor("band", 0, 30, 36, 44)).toBe("middle");
+  expect(labelAnchor("band", 29, 30, 36, 44)).toBe("end");
+  expect(labelAnchor("band", 0, 90, 12, 44)).toBe("start");
+});
+
+test("stacks losses down from zero, apart from the gains", () => {
+  expect(stackSpans([5, -2, 3, -4])).toEqual([
+    { from: 0, to: 5 },
+    { from: 0, to: -2 },
+    { from: 5, to: 8 },
+    { from: -2, to: -6 },
+  ]);
+});
+
+test("a loss far smaller than the gains does not claim a whole step of the axis", () => {
+  expect(stackScale([160, 80], [0, -1])).toMatchObject({ min: -1, max: 200 });
+  expect(stackScale([160, 80], [0, -1]).ticks[0]).toBe(0);
+  expect(stackScale([0, 10], [-40, 0]).min).toBeLessThanOrEqual(-40);
+  expect(stackScale([0], [-3]).ticks).toContain(0);
 });

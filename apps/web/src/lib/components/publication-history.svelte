@@ -11,10 +11,11 @@
 	import PlatformIcon from '#lib/components/platform-icon.svelte';
 	import SocialAccountAvatar from '#lib/components/social-account-avatar.svelte';
 	import PublicationDeliveryCard from '#lib/components/publication-delivery-card.svelte';
-	import { mediaFailureDetails } from '#lib/delivery-report.ts';
+	import { mediaFailureDetails, pastFailureMessage } from '#lib/delivery-report.ts';
 	import { toUserMessage } from '#lib/errors.ts';
 	import { getLocaleTag } from '#lib/i18n.ts';
 	import { m } from '#lib/paraglide/messages.js';
+	import { changedParts } from '#lib/changed-parts.ts';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { getPlatformName } from '#lib/utils.ts';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -125,7 +126,7 @@
 			(event.type === 'edited' || event.type === 'schedule_changed') &&
 			event.changed_domains?.length
 		) {
-			return m.publication_history_changed({ domains: event.changed_domains.join(', ') });
+			return m.publication_history_changed({ domains: changedParts(event.changed_domains) });
 		}
 		if (isDraftSave(event)) return m.common_draft_saved();
 		return event.summary;
@@ -184,7 +185,7 @@
 {#snippet eventDetails(event: PublicationHistoryEvent)}
 	{#if event.changed_domains?.length && event.type !== 'edited' && event.type !== 'schedule_changed'}
 		<p class="mt-1">
-			{m.publication_history_changed({ domains: event.changed_domains.join(', ') })}
+			{m.publication_history_changed({ domains: changedParts(event.changed_domains) })}
 		</p>
 	{/if}
 	{#if event.destination}
@@ -205,11 +206,6 @@
 			{getPlatformName(event.platform)}
 		</div>
 	{/if}
-	{#if event.destination?.target_key}
-		<p class="mt-1 font-mono">
-			{m.publication_delivery_target({ target: event.destination.target_key })}
-		</p>
-	{/if}
 	{#if event.scheduled_at}
 		{@const scheduled = new Date(event.scheduled_at)}
 		<p class="mt-1">
@@ -219,16 +215,20 @@
 	{/if}
 	{#if event.error}
 		<p class="mt-2 text-sm text-destructive">
-			{event.error.message || event.error.code || event.error.kind || m.activity_unknown_failure()}
+			{event.error.message ||
+				pastFailureMessage(
+					event.error.kind,
+					getPlatformName(event.destination?.platform || event.platform || '')
+				)}
 		</p>
-		{#if event.error.media_failure}
+		{#if event.error.code || event.error.media_failure}
 			<Disclosure
 				summary={m.activity_delivery_details()}
 				summaryClass="min-h-8 py-1 text-xs pointer-coarse:min-h-11"
 			>
 				<p class="font-mono">
-					{#if event.error.message && event.error.code}{event.error.code}{/if}
-					{mediaFailureDetails(event.error.media_failure)}
+					{event.error.code}
+					{#if event.error.media_failure}{mediaFailureDetails(event.error.media_failure)}{/if}
 				</p>
 			</Disclosure>
 		{/if}

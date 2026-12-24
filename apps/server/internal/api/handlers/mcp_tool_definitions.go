@@ -6,6 +6,7 @@ import (
 	"github.com/openpost/backend/internal/platform"
 	engagementservice "github.com/openpost/backend/internal/services/engagement"
 	"github.com/openpost/backend/internal/services/scratchpad"
+	"github.com/openpost/backend/internal/services/search"
 	"github.com/openpost/backend/internal/services/trackedlinks"
 )
 
@@ -930,7 +931,7 @@ func mcpToolInvocationStatus(toolName string) mcpToolStatus {
 
 //nolint:gocyclo // Tool cases are a flat schema catalog, not nested control flow.
 func mcpToolOutputSchema(toolName string) map[string]any {
-	if strings.HasPrefix(toolName, "editor_") || strings.HasPrefix(toolName, "library_") || strings.HasPrefix(toolName, "style_") || strings.HasPrefix(toolName, "preferences_") || toolName == "timeline_inspect" || toolName == "item_inspect" || toolName == "transcript_inspect" || strings.HasPrefix(toolName, "project_") || toolName == "image_inspect" || toolName == "media_library" || toolName == "media_analyze" || toolName == "media_analysis_status" || toolName == "media_analysis_cancel" || toolName == "media_search" || toolName == "media_inspect" || toolName == "media_frame" || toolName == "media_storyboard" || strings.HasPrefix(toolName, "scene_") || toolName == "preview_render" || toolName == "preview_audio" || toolName == "video_edit" || toolName == "image_edit" || toolName == "export_preflight" || toolName == "export_start" || toolName == "export_status" || toolName == "export_cancel" {
+	if strings.HasPrefix(toolName, "editor_") || strings.HasPrefix(toolName, "library_") || strings.HasPrefix(toolName, "style_") || strings.HasPrefix(toolName, "preferences_") || toolName == "timeline_inspect" || toolName == "item_inspect" || toolName == "transcript_inspect" || strings.HasPrefix(toolName, "project_") || toolName == "image_inspect" || toolName == "media_library" || toolName == "media_analyze" || toolName == "media_analysis_status" || toolName == "media_analysis_cancel" || toolName == "media_search" || toolName == "media_inspect" || toolName == "media_frame" || toolName == "media_storyboard" || toolName == "audio_analyze" || toolName == "media_parts" || strings.HasPrefix(toolName, "scene_") || toolName == "preview_render" || toolName == "preview_storyboard" || toolName == "preview_audio" || toolName == "video_edit" || toolName == "image_edit" || toolName == "export_preflight" || toolName == "export_start" || toolName == "export_status" || toolName == "export_cancel" {
 		return mcpOpenObjectSchema()
 	}
 	if toolName == mcpToolListPubs {
@@ -988,6 +989,8 @@ func mcpToolOutputSchema(toolName string) map[string]any {
 		return mcpAuthoringSchema[mcpWritingBrief]()
 	case mcpToolContentWeek:
 		return mcpAuthoringSchema[mcpContentWeek]()
+	case mcpToolSearchWorkspace:
+		return mcpAuthoringSchema[search.Findings]()
 	case mcpToolInboxList:
 		return mcpAuthoringSchema[EngagementPage]()
 	case mcpToolInboxGet:

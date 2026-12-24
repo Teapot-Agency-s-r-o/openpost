@@ -138,6 +138,33 @@ func TestDynamicDiscordCapabilityKeepsSavedChannelAndCanonicalReadinessContract(
 	require.NotContains(t, capabilityIssueCodes(resolved.Issues), "setting_required")
 }
 
+func TestDynamicDiscordCapabilityReportsMissingChannelOnce(t *testing.T) {
+	t.Parallel()
+	segments := []capabilities.ResolveSegment{{ID: "segment-1", Body: "A normal update"}}
+	account := models.SocialAccount{
+		ID: "discord-account", Platform: capabilities.ProviderDiscord,
+		CapabilityState: `{"connection_type":"bot"}`,
+	}
+	resolved := capabilities.Resolve(account.Platform, capabilities.ResolveInput{
+		CreationPreset: capabilities.IntentPost,
+		Segments:       segments,
+	})
+	handler := NewCapabilityResolverHandler(nil, nil, map[string]platform.Adapter{
+		"discord:bot": xCapabilityResolverAdapter{result: platform.AccountCapabilityResult{
+			Constraints: map[string]any{"text_limit": 1000},
+			Options: map[string][]platform.DestinationOption{
+				"discord_channels": {{Value: "channel-1", Label: "#updates"}},
+			},
+		}},
+	}, capabilityResolverTokenSource{})
+	handler.mergeAccountCapability(t.Context(), account, "en-US", "US", nil, segments, &resolved)
+
+	require.False(t, resolved.Compatible)
+	require.Len(t, resolved.Issues, 1)
+	require.Equal(t, "setting_required", resolved.Issues[0].Code)
+	require.Equal(t, "channel_id", resolved.Issues[0].Field)
+}
+
 func capabilityIssueCodes(issues []capabilities.ValidationIssue) []string {
 	codes := make([]string, 0, len(issues))
 	for _, issue := range issues {
@@ -152,6 +179,26 @@ func TestCoordinateCapabilityRefreshReportsUnavailableIndependently(t *testing.T
 	require.Equal(t, "unavailable", result.Engagement.Status)
 	require.Equal(t, "service_unavailable", result.Engagement.ErrorCode)
 	require.Equal(t, "queued", result.Messaging.Status)
+}
+
+func TestPublicationValidationAcceptsNoMentionsWhereTheBotCannotMention(t *testing.T) {
+	t.Parallel()
+	rendition := models.Rendition{ID: "rendition-1", Platform: capabilities.ProviderDiscord}
+	result := platform.AccountCapabilityResult{
+		AvailableFeatures: map[string]bool{"mention_policy": false, "mention_role_ids": false},
+		SettingOptions:    map[string][]string{"mention_policy": {"none"}},
+	}
+
+	require.Empty(t, dynamicSettingIssues(rendition, "segment-1", map[string]any{"mention_policy": "none"}, result),
+		"mentioning nobody needs no permission")
+
+	issues := dynamicSettingIssues(rendition, "segment-1", map[string]any{"mention_policy": "everyone"}, result)
+	require.Len(t, issues, 1, "one setting is one problem")
+
+	issues = dynamicSettingIssues(rendition, "segment-1", map[string]any{"mention_role_ids": []string{"role-1"}}, result)
+	require.Len(t, issues, 1)
+	require.Contains(t, issues[0].Message, "Mention role")
+	require.NotContains(t, issues[0].Message, "mention_role_ids")
 }
 
 func TestPublicationValidationFlagsUnavailableDiscordMentionPolicy(t *testing.T) {

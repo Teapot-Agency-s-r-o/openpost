@@ -11,9 +11,16 @@
 	import { UndoRedo, Placeholder } from '@tiptap/extensions';
 	import { Plugin, PluginKey } from '@tiptap/pm/state';
 	import { Decoration, DecorationSet } from '@tiptap/pm/view';
-	import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+	import { closeHistory } from '@tiptap/pm/history';
+	import { Fragment, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 	import { exitSuggestion, type SuggestionProps } from '@tiptap/suggestion';
 	import { postTextDocument, postTextValue } from '../post-text.js';
+	import {
+		changeDecorations,
+		postTextPositions,
+		type PostTextHunk,
+		type PostTextRange
+	} from '../post-editor-change.js';
 	import {
 		readMentionMetadata,
 		type MentionCandidate,
@@ -38,7 +45,10 @@
 		onfocus,
 		minimumQueryLength = 2,
 		oncreate,
-		highlight
+		onbackspaceatstart,
+		highlight,
+		onselect,
+		onmarkslost
 	}: {
 		id: string;
 		value: PostTextValue;
@@ -59,8 +69,19 @@
 		onfocus?: () => void;
 		minimumQueryLength?: number;
 		oncreate?: (query: string, complete: (candidate: MentionCandidate) => void) => void;
-		/** Character ranges of the plain text to decorate with a class, such as linked URLs. */
-		highlight?: (text: string) => { start: number; end: number; class: string }[];
+		/** Backspace with the caret before the first character. Return true when it was handled. */
+		onbackspaceatstart?: () => boolean;
+		/**
+		 * Character ranges of the plain text to decorate with a class, such as linked URLs.
+		 * `acrossBreaks` decorates every part of a range that spans lines or mentions.
+		 */
+		highlight?: (
+			text: string
+		) => { start: number; end: number; class: string; acrossBreaks?: boolean }[];
+		/** The selected text changed. Null when only the caret is left or the text was edited. */
+		onselect?: (range: PostTextRange | null) => void;
+		/** The text changed under a target or a proposed change, so its marks were removed. */
+		onmarkslost?: () => void;
 	} = $props();
 	const messages = getUiMessages();
 	const componentID = $props.id();
@@ -86,42 +107,73 @@
 		}
 	});
 	let shownHighlights = '[]';
-	// Maps the document's plain text back to positions so highlight ranges can be
-	// decorated. Mentions are atoms: a range that touches one is left alone.
-	function highlightDecorations(doc: ProseMirrorNode): DecorationSet {
-		if (!highlight) return DecorationSet.empty;
-		let text = '';
-		const positions: (number | undefined)[] = [];
-		let paragraphs = 0;
-		doc.descendants((node, pos) => {
-			if (node.type.name === 'paragraph' && paragraphs++) {
-				text += '\n';
-				positions.push(undefined);
-			}
-			if (node.isText && node.text) {
-				for (let index = 0; index < node.text.length; index += 1) positions.push(pos + index);
-				text += node.text;
-			} else if (node.type.name === 'hardBreak') {
-				text += '\n';
-				positions.push(undefined);
-			} else if (node.type.name === 'mention') {
-				const label = String(node.attrs.label ?? '');
-				text += label;
-				for (let index = 0; index < label.length; index += 1) positions.push(undefined);
-			}
-			return true;
-		});
+	// Mentions and line breaks are atoms: a range that touches one is left alone.
+	function highlightDecorations(doc: ProseMirrorNode): Decoration[] {
+		// A proposed change says what happens to the words, so other marks would only fight it.
+		if (!highlight || (marks && 'hunks' in marks && doc === markedDocument)) return [];
+		const { text, at, atomic } = postTextPositions(doc);
+		const positions = atomic.map((whole, index) => (whole ? undefined : at[index]));
 		const decorations: Decoration[] = [];
 		const ranges = highlight(text);
 		shownHighlights = JSON.stringify(ranges);
 		for (const range of ranges) {
+			if (range.acrossBreaks) {
+				let runStart: number | undefined;
+				for (let index = range.start; index <= range.end; index += 1) {
+					const position = index < range.end ? positions[index] : undefined;
+					const previous = index > range.start ? positions[index - 1] : undefined;
+					if (runStart !== undefined && previous !== undefined && position !== previous + 1) {
+						decorations.push(Decoration.inline(runStart, previous + 1, { class: range.class }));
+						runStart = undefined;
+					}
+					if (runStart === undefined) runStart = position;
+				}
+				continue;
+			}
 			const from = positions[range.start];
 			const last = positions[range.end - 1];
 			if (from === undefined || last === undefined || last - from !== range.end - 1 - range.start)
 				continue;
 			decorations.push(Decoration.inline(from, last + 1, { class: range.class }));
 		}
-		return DecorationSet.create(doc, decorations);
+		return decorations;
+	}
+	/** Words waiting for a replacement, or the replacement itself. The document stays as it was. */
+	let marks: ({ target: PostTextRange } | { hunks: readonly PostTextHunk[] }) | null = null;
+	/** The document the marks were made for. An edit leaves them behind. */
+	let markedDocument: ProseMirrorNode | undefined;
+	let ink = $state.raw<{ x: number; y: number; width: number; height: number }[]>([]);
+	let inked: PostTextRange | null = null;
+	function markDecorations(doc: ProseMirrorNode): Decoration[] {
+		if (!marks || doc !== markedDocument) return [];
+		if ('hunks' in marks) return changeDecorations(doc, marks.hunks);
+		const { at } = postTextPositions(doc);
+		return [
+			Decoration.inline(at[marks.target.start], at[marks.target.end], { class: 'post-change-target' })
+		];
+	}
+	function showMarks(next: typeof marks) {
+		if (!editor || editor.isDestroyed) return;
+		marks = next;
+		markedDocument = editor.state.doc;
+		editor.view.dispatch(editor.state.tr.setMeta('addToHistory', false));
+	}
+	function placeInk() {
+		if (!inked) return;
+		const origin = element.getBoundingClientRect();
+		ink = rangeRects(inked).map(({ left, top, width, height }) => ({
+			x: left - origin.left,
+			y: top - origin.top,
+			width,
+			height
+		}));
+	}
+	function loseMarks() {
+		if (!marks) return;
+		marks = null;
+		inked = null;
+		ink = [];
+		onmarkslost?.();
 	}
 	function choose(index: number) {
 		if (index === list.items.length && oncreate && currentSuggestion && editor) {
@@ -338,7 +390,13 @@
 			name: 'postTextHighlights',
 			addProseMirrorPlugins: () => [
 				new Plugin({
-					props: { decorations: (state) => highlightDecorations(state.doc) }
+					props: {
+						decorations: (state) =>
+							DecorationSet.create(state.doc, [
+								...highlightDecorations(state.doc),
+								...markDecorations(state.doc)
+							])
+					}
 				})
 			]
 		});
@@ -408,7 +466,11 @@
 					}
 					return false;
 				},
-				handleKeyDown(_view, event) {
+				handleKeyDown(view, event) {
+					if (event.key === 'Backspace' && !event.isComposing && onbackspaceatstart) {
+						const { empty, from } = view.state.selection;
+						if (empty && from === 1 && onbackspaceatstart()) return true;
+					}
 					if (event.key === 'Enter' && !event.isComposing && !currentSuggestion) {
 						instance.commands.setHardBreak();
 						return true;
@@ -424,7 +486,14 @@
 				onfocus?.();
 			},
 			onBlur: ({ editor }) => editor.view.dom.removeAttribute('data-keyboard-focus'),
+			onSelectionUpdate: ({ transaction }) => {
+				if (!transaction.docChanged) onselect?.(selectedRange());
+			},
+			onTransaction: ({ transaction }) => {
+				if (transaction.docChanged) loseMarks();
+			},
 			onUpdate: ({ editor }) => {
+				onselect?.(null);
 				const next = postTextValue(editor.getJSON());
 				onchange(
 					next.mentions.length > 0 || value.mentions !== undefined ? next : { body: next.body }
@@ -432,7 +501,10 @@
 			}
 		});
 		editor = instance;
+		const resized = new ResizeObserver(placeInk);
+		resized.observe(element);
 		return () => {
+			resized.disconnect();
 			pending?.abort();
 			instance.destroy();
 		};
@@ -472,6 +544,109 @@
 	export function focus() {
 		editor?.commands.focus();
 	}
+	/** The caret as a string offset in the plain text. */
+	export function caretOffset(): number {
+		if (!editor) return 0;
+		const { state, view } = editor;
+		// The editor hears about a moved caret a moment later, so a fast shortcut asks the page.
+		const shown = getSelection();
+		const position =
+			shown?.focusNode && view.dom.contains(shown.focusNode) && shown.isCollapsed
+				? view.posAtDOM(shown.focusNode, shown.focusOffset)
+				: state.selection.from;
+		return postTextValue(state.doc.cut(0, position).toJSON()).body.length;
+	}
+	/** Focuses the text with the caret at a string offset. */
+	export function focusAt(offset: number) {
+		if (!editor || editor.isDestroyed) return;
+		const { doc } = editor.state;
+		let position = 1;
+		let last = doc.content.size - 1;
+		while (position < last) {
+			const middle = (position + last) >> 1;
+			if (postTextValue(doc.cut(0, middle).toJSON()).body.length < offset) position = middle + 1;
+			else last = middle;
+		}
+		editor.commands.focus(position);
+	}
+	/** Whether the text is on screen and can be changed right now. */
+	export function editable(): boolean {
+		return Boolean(editor && !editor.isDestroyed && editor.isEditable);
+	}
+	/** The selected text as string offsets, or null when only a caret is there. */
+	export function selectedRange(): PostTextRange | null {
+		if (!editor || editor.isDestroyed || editor.state.selection.empty) return null;
+		const { from, to } = editor.state.selection;
+		const { at } = postTextPositions(editor.state.doc);
+		const start = at.findIndex((position) => position >= from);
+		const end = at.findIndex((position) => position >= to);
+		return start >= 0 && end > start ? { start, end } : null;
+	}
+	export function selectRange({ start, end }: PostTextRange) {
+		if (!editor || editor.isDestroyed) return;
+		const { at } = postTextPositions(editor.state.doc);
+		editor.chain().focus(undefined, { scrollIntoView: false }).setTextSelection({ from: at[start], to: at[end] }).run();
+	}
+	/** Where the text of a range is on screen, one rectangle per line. */
+	export function rangeRects({ start, end }: PostTextRange): DOMRect[] {
+		if (!editor || editor.isDestroyed) return [];
+		const { at } = postTextPositions(editor.state.doc);
+		const range = document.createRange();
+		const from = editor.view.domAtPos(at[start], 1);
+		const to = editor.view.domAtPos(at[end], -1);
+		range.setStart(from.node, from.offset);
+		range.setEnd(to.node, to.offset);
+		const lines: DOMRect[] = [];
+		for (const { left, top, right, bottom, width } of range.getClientRects()) {
+			if (width < 1) continue;
+			const line = lines.at(-1);
+			if (line && Math.abs(line.bottom - bottom) < 8) {
+				const x = Math.min(line.left, left);
+				const y = Math.min(line.top, top);
+				lines[lines.length - 1] = new DOMRect(
+					x,
+					y,
+					Math.max(line.right, right) - x,
+					Math.max(line.bottom, bottom) - y
+				);
+			} else lines.push(new DOMRect(left, top, right - left, bottom - top));
+		}
+		return lines;
+	}
+	/** Marks the words that will change. `writing` runs dither ink behind them. */
+	export function showTarget(target: PostTextRange, writing: boolean) {
+		showMarks({ target });
+		inked = writing ? target : null;
+		if (writing) placeInk();
+		else ink = [];
+	}
+	/** Shows a proposed change in the text. Nothing is edited until `replaceRange`. */
+	export function showChange(hunks: readonly PostTextHunk[]) {
+		inked = null;
+		ink = [];
+		showMarks({ hunks });
+	}
+	export function clearMarks() {
+		inked = null;
+		ink = [];
+		if (marks) showMarks(null);
+	}
+	/** Replaces a range as one undo step and leaves the caret after it. */
+	export function replaceRange({ start, end }: PostTextRange, next: PostTextValue) {
+		if (!editor || editor.isDestroyed) return;
+		clearMarks();
+		const { state, view } = editor;
+		const { at } = postTextPositions(state.doc);
+		const nodes = (postTextDocument(next).content?.[0]?.content ?? []).map((node) =>
+			state.schema.nodeFromJSON(node)
+		);
+		view.dispatch(
+			closeHistory(state.tr.replaceWith(at[start], at[end], Fragment.fromArray(nodes))).scrollIntoView()
+		);
+		// Typing straight after must not join this step.
+		view.dispatch(closeHistory(view.state.tr));
+		view.focus();
+	}
 	export function insertText(text: string) {
 		editor?.commands.insertContent(
 			postTextDocument({ body: text, mentions: [] }).content?.[0]?.content ?? []
@@ -479,7 +654,20 @@
 	}
 </script>
 
-<div bind:this={element} class="post-editor min-w-0" class:opacity-60={disabled}></div>
+<div class="post-editor relative isolate min-w-0" class:opacity-60={disabled}>
+	<div bind:this={element}></div>
+	{#each ink as line, index (index)}
+		<span
+			class="post-ink"
+			aria-hidden="true"
+			style:left="{line.x}px"
+			style:top="{line.y}px"
+			style:width="{line.width}px"
+			style:height="{line.height}px"
+			style:animation-delay="{index * 90}ms"
+		></span>
+	{/each}
+</div>
 {#if editorError}<p role="alert" class="text-sm text-destructive">{editorError}</p>{/if}
 
 <style>
@@ -509,5 +697,57 @@
 	}
 	.post-editor :global([data-mention]) {
 		box-decoration-break: clone;
+	}
+	.post-editor :global(.post-change-target) {
+		border-radius: 2px;
+		background: color-mix(in oklch, var(--action-focal) 10%, transparent);
+	}
+	.post-editor :global(.post-change-old) {
+		color: var(--muted-foreground);
+		text-decoration: line-through;
+		text-decoration-color: color-mix(in oklch, currentColor 55%, transparent);
+	}
+	.post-editor :global(.post-change-new) {
+		margin-inline: 0.12em;
+		border-radius: 2px;
+		background: var(--success);
+		color: var(--success-foreground);
+		text-decoration: none;
+		box-decoration-break: clone;
+		white-space: pre-wrap;
+	}
+	/* Dither ink passing behind the words while a replacement is written. */
+	.post-ink {
+		position: absolute;
+		z-index: -1;
+		background: var(--action-focal);
+		opacity: 0.18;
+		mask-image: linear-gradient(90deg, transparent 20%, black 50%, transparent 80%);
+		mask-size: 250% 100%;
+		mask-position: 120% 0;
+		mask-repeat: no-repeat;
+		pointer-events: none;
+		animation: post-ink 1.4s linear infinite;
+	}
+	:global([data-theme-decoration='dither']) .post-ink {
+		opacity: 0.4;
+		mask-image:
+			linear-gradient(90deg, transparent 20%, black 50%, transparent 80%), var(--theme-dither-mask);
+		mask-size:
+			250% 100%,
+			8px 64px;
+		mask-repeat: no-repeat, repeat;
+		mask-composite: intersect;
+	}
+	@keyframes post-ink {
+		to {
+			mask-position: -20% 0;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.post-ink {
+			animation: none;
+			mask-position: 50% 0;
+		}
 	}
 </style>

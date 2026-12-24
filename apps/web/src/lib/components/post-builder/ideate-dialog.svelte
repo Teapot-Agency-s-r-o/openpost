@@ -5,11 +5,12 @@
 	import { Tip } from '@openpost/ui/components/tooltip';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { ideate } from '#lib/post-builder/ideate.svelte.ts';
+	import { blankPostContext, ideate } from '#lib/post-builder/ideate.svelte.ts';
 	import { moveInto } from '#lib/actions/move-into.ts';
 	import { auth } from '#lib/stores/auth.ts';
 	import {
 		readIdeateDraft,
+		removeIdeateDraft,
 		writeIdeateDraft,
 		type IdeateDraft
 	} from '#lib/post-builder/ideate-storage.ts';
@@ -33,12 +34,16 @@
 	import { Button } from '@openpost/ui/components/button';
 	import { Textarea } from '@openpost/ui/components/textarea';
 	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Switch } from '@openpost/ui/components/switch';
 	import { Input } from '@openpost/ui/components/input';
 	import AppSelect from '#lib/components/app-select.svelte';
 	import SocialSetControl from '#lib/components/social-set-control.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import EmptyState from '#lib/components/empty-state.svelte';
-	import { toUserMessage } from '#lib/errors.ts';
+	import { ApiProblem, isAbortError, toUserMessage } from '#lib/errors.ts';
+	import { readFinishedNotice } from '#lib/post-builder/finished-work.ts';
+	import { notificationInbox } from '#lib/stores/notifications.svelte.ts';
+	import BackgroundHint from './background-hint.svelte';
 	import { publicationBuilderConfigQuery } from '#lib/query/publication-builds.ts';
 	import { ui } from '#lib/stores/ui.svelte.ts';
 	import MediaPicker from '#lib/components/media-picker.svelte';
@@ -66,6 +71,12 @@
 	let { variant = 'dialog' }: { variant?: 'dialog' | 'page' } = $props();
 	// The page variant is always visible; the dialog only while it is open.
 	const visible = $derived(variant === 'page' || ideate.open);
+	let tabHidden = $state(document.hidden);
+	const onScreen = $derived(visible && !tabHidden);
+	/** The build this session saw being written, so an old result is never announced as news. */
+	let watching = '';
+	let unseenFailure = $state(false);
+	let checkFailed = false;
 	// Ask once whether this server can write with AI, so an unconfigured server
 	// explains itself before anyone fills in the form.
 	const builderConfig = createQuery(() => publicationBuilderConfigQuery());
@@ -80,6 +91,14 @@
 	const workspaceId = $derived(workspaceCtx.currentWorkspace?.id ?? '');
 	const accounts = createQuery(() => workspaceAccountsQueryOptions(queryAPI, workspaceId));
 	const voices = createQuery(() => voiceProfilesQueryOptions(voiceProfileQueryAPI, workspaceId));
+	const noAccounts = $derived(
+		accounts.isSuccess && !accounts.data.some((account) => account.platform !== 'whatsapp')
+	);
+	const canConnect = $derived(workspaceCtx.currentWorkspace?.can_connect ?? false);
+	let ConnectDialog = $state<
+		typeof import('#lib/components/compose/composer-connect-dialog.svelte').default | null
+	>(null);
+	let connectDialogOpen = $state(false);
 	let editingIdea = $state(true);
 	let seriesMode = $state(false);
 	let seriesWorking = $state(false);
@@ -183,10 +202,52 @@
 		return () =>
 			key === loadedKey && workspace === workspaceId && queryMutationSessionIsCurrent(session);
 	}
+	/** A series is planned first; its posts are written once someone picks them. */
+	const readyLabel = $derived(
+		build?.result?.series?.length && !build.result.series.some((item) => item.child_build_id)
+			? m.ideate_series_ready()
+			: m.ideate_posts_ready()
+	);
+	/** Tells someone who went on with other things that the work ended. */
+	function announce(failed?: { message: string; retry: () => void }) {
+		if (visible) return;
+		if (failed) {
+			unseenFailure = true;
+			showToast(failed.message, 'error', {
+				actionLabel: m.common_retry(),
+				onAction: failed.retry,
+				duration: 10_000
+			});
+			return;
+		}
+		const entry = ideate.entry;
+		showToast(readyLabel, 'success', {
+			actionLabel: m.ideate_see_posts(),
+			onAction: () =>
+				ideate.show(ideate.entry?.contextKey === entry?.contextKey ? undefined : entry),
+			duration: 10_000
+		});
+	}
 	async function receive(next: PublicationBuild, current: () => boolean) {
 		if (!current() || next.workspace_id !== workspaceId) return;
 		build = next;
 		busy = false;
+		if (checkFailed) {
+			checkFailed = false;
+			error = '';
+		}
+		if (next.state === 'building' || next.state === 'queued') watching = next.id;
+		else if (watching === next.id) {
+			watching = '';
+			if (next.state === 'ready') announce();
+			if (next.state === 'failed')
+				announce({
+					message: m.ideate_posts_failed(),
+					retry: () => {
+						if (build?.id === next.id) void retry();
+					}
+				});
+		}
 		if (next.state === 'ready') {
 			options = next.result?.options ?? [];
 			editingIdea = false;
@@ -203,14 +264,18 @@
 		}
 	}
 	async function poll(id: string, current: () => boolean) {
+		if (timer) clearTimeout(timer);
 		if (!controller || controller.signal.aborted) controller = new AbortController();
 		try {
 			await receive(await getPublicationBuild(id, controller?.signal), current);
 		} catch (cause) {
-			if (current()) {
-				busy = false;
-				error = toUserMessage(cause, m.compose_ai_check_build_failed());
-			}
+			if (!current() || isAbortError(cause)) return;
+			busy = false;
+			checkFailed = true;
+			error = toUserMessage(cause, m.compose_ai_check_build_failed());
+			if (cause instanceof ApiProblem && [401, 403, 404].includes(cause.status)) return;
+			// The build goes on without this page, so a dropped connection only delays the news.
+			timer = setTimeout(() => void poll(id, current), 5_000);
 		}
 	}
 	function changeOption(option: PublicationPostOption) {
@@ -282,6 +347,8 @@
 		const current = scope();
 		busy = true;
 		error = '';
+		unseenFailure = false;
+		if (ideate.entry?.used) ideate.entry = { ...ideate.entry, used: undefined };
 		options = [];
 		build = undefined;
 		restoringBuildId = undefined;
@@ -383,20 +450,20 @@
 					})
 				);
 				await ideate.entry.apply(option, media);
-				if (current()) ideate.open = false;
+				if (current()) finishUse();
 			} else {
 				const origin = ideate.entry?.scratchpad;
 				const draft = await commitPublicationOption(buildId, option.id, rendered, option, revision);
 				if (origin && current()) {
 					try {
-						await linkDraft(workspace, draft.publication_id, '', origin);
+						await linkDraft(workspace, draft.publication_id, origin);
 					} catch {
 						// Committing a build succeeded. Do not retry it when only linking failed.
 						if (current()) showToast(m.scratchpad_link_failed(), 'warning');
 					}
 				}
 				if (current()) {
-					ideate.open = false;
+					finishUse();
 					await goto(resolveAppPath(draft.href));
 				}
 			}
@@ -410,11 +477,38 @@
 			if (current()) using = false;
 		}
 	}
+	function finishUse() {
+		ideate.open = false;
+		finishBlankPost();
+		if (ideate.entry) ideate.entry = { ...ideate.entry, used: true };
+	}
+	/** A used idea stays resumable under its own key, so the next blank post starts empty. */
+	function finishBlankPost() {
+		if (ideate.entry?.contextKey !== blankPostContext) return;
+		removeIdeateDraft(storageKey);
+		ideate.entry = { ...ideate.entry, contextKey: `composer:${crypto.randomUUID()}` };
+		persist();
+	}
+	async function openConnectDialog() {
+		try {
+			ConnectDialog ??= (await import('#lib/components/compose/composer-connect-dialog.svelte'))
+				.default;
+			connectDialogOpen = true;
+		} catch (cause) {
+			error = toUserMessage(cause, m.accounts_load_failed());
+		}
+	}
+	async function useConnectedAccounts(ids: string[]) {
+		setId = '';
+		accountIds = [...new Set([...accountIds, ...ids])];
+		await Promise.all([accounts.refetch(), ideate.entry?.onAccountsConnected?.(ids)]);
+	}
 	async function retry() {
 		if (!build || busy) return;
 		const current = scope();
 		busy = true;
 		error = '';
+		unseenFailure = false;
 		try {
 			await receive(await retryPublicationBuild(build.id), current);
 		} catch (cause) {
@@ -451,15 +545,39 @@
 		const current = scope();
 		const fingerprint = discoveryFingerprint;
 		const input = discoveryInput;
+		// The Create page keeps the same run, so its notice has ideas to lead to.
+		const runKey = `openpost:scratchpad:${$auth.user?.id ?? ''}:${workspaceId}:discovery`;
+		const remember = (id: string) => {
+			try {
+				if (id) localStorage.setItem(runKey, id);
+				else localStorage.removeItem(runKey);
+			} catch {
+				/* The ideas still arrive here. */
+			}
+		};
 		discovering = true;
 		discoveryError = '';
 		try {
-			const result = await discoverPublicationOpportunities(input);
+			const result = await discoverPublicationOpportunities(input, undefined, {
+				remember,
+				onScreen: () => current() && onScreen
+			});
+			if (current() && visible) remember('');
 			if (current() && fingerprint === discoveryFingerprint) {
 				opportunities = result.opportunities;
 				if (!opportunities.length) discoveryError = m.ideate_no_ideas();
+				else if (!visible)
+					showToast(m.ideate_ideas_ready(), 'success', {
+						actionLabel: m.ideate_see_ideas(),
+						onAction: () => {
+							remember('');
+							ideate.show();
+						},
+						duration: 10_000
+					});
 			}
 		} catch (cause) {
+			remember('');
 			if (current() && fingerprint === discoveryFingerprint)
 				discoveryError = toUserMessage(cause, m.compose_ai_find_ideas_failed());
 		} finally {
@@ -514,6 +632,8 @@
 			opportunities = [];
 			discoveryError = '';
 			error = '';
+			watching = '';
+			checkFailed = unseenFailure = false;
 			editingIdea = true;
 			separateDraft = false;
 			const input = entry?.input;
@@ -588,8 +708,38 @@
 	});
 
 	$effect(() => {
-		ideate.status = active || seriesWorking ? 'working' : hasResults ? 'ready' : 'idle';
+		ideate.readyLabel = readyLabel;
+		ideate.status =
+			active || seriesWorking
+				? 'working'
+				: unseenFailure
+					? 'failed'
+					: hasResults && !ideate.entry?.used
+						? 'ready'
+						: 'idle';
 	});
+	$effect(() => {
+		if (onScreen) unseenFailure = false;
+	});
+	/** Changes once per result that comes into view, not on every edit to it. */
+	const seenResult = $derived(
+		onScreen && (build?.state === 'ready' || build?.state === 'failed')
+			? `${build.id}:${build.state}`
+			: ''
+	);
+	$effect(() => {
+		if (!seenResult) return;
+		untrack(() => {
+			if (!build) return;
+			if (build.result?.series?.length)
+				void notificationInbox.readAIWork(build.workspace_id, build.id);
+			else readFinishedNotice(build.workspace_id, build);
+		});
+	});
+	function seriesWritten(failed: boolean) {
+		if (onScreen && build) void notificationInbox.readAIWork(build.workspace_id, build.id);
+		announce(failed ? { message: m.ideate_posts_failed(), retry: () => ideate.show() } : undefined);
+	}
 
 	function storedEdit(option: PublicationPostOption, revision: number) {
 		return {
@@ -699,6 +849,8 @@
 		if (saveTimer) clearTimeout(saveTimer);
 	});
 </script>
+
+<svelte:document onvisibilitychange={() => (tabHidden = document.hidden)} />
 
 {#snippet content()}
 	<div class={['grid w-full max-w-6xl gap-6', variant === 'dialog' && 'mx-auto']}>
@@ -876,32 +1028,46 @@
 					{/if}
 					<div class="grid min-w-0 gap-2">
 						<p class="text-sm font-medium">{m.common_accounts()}</p>
-						<SocialSetControl
-							{workspaceId}
-							accounts={accounts.data ?? []}
-							selectedAccountIds={accountIds}
-							bind:selectedSetId={setId}
-							disabled={active || using}
-							autoApplyDefault={!build && !ideate.entry?.buildId && !ideate.entry?.input}
-							onApply={(set) =>
-								(accountIds = (set?.accounts ?? []).map((item) => item.social_account_id))}
-							onToggle={(account) => {
-								setId = '';
-								accountIds = accountIds.includes(account.id)
-									? accountIds.filter((id) => id !== account.id)
-									: [...accountIds, account.id];
-							}}
-							onSelectAll={() => {
-								setId = '';
-								accountIds = (accounts.data ?? []).map((account) => account.id);
-							}}
-							onClearAll={() => {
-								setId = '';
-								accountIds = [];
-							}}
-						/>
+						{#if noAccounts && canConnect}
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								class="h-11 justify-self-start md:h-9"
+								disabled={active || using}
+								onclick={() => void openConnectDialog()}
+								data-testid="ideate-connect-account"
+							>
+								<ThemeIcon role="add" class="size-4" />{m.common_connect_an_account()}
+							</Button>
+						{:else if noAccounts}
+							<p class="text-sm text-muted-foreground">{m.compose_needs_connected_account()}</p>
+						{:else}<SocialSetControl
+								{workspaceId}
+								accounts={accounts.data ?? []}
+								selectedAccountIds={accountIds}
+								bind:selectedSetId={setId}
+								disabled={active || using}
+								autoApplyDefault={!build && !ideate.entry?.buildId && !ideate.entry?.input}
+								onApply={(set) =>
+									(accountIds = (set?.accounts ?? []).map((item) => item.social_account_id))}
+								onToggle={(account) => {
+									setId = '';
+									accountIds = accountIds.includes(account.id)
+										? accountIds.filter((id) => id !== account.id)
+										: [...accountIds, account.id];
+								}}
+								onSelectAll={() => {
+									setId = '';
+									accountIds = (accounts.data ?? []).map((account) => account.id);
+								}}
+								onClearAll={() => {
+									setId = '';
+									accountIds = [];
+								}}
+							/>{/if}
 					</div>
-					{#if !accountIds.length && !accounts.isPending && !accounts.error}
+					{#if !accountIds.length && !noAccounts && !accounts.isPending && !accounts.error}
 						<p class="text-sm text-muted-foreground">{m.compose_select_account()}</p>
 					{/if}
 					<Disclosure
@@ -1036,7 +1202,10 @@
 						variant === 'dialog' && 'mx-auto'
 					]}
 				>
-					<p class="text-sm" role="status">{progress}</p>
+					<div class="min-w-0">
+						<p class="text-sm" role="status">{progress}</p>
+						<BackgroundHint inPage={variant === 'page'} />
+					</div>
 					{#if build}<Button variant="ghost" size="sm" onclick={() => void cancel()}
 							>{m.common_cancel()}</Button
 						>{/if}
@@ -1049,7 +1218,7 @@
 				</p>{/if}
 			{#if options.length && ideate.entry?.apply}
 				<label class="flex min-h-11 items-center gap-2 text-sm"
-					><Checkbox bind:checked={separateDraft} />{m.ideate_separate_draft()}</label
+					><Switch bind:checked={separateDraft} />{m.ideate_separate_draft()}</label
 				>
 			{/if}
 			{#if build?.result?.series?.length}
@@ -1058,6 +1227,7 @@
 						onUpdated={(next) => void receive(next, scope())}
 						onOpen={(id) => openContext({ workspaceId, contextKey: id, buildId: id })}
 						onWorking={(working) => (seriesWorking = working)}
+						onWritten={seriesWritten}
 					/>{/key}
 			{/if}
 			{#if build?.series_origin}<Button
@@ -1093,16 +1263,8 @@
 	</div>
 {/snippet}
 
-<!-- Rendered once and moved, never re-rendered: series generation lives in the
-     content's children, so switching between page and dialog must keep them. -->
-<div class="min-w-0" use:moveInto={variant === 'page' ? pageSlot : dialogBody}>
-	{@render content()}
-</div>
-
-{#if variant === 'page'}
-	<div bind:this={pageSlot} data-testid="ideate-page" class="min-w-0"></div>
-{/if}
-
+<!-- The dialog comes first: layers stack in the order they mount, so every picker, list and
+     tooltip inside the content below opens above it. -->
 <Dialog.Root bind:open={ideate.open}>
 	<Dialog.Content
 		forceMount
@@ -1114,7 +1276,7 @@
 		data-testid="ideate-dialog"
 	>
 		<Dialog.Header class="shrink-0 border-b px-4 py-4 pe-14 sm:px-6">
-			<Dialog.Title>{m.common_ideas()}</Dialog.Title>
+			<Dialog.Title>{m.compose_write_with_ai()}</Dialog.Title>
 			{#if !builderUnavailable && !active && (editingIdea || !hasResults)}
 				<Dialog.Description class="mt-1 text-sm text-muted-foreground">
 					{seriesMode ? m.series_description() : m.ideate_description()}
@@ -1127,6 +1289,16 @@
 		></div>
 	</Dialog.Content>
 </Dialog.Root>
+
+<!-- Rendered once and moved, never re-rendered: series generation lives in the
+     content's children, so switching between page and dialog must keep them. -->
+<div class="min-w-0" use:moveInto={variant === 'page' ? pageSlot : dialogBody}>
+	{@render content()}
+</div>
+
+{#if variant === 'page'}
+	<div bind:this={pageSlot} data-testid="ideate-page" class="min-w-0"></div>
+{/if}
 
 <MediaPicker
 	bind:open={mediaPickerOpen}
@@ -1155,3 +1327,10 @@
 		);
 	}}
 />
+
+{#if ConnectDialog}
+	<ConnectDialog
+		bind:open={connectDialogOpen}
+		onConnected={(ids) => void useConnectedAccounts(ids)}
+	/>
+{/if}

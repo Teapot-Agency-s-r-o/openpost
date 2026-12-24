@@ -19,14 +19,13 @@
 	const entrySchema = z.object({
 		contextKey: z.string(),
 		buildId: z.string().optional(),
-		open: z.boolean(),
 		scratchpad: z
 			.object({ item_id: z.string(), expected_revision: z.number().int().positive() })
 			.optional()
 	});
 	// One builder instance owns generation, so leaving the Ideas page never stops
 	// a running build. On that page it moves into the page and renders inline.
-	const onIdeasPage = $derived(isAppRouteInFamily(page.url.pathname, 'ideate'));
+	const onIdeasPage = $derived(isAppRouteInFamily(page.url.pathname, 'ideas'));
 	const pageTarget = $derived(onIdeasPage ? ideate.pageTarget : undefined);
 	const identity = $derived(`${$auth.user?.id ?? ''}:${workspaceCtx.currentWorkspace?.id ?? ''}`);
 	$effect(() => {
@@ -40,13 +39,13 @@
 						JSON.parse(sessionStorage.getItem(`openpost:ideate:last:${next}`) ?? '{}')
 					);
 					if (parsed.success && !ideate.entry) {
-						ideate.show({
+						// Kept words and running builds come back; the dialog waits to be asked for.
+						ideate.select({
 							workspaceId: workspaceCtx.currentWorkspace.id,
 							contextKey: parsed.data.contextKey,
 							buildId: parsed.data.buildId,
 							scratchpad: parsed.data.scratchpad
 						});
-						ideate.open = parsed.data.open;
 						load();
 					}
 				} catch {
@@ -58,17 +57,19 @@
 	});
 	$effect(() => {
 		const entry = ideate.entry,
-			open = ideate.open,
 			key = identity;
 		if (!entry || entry.workspaceId !== workspaceCtx.currentWorkspace?.id) return;
 		try {
+			if (entry.used) {
+				sessionStorage.removeItem(`openpost:ideate:last:${key}`);
+				return;
+			}
 			sessionStorage.setItem(
 				`openpost:ideate:last:${key}`,
 				JSON.stringify({
 					contextKey: entry.contextKey,
 					buildId: entry.buildId,
-					scratchpad: entry.scratchpad,
-					open
+					scratchpad: entry.scratchpad
 				})
 			);
 		} catch {
@@ -109,12 +110,14 @@
 		{#key identity}<Component variant={pageTarget ? 'page' : 'dialog'} />{/key}
 	</div>
 {/if}
-{#if !ideate.open && ideate.status !== 'idle' && !onIdeasPage}
+{#if !ideate.open && ideate.status !== 'idle' && !pageTarget}
 	<div class="fixed end-4 bottom-[calc(var(--mobile-bottom-nav-clearance,0px)+1rem)] z-30">
 		<Button variant="secondary" onclick={() => ideate.show()}
-			>{m.common_ideas()} · {ideate.status === 'working'
-				? m.ideate_generating()
-				: m.ideate_resume()}</Button
+			>{ideate.status === 'working'
+				? `${m.compose_write_with_ai()} · ${m.ideate_generating()}`
+				: ideate.status === 'failed'
+					? m.ideate_posts_failed()
+					: ideate.readyLabel}</Button
 		>
 	</div>
 {/if}

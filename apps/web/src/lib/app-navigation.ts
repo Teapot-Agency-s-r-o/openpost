@@ -1,13 +1,16 @@
 import type { ReadonlyURL } from '$app/state';
+import type { LandingPreference } from '#lib/stores/sidebar-preferences.svelte.ts';
+
 export type PrimaryNavigationItem = {
 	id:
 		| 'new'
+		| 'today'
 		| 'publications'
 		| 'review'
 		| 'communications'
 		| 'analytics'
 		| 'links'
-		| 'ideate'
+		| 'ideas'
 		| 'studio'
 		| 'media'
 		| 'workflows'
@@ -20,8 +23,10 @@ export type PrimaryNavigationItem = {
 };
 
 export type AppRouteFamily =
-	| 'ideate'
+	| 'ideas'
 	| 'root'
+	| 'today'
+	| 'search'
 	| 'publications'
 	| 'review'
 	| 'communications'
@@ -37,11 +42,13 @@ export type AppRouteFamily =
 
 const appRouteFamilies = {
 	root: ['/'],
+	today: ['/today'],
+	search: ['/search'],
 	publications: ['/publications', '/calendar'],
 	review: ['/review'],
 	communications: ['/inbox', '/grow'],
 	growth: ['/grow'],
-	ideate: ['/ideate'],
+	ideas: ['/ideas'],
 	workflows: ['/workflows'],
 	analytics: ['/analytics'],
 	links: ['/analytics/links'],
@@ -63,6 +70,7 @@ const appRouteFamilies = {
 
 export const primaryNavigation: PrimaryNavigationItem[] = [
 	{ id: 'new', label: 'New post', href: '/', family: 'root', mobile: true },
+	{ id: 'today', label: 'Today', href: '/today', family: 'today', mobile: true },
 	{
 		id: 'publications',
 		label: 'Posts',
@@ -99,10 +107,10 @@ export const primaryNavigation: PrimaryNavigationItem[] = [
 		mobile: false
 	},
 	{
-		id: 'ideate',
-		label: 'Create',
-		href: '/ideate',
-		family: 'ideate',
+		id: 'ideas',
+		label: 'Ideas',
+		href: '/ideas',
+		family: 'ideas',
 		mobile: false
 	},
 	{
@@ -142,22 +150,17 @@ export const primaryNavigation: PrimaryNavigationItem[] = [
 	}
 ];
 
-const overviewNavigationIds = [
-	'publications',
-	'review',
-	'communications',
-	'analytics',
-	'links'
-] as const;
-const makeNavigationIds = ['ideate', 'studio', 'media', 'workflows'] as const;
-const mobileNavigationOrder = ['publications', 'new', 'communications'] as const;
+// What a founder opens every day comes first; the rest is visited for a reason.
+const dailyNavigationIds = ['today', 'publications', 'review', 'communications', 'ideas'] as const;
+const otherNavigationIds = ['analytics', 'links', 'studio', 'media', 'workflows'] as const;
+const mobileNavigationOrder = ['today', 'publications', 'new', 'communications'] as const;
 
 function navigationItems(ids: readonly PrimaryNavigationItem['id'][]) {
 	return ids.map((id) => primaryNavigation.find((item) => item.id === id)!);
 }
 
-export const overviewNavigation = navigationItems(overviewNavigationIds);
-export const makeNavigation = navigationItems(makeNavigationIds);
+export const dailyNavigation = navigationItems(dailyNavigationIds);
+export const otherNavigation = navigationItems(otherNavigationIds);
 export const mobileNavigation = navigationItems(mobileNavigationOrder);
 
 /**
@@ -183,7 +186,7 @@ export function canReviewInWorkspace(
 }
 
 type NavigationWorkspace =
-	| { role: string; can_approve: boolean; review_only_access?: boolean }
+	| { role: string; can_approve: boolean; review_only_access?: boolean; plan_required?: boolean }
 	| null
 	| undefined;
 
@@ -217,12 +220,29 @@ const confinedApproverSettingsTabs = [
 	'notifications',
 	'security'
 ];
+
+/**
+ * A hosted Workspace opens once its organization has a plan. Until then its people reach
+ * checkout, and the settings they need to look after or delete what is theirs.
+ */
+export function isPlanRequired(workspace: NavigationWorkspace): boolean {
+	return Boolean(workspace?.plan_required);
+}
+
+const planlessSettingsTabs = ['profile', 'preferences', 'security', 'general', 'plan', 'ownership'];
+
 /** Whether a Settings destination works for the current member of this Workspace. */
 export function isSettingsTabAvailable(workspace: NavigationWorkspace, tab: string): boolean {
+	if (isPlanRequired(workspace) && !planlessSettingsTabs.includes(tab)) return false;
 	return !isConfinedApprover(workspace) || confinedApproverSettingsTabs.includes(tab);
 }
 
-const confinedApproverBlockedRoutes = ['/draft-import', '/inbox/engagement', '/inbox/messages'];
+const confinedApproverBlockedRoutes = [
+	'/draft-import',
+	'/inbox/engagement',
+	'/inbox/messages',
+	'/inbox/regulars'
+];
 
 /**
  * Where a confined client goes instead of a workspace route they cannot use,
@@ -255,11 +275,13 @@ export function confinedApproverRedirect(
 	return blocked ? '/review' : null;
 }
 
-/** Where opening the app lands when the composer is not requested. */
+/** Where opening the app lands when the composer is not wanted, or not open to this member. */
 export function appEntryPath(
-	workspace: { role: string } | null | undefined
-): '/review' | '/publications' {
-	return workspace?.role === 'approver' ? '/review' : '/publications';
+	workspace: { role: string } | null | undefined,
+	landing: LandingPreference
+): '/review' | '/publications' | '/today' {
+	if (workspace?.role === 'approver') return '/review';
+	return landing === 'posts' ? '/publications' : '/today';
 }
 
 export function isNavigationItemActive(item: PrimaryNavigationItem, pathname: string): boolean {

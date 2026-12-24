@@ -409,10 +409,16 @@ test.describe("post list and details", () => {
         '{"error_code":"meta:media_download_failed:1:2207052","media_failure":{"operation":"create_container","item":7,"trace_id":"fb-7"}}');
     `);
     await page.goto(`/publications/${post.id}`);
-    const failure = page.getByRole("listitem").filter({ hasText: "Provider delivery failed" });
-    await expect(failure).toContainText("2207052");
+    // Teapot keeps its own Posts list; the post page is upstream's (v9.31), history in a drawer.
+    await page.getByRole("button", { name: "Post actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Version history", exact: true }).click();
+    const failure = page
+      .getByRole("dialog")
+      .getByRole("listitem")
+      .filter({ hasText: "Could not publish" });
+    await expect(failure.getByText(/2207052/)).toBeHidden();
     await failure.getByText("Delivery details", { exact: true }).click();
-    await expect(failure.getByText(/media_item=7.*fb-7/)).toBeVisible();
+    await expect(failure.getByText(/2207052.*media_item=7.*fb-7/s)).toBeVisible();
   });
 
   test("published records show a confirmed local removal action", async ({ page, request }) => {

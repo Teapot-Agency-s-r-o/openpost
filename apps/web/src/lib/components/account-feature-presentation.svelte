@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Switch } from '@openpost/ui/components/switch';
 	import { Label } from '@openpost/ui/components/label';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { components } from '#lib/api/types.js';
@@ -64,9 +64,7 @@
 
 	function availabilityNote(f: Feature): string {
 		if (f.availability === 'missing_scope') {
-			const scopes = (f.missing_scopes ?? f.required_scopes ?? []).join(', ');
-			if (!scopes) return m.account_setup_reconnect_for_permissions();
-			return m.account_setup_availability_missing_scope({ scopes });
+			return m.account_setup_reconnect_for_permissions();
 		}
 		if (f.availability === 'plan_restricted') {
 			return m.account_setup_availability_plan_restricted();
@@ -112,12 +110,12 @@
 					{/if}
 				</span>
 			</Label>
-			<Checkbox
+			<Switch
 				id={`feature-${accountId}-${key}`}
 				class="mt-0.5 shrink-0"
 				checked={checkedFor(key)}
 				{disabled}
-				onCheckedChange={(v) => onToggle(key, Boolean(v))}
+				onCheckedChange={(v) => onToggle(key, v)}
 			/>
 		</div>
 	{/if}

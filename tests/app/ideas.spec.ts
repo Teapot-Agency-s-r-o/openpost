@@ -101,7 +101,7 @@ test.describe("ideate", () => {
           ${sql(JSON.stringify({ input }))},${sql(JSON.stringify({ canonical_text: "", sources: [], direction, destinations: [], options, skipped: [], review_flags: [] }))},${sql(now)},${sql(now)});
     `);
     await authenticatePage(page, auth.token);
-    await page.goto(`/ideate?build=${buildID}`);
+    await page.goto(`/ideas?build=${buildID}`);
     const choices = page.getByRole("button", {
       name: "Use this post",
       exact: true,
@@ -184,17 +184,21 @@ test.describe("ideate", () => {
     await expect(page.getByText("Sent for approval", { exact: true }).first()).toBeVisible();
     await expect(ownerReview).toBeHidden();
     await authenticatePage(page, reviewer.token);
-    await page.goto("/ideate");
+    await page.goto("/ideas");
     await expect(page).toHaveURL(/\/publications$/);
     await expect(page.getByTestId("ideate-page")).toHaveCount(0);
     await expect(page.getByTestId("sidebar-new-post")).toHaveCount(0);
     await page.goto(`/publications/${post.id}?workspace_id=${workspace.id}`);
     await page.getByRole("button", { name: "Awaiting client approval", exact: true }).click();
-    const reviewDialog = page.getByRole("dialog", {
-      name: "Client review",
-      exact: true,
-    });
-    const preview = reviewDialog.getByTestId("composer-account-preview").first();
+    await page
+      .getByRole("dialog", { name: "Client review", exact: true })
+      .getByRole("link", { name: "Open review", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/review\?/);
+    const item = page
+      .getByRole("listitem")
+      .filter({ hasText: "Offline drafts are now available." });
+    const preview = item.getByTestId("composer-account-preview").first();
     await expect(
       preview.getByText("Offline drafts are now available.", { exact: true }),
     ).toBeVisible();
@@ -207,14 +211,8 @@ test.describe("ideate", () => {
     await expect
       .poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime))
       .toBeGreaterThan(0.1);
-    await expect(
-      reviewDialog.getByRole("button", {
-        name: "Approve this version",
-        exact: true,
-      }),
-    ).toBeEnabled();
-    await reviewDialog.getByRole("button", { name: "Approve this version", exact: true }).click();
-    await expect(reviewDialog.getByText("Client approved", { exact: true }).first()).toBeVisible();
+    await item.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(item.getByText("Approved", { exact: true })).toBeVisible();
     const checked = await request.get(`/api/v1/publications/${post.id}`, {
       headers: { Authorization: `Bearer ${owner.token}` },
     });
@@ -246,10 +244,10 @@ test.describe("custom prompts", () => {
     );
     await page.goto("/prompts");
     const search = page.getByRole("searchbox", { name: "Search prompts" });
-    const row = page.getByRole("article").filter({ hasText: text });
+    const row = page.getByRole("listitem").filter({ hasText: text });
     await expect(row).toBeVisible();
     await expect(row).not.toContainText(example);
-    const examples = page.getByRole("checkbox", { name: "Show examples" });
+    const examples = page.getByRole("switch", { name: "Show examples" });
     await examples.click();
     await expect(row).toContainText(example);
     await examples.click();
@@ -295,7 +293,7 @@ test.describe("custom prompts", () => {
     expect(create.ok()).toBe(true);
     await authenticatePage(page, member.token);
     await page.goto(`/prompts?workspace=${workspace.id}`);
-    const row = page.getByRole("article").filter({ hasText: text });
+    const row = page.getByRole("listitem").filter({ hasText: text });
     await expect(row).toBeVisible();
     await expect(row.getByRole("button", { name: "Delete prompt" })).toHaveCount(0);
   });
@@ -381,5 +379,42 @@ test.describe("custom prompts", () => {
     expect(foreignAfter.find((prompt: { id: string }) => prompt.id === foreign.id)).toEqual(
       foreign,
     );
+  });
+
+  test("opens account choices above the dialog and stays closed after a reload", async ({
+    page,
+    request,
+  }) => {
+    const auth = await registerUser(request, `write-ai-${randomUUID()}@example.com`);
+    const workspace = await createWorkspace(request, auth.token, "Write with AI");
+    await page.route("**/api/v1/publication-builds/config", (route) =>
+      route.fulfill({ json: { available: true } }),
+    );
+    await authenticatePage(page, auth.token);
+    await page.goto(`/?workspace_id=${workspace.id}`);
+    const open = page.getByRole("button", { name: "Write with AI", exact: true });
+    const dialog = page.getByTestId("ideate-dialog");
+    const idea = dialog.getByLabel("What do you want to post about?");
+    await open.click();
+    await dialog.getByTestId("ideate-connect-account").click();
+    await expect(page.getByTestId("composer-connect-dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("composer-connect-dialog")).toBeHidden();
+    await idea.fill("Glaze day");
+
+    const accountID = randomUUID();
+    execute(
+      `INSERT INTO social_accounts (id,workspace_id,slug,platform,account_id,account_username,access_token_encrypted,is_active) VALUES ('${accountID}','${workspace.id}','write-ai','bluesky','${accountID}','kiln-account','\\x00',true);`,
+    );
+    await page.reload();
+    await expect(open).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await open.click();
+    await expect(idea).toHaveValue("Glaze day");
+    await dialog.getByTestId("composer-account-control").click();
+    // A real click fails when the dialog covers the list.
+    const account = page.getByTestId("composer-account-row").filter({ hasText: "kiln-account" });
+    await account.click();
+    await expect(dialog.getByTestId("composer-account-control")).toContainText("kiln-account");
   });
 });

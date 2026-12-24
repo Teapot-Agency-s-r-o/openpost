@@ -55,6 +55,10 @@
 	let revealID = $state('');
 	let previousIDs: Set<string> | undefined;
 	let connectionWarning = $state(false);
+	/** Brings a step into view, for when the workspace over the canvas has moved to another one. */
+	export function reveal(id: string) {
+		revealID = id;
+	}
 	export function organize() {
 		onlayout?.({});
 		layoutVersion++;

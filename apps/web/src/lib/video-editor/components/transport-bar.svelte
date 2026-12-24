@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { toUserMessage } from '#lib/errors.ts';
 	import { onMount } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { createExportableSequences } from '../export/exportable-sequences';
@@ -80,10 +81,11 @@
 			: m.video_editor_quality_full()
 	);
 	let fullscreen = $state(false);
-	// Below 520px the bar hides its step, stop and preview zoom buttons; the
-	// options menu then lists the transport ones it hid.
+	// Below 520px (900px with touch-sized buttons) the bar hides its step, stop
+	// and preview zoom buttons; the options menu then lists the transport ones.
+	const touch = new MediaQuery('pointer: coarse');
 	let barWidth = $state(0);
-	const compact = $derived(barWidth > 0 && barWidth < 520);
+	const compact = $derived(barWidth > 0 && barWidth < (touch.current ? 900 : 520));
 
 	function shortcut(id: EditorShortcutId): string {
 		const binding = keyboardShortcuts.bindings[id];
@@ -96,6 +98,8 @@
 		formatTimelinePreviewTimecode($timelinePreviewScrub.frame ?? playhead.frame, fps)
 	);
 	const durationTimecode = $derived(formatTimelinePreviewTimecode(totalFrames, fps));
+	// Avoid calling paraglide (which reads document.cookie) on every playback frame.
+	const goToTimeLabel = $derived(m.video_editor_go_to_time());
 
 	let timeDraft = $state<string | null>(null);
 	let timeInvalid = $state(false);
@@ -216,7 +220,7 @@
 >
 	<div class="flex shrink-0 items-center gap-0.5">
 		<Button
-			class="hidden @min-[520px]/program:inline-flex"
+			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			disabled={timelineStore.seekLocked}
@@ -226,7 +230,7 @@
 			<ProtectedIcon icon="editor-skip-back" />
 		</Button>
 		<Button
-			class="hidden @min-[520px]/program:inline-flex"
+			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			disabled={timelineStore.seekLocked}
@@ -252,7 +256,7 @@
 			{#if playing}<ProtectedIcon icon="pause" />{:else}<ProtectedIcon icon="play" />{/if}
 		</Button>
 		<Button
-			class="hidden @min-[520px]/program:inline-flex"
+			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			disabled={timelineStore.seekLocked}
@@ -262,7 +266,7 @@
 			<ProtectedIcon icon="editor-stop" />
 		</Button>
 		<Button
-			class="hidden @min-[520px]/program:inline-flex"
+			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			disabled={timelineStore.seekLocked}
@@ -344,20 +348,21 @@
 				onblur={() => (timeDraft = null)}
 			/>
 		{:else}
-			<Tip label={m.video_editor_go_to_time()}>
+			<Tip label={goToTimeLabel}>
 				{#snippet trigger(props)}
 					<button
 						{...props}
 						type="button"
 						class="rounded px-1 font-medium text-[var(--video-editor-text)] hover:bg-[var(--video-editor-control)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)]"
-						aria-label={`${m.video_editor_go_to_time()}, ${timecode} / ${durationTimecode}`}
+						aria-label={`${goToTimeLabel}, ${timecode} / ${durationTimecode}`}
 						data-transport-timecode
 						onclick={startTimeEdit}>{timecode}</button
 					>
 				{/snippet}
 			</Tip>
 		{/if}
-		<span class="text-[var(--video-editor-muted)] max-[479px]:hidden"
+		<span
+			class="text-[var(--video-editor-muted)] max-[479px]:hidden [@media(pointer:coarse)]:@max-[639px]/program:hidden"
 			><span class="mx-0.5 opacity-50" aria-hidden="true">/</span>{durationTimecode}</span
 		>
 	</span>
@@ -512,7 +517,7 @@
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 		<Button
-			class="hidden @min-[520px]/program:inline-flex"
+			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			aria-label={m.video_editor_preview_zoom_out()}
@@ -553,7 +558,7 @@
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 		<Button
-			class="hidden @min-[520px]/program:inline-flex"
+			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			aria-label={m.video_editor_preview_zoom_in()}
@@ -583,7 +588,7 @@
 					{...props}
 					size="icon-xs"
 					variant={theaterActive ? 'secondary' : 'ghost'}
-					class="hidden @min-[520px]/program:inline-flex"
+					class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 					aria-label={theaterActive
 						? m.video_editor_exit_theater_mode()
 						: m.video_editor_enter_theater_mode()}

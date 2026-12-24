@@ -12,7 +12,7 @@ Assistants discover the exact input schema from the server, so this page is for 
 
 | Group                                                              | Tools |
 | ------------------------------------------------------------------ | ----- |
-| [Workspaces and accounts](#workspaces-and-accounts)                | 7     |
+| [Workspaces and accounts](#workspaces-and-accounts)                | 8     |
 | [Scratchpad and writing](#scratchpad-and-writing)                  | 9     |
 | [Posts](#posts)                                                    | 12    |
 | [Delivery and results](#delivery-and-results)                      | 6     |
@@ -20,8 +20,8 @@ Assistants discover the exact input schema from the server, so this page is for 
 | [Media](#media)                                                    | 7     |
 | [Tracked links](#tracked-links)                                    | 6     |
 | [Editor sessions and projects](#editor-sessions-and-projects)      | 12    |
-| [Video editing](#video-editing)                                    | 10    |
-| [Source media analysis](#source-media-analysis)                    | 13    |
+| [Video editing](#video-editing)                                    | 11    |
+| [Source media analysis](#source-media-analysis)                    | 15    |
 | [Image editing](#image-editing)                                    | 2     |
 | [Library, styles and preferences](#library-styles-and-preferences) | 13    |
 | [Help and links](#help-and-links)                                  | 2     |
@@ -29,7 +29,7 @@ Assistants discover the exact input schema from the server, so this page is for 
 
 ## Workspaces and accounts
 
-Find the workspace and the connected accounts a post can target, and check whether each network is ready.
+Find the workspace, anything in it and the connected accounts a post can target, and check whether each network is ready.
 
 | Tool                                                                      | Access                  | What it does                                                                                                                            |
 | ------------------------------------------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -40,6 +40,7 @@ Find the workspace and the connected accounts a post can target, and check wheth
 | [`resolve_publishing_capabilities`](#resolve_publishing_capabilities)     | Read, reaches a network | Check account formats, media and text limits, required settings, validation issues and publishing readiness for proposed post segments. |
 | [`search_account_publishing_options`](#search_account_publishing_options) | Read, reaches a network | Search a connected account's publishing options, such as boards or playlists.                                                           |
 | [`lookup_mentions`](#lookup_mentions)                                     | Read                    | Search people on Bluesky or Mastodon, look up an exact LinkedIn company page vanity name, or find mentions for a Discord bot.           |
+| [`search_workspace`](#search_workspace)                                   | Read                    | Find posts with their variants and thread parts, comments and messages, notes, tracked links, media and accounts by their words.        |
 
 ### list_workspaces
 
@@ -126,6 +127,23 @@ Access: Read.
 | `account_id` (required)   | string |                                                                                                        |
 | `workspace_id` (required) | string |                                                                                                        |
 | `query`                   | string | Use at least two characters to search for people. Omit for Discord bot role and broadcast suggestions. |
+
+### search_workspace
+
+**Search a workspace.** Find posts with their variants and thread parts, comments and messages, notes, tracked links, media and accounts by their words. Every word must match the start of a word; accents and case do not matter. Each result quotes the words around the match and says where they are. close means there was no exact match and these are near spellings. Returns structured operation data in the structured result.
+
+Access: Read.
+
+| Argument                  | Type     | Description                                                               |
+| ------------------------- | -------- | ------------------------------------------------------------------------- |
+| `q` (required)            | string   | Words to look for. Quotes ask for a phrase and a minus leaves a word out. |
+| `workspace_id` (required) | string   |                                                                           |
+| `before`                  | string   | Only what happened before this time.                                      |
+| `from`                    | string   | Only what happened at or after this time.                                 |
+| `kinds`                   | string[] | Only these kinds.                                                         |
+| `limit`                   | integer  | Results of each kind. Defaults to 20.                                     |
+| `platform`                | string   | Only posts, messages and accounts of this network.                        |
+| `sort`                    | string   | Defaults to best. One of `best`, `newest`.                                |
 
 ## Scratchpad and writing
 
@@ -970,9 +988,9 @@ Work with an Image Editor or Video Editor that is open in the person's browser. 
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `workspace_id` (required) | string |             |
+| Argument       | Type   | Description                    |
+| -------------- | ------ | ------------------------------ |
+| `workspace_id` | string | Optional with one open editor. |
 
 ### editor_context
 
@@ -980,26 +998,26 @@ Access: Read.
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument       | Type   | Description                    |
+| -------------- | ------ | ------------------------------ |
+| `session_id`   | string | Optional with one open editor. |
+| `workspace_id` | string | Optional with one open editor. |
 
 ### editor_reference
 
-**Editor operation reference.** Search and page the editor reference instead of reading it whole. kind narrows to guide (units, batches, queue rules), operation (MCP tools), action (the original video_edit and image_edit action kinds), command (Video Editor commands with JSON Schema arguments, read live from the connected editor: pass session_id) or recipe (worked workflows). query matches names and descriptions. Start with kind guide, then command with a query such as "caption" or "track". Returns structured operation data in the structured result.
+**Editor operation reference.** Search and page the editor reference instead of reading it whole. kind narrows to guide (units, batches, queue rules), operation (MCP tools), action (the original video_edit and image_edit action kinds), command (Video Editor commands with JSON Schema arguments, read live from the connected editor) or recipe (worked workflows). query matches names and descriptions. Start with kind guide, then command with a query such as "caption" or "track". Returns structured operation data in the structured result.
 
 Access: Read.
 
-| Argument                  | Type    | Description                                                                          |
-| ------------------------- | ------- | ------------------------------------------------------------------------------------ |
-| `editor_kind` (required)  | string  | One of `video`, `image`.                                                             |
-| `workspace_id` (required) | string  |                                                                                      |
-| `kind`                    | string  | One of `guide`, `operation`, `action`, `command`, `recipe`.                          |
-| `limit`                   | integer |                                                                                      |
-| `offset`                  | integer |                                                                                      |
-| `query`                   | string  |                                                                                      |
-| `session_id`              | string  | Required for kind command: the connected Video Editor lists the commands it can run. |
+| Argument       | Type    | Description                                                 |
+| -------------- | ------- | ----------------------------------------------------------- |
+| `editor_kind`  | string  | One of `video`, `image`.                                    |
+| `kind`         | string  | One of `guide`, `operation`, `action`, `command`, `recipe`. |
+| `limit`        | integer |                                                             |
+| `offset`       | integer |                                                             |
+| `query`        | string  |                                                             |
+| `session_id`   | string  | Optional with one open editor. Kind command reads from it.  |
+| `workspace_id` | string  | Optional with one open editor.                              |
 
 ### editor_reveal
 
@@ -1007,16 +1025,16 @@ Access: Read.
 
 Access: Full.
 
-| Argument                       | Type    | Description                            |
-| ------------------------------ | ------- | -------------------------------------- |
-| `expected_revision` (required) | string  |                                        |
-| `project_id` (required)        | string  |                                        |
-| `session_id` (required)        | string  |                                        |
-| `workspace_id` (required)      | string  |                                        |
-| `frame`                        | integer | Video Editor playhead frame.           |
-| `item_id`                      | string  | Video Editor item to select.           |
-| `layer_id`                     | string  | Optional Image Editor layer to select. |
-| `page_id`                      | string  | Image Editor page to open.             |
+| Argument            | Type    | Description                            |
+| ------------------- | ------- | -------------------------------------- |
+| `expected_revision` | string  | Optional with one open editor.         |
+| `frame`             | integer | Video Editor playhead frame.           |
+| `item_id`           | string  | Video Editor item to select.           |
+| `layer_id`          | string  | Optional Image Editor layer to select. |
+| `page_id`           | string  | Image Editor page to open.             |
+| `project_id`        | string  | Optional with one open editor.         |
+| `session_id`        | string  | Optional with one open editor.         |
+| `workspace_id`      | string  | Optional with one open editor.         |
 
 ### project_list
 
@@ -1024,13 +1042,13 @@ Access: Full.
 
 Access: Read.
 
-| Argument                  | Type    | Description                                                           |
-| ------------------------- | ------- | --------------------------------------------------------------------- |
-| `session_id` (required)   | string  |                                                                       |
-| `workspace_id` (required) | string  |                                                                       |
-| `limit`                   | integer |                                                                       |
-| `offset`                  | integer |                                                                       |
-| `storage`                 | string  | Defaults to the storage of the open project. One of `cloud`, `local`. |
+| Argument       | Type    | Description                                                           |
+| -------------- | ------- | --------------------------------------------------------------------- |
+| `limit`        | integer |                                                                       |
+| `offset`       | integer |                                                                       |
+| `session_id`   | string  | Optional with one open editor.                                        |
+| `storage`      | string  | Defaults to the storage of the open project. One of `cloud`, `local`. |
+| `workspace_id` | string  | Optional with one open editor.                                        |
 
 ### project_create
 
@@ -1038,17 +1056,17 @@ Access: Read.
 
 Access: Full.
 
-| Argument                  | Type    | Description                                                           |
-| ------------------------- | ------- | --------------------------------------------------------------------- |
-| `name` (required)         | string  |                                                                       |
-| `request_id` (required)   | string  |                                                                       |
-| `session_id` (required)   | string  |                                                                       |
-| `workspace_id` (required) | string  |                                                                       |
-| `fps`                     | integer |                                                                       |
-| `height`                  | integer | Use 1080x1920 for vertical video.                                     |
-| `open`                    | boolean | Open the new project in the connected tab after creating it.          |
-| `storage`                 | string  | Defaults to the storage of the open project. One of `cloud`, `local`. |
-| `width`                   | integer |                                                                       |
+| Argument          | Type    | Description                                                           |
+| ----------------- | ------- | --------------------------------------------------------------------- |
+| `name` (required) | string  |                                                                       |
+| `fps`             | integer |                                                                       |
+| `height`          | integer | Use 1080x1920 for vertical video.                                     |
+| `open`            | boolean | Open the new project in the connected tab after creating it.          |
+| `request_id`      | string  | Optional with one open editor.                                        |
+| `session_id`      | string  | Optional with one open editor.                                        |
+| `storage`         | string  | Defaults to the storage of the open project. One of `cloud`, `local`. |
+| `width`           | integer |                                                                       |
+| `workspace_id`    | string  | Optional with one open editor.                                        |
 
 ### project_open
 
@@ -1056,13 +1074,13 @@ Access: Full.
 
 Access: Full.
 
-| Argument                  | Type   | Description                                                           |
-| ------------------------- | ------ | --------------------------------------------------------------------- |
-| `project_id` (required)   | string |                                                                       |
-| `request_id` (required)   | string |                                                                       |
-| `session_id` (required)   | string |                                                                       |
-| `workspace_id` (required) | string |                                                                       |
-| `storage`                 | string | Defaults to the storage of the open project. One of `cloud`, `local`. |
+| Argument                | Type   | Description                                                           |
+| ----------------------- | ------ | --------------------------------------------------------------------- |
+| `project_id` (required) | string |                                                                       |
+| `request_id`            | string | Optional with one open editor.                                        |
+| `session_id`            | string | Optional with one open editor.                                        |
+| `storage`               | string | Defaults to the storage of the open project. One of `cloud`, `local`. |
+| `workspace_id`          | string | Optional with one open editor.                                        |
 
 ### editor_work_status
 
@@ -1070,10 +1088,10 @@ Access: Full.
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `request_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument                | Type   | Description                    |
+| ----------------------- | ------ | ------------------------------ |
+| `request_id` (required) | string |                                |
+| `workspace_id`          | string | Optional with one open editor. |
 
 ### editor_work_cancel
 
@@ -1081,10 +1099,10 @@ Access: Read.
 
 Access: Full.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `request_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument                | Type   | Description                    |
+| ----------------------- | ------ | ------------------------------ |
+| `request_id` (required) | string |                                |
+| `workspace_id`          | string | Optional with one open editor. |
 
 ### editor_history_inspect
 
@@ -1092,10 +1110,10 @@ Access: Full.
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument       | Type   | Description                    |
+| -------------- | ------ | ------------------------------ |
+| `session_id`   | string | Optional with one open editor. |
+| `workspace_id` | string | Optional with one open editor. |
 
 ### editor_history_undo
 
@@ -1103,13 +1121,13 @@ Access: Read.
 
 Access: Full.
 
-| Argument                       | Type   | Description |
-| ------------------------------ | ------ | ----------- |
-| `expected_revision` (required) | string |             |
-| `project_id` (required)        | string |             |
-| `request_id` (required)        | string |             |
-| `session_id` (required)        | string |             |
-| `workspace_id` (required)      | string |             |
+| Argument            | Type   | Description                    |
+| ------------------- | ------ | ------------------------------ |
+| `expected_revision` | string | Optional with one open editor. |
+| `project_id`        | string | Optional with one open editor. |
+| `request_id`        | string | Optional with one open editor. |
+| `session_id`        | string | Optional with one open editor. |
+| `workspace_id`      | string | Optional with one open editor. |
 
 ### editor_history_redo
 
@@ -1117,13 +1135,13 @@ Access: Full.
 
 Access: Full.
 
-| Argument                       | Type   | Description |
-| ------------------------------ | ------ | ----------- |
-| `expected_revision` (required) | string |             |
-| `project_id` (required)        | string |             |
-| `request_id` (required)        | string |             |
-| `session_id` (required)        | string |             |
-| `workspace_id` (required)      | string |             |
+| Argument            | Type   | Description                    |
+| ------------------- | ------ | ------------------------------ |
+| `expected_revision` | string | Optional with one open editor. |
+| `project_id`        | string | Optional with one open editor. |
+| `request_id`        | string | Optional with one open editor. |
+| `session_id`        | string | Optional with one open editor. |
+| `workspace_id`      | string | Optional with one open editor. |
 
 ## Video editing
 
@@ -1136,10 +1154,11 @@ Read the timeline and transcript, change the edit, preview it, and export.
 | [`transcript_inspect`](#transcript_inspect) | Read   | Read a page of transcript words of the clips on the active sequence, mapped through trims: stable word ids for speech.removeWords, source seconds and sequence frames.                                                                 |
 | [`video_edit`](#video_edit)                 | Full   | Apply up to 50 edits to the open Video Editor atomically, as one history entry.                                                                                                                                                        |
 | [`preview_render`](#preview_render)         | Read   | Render one composed video frame or image page with the existing export renderer.                                                                                                                                                       |
+| [`preview_storyboard`](#preview_storyboard) | Read   | Render up to 48 frames of the composed active sequence, with effects, text, timers, captions and transitions, into one contact sheet labelled with timeline time.                                                                      |
 | [`preview_audio`](#preview_audio)           | Read   | Render up to four seconds of the actual timeline audio mix as bounded WAV content at the exact authored revision.                                                                                                                      |
 | [`export_preflight`](#export_preflight)     | Read   | Plan a Video Editor export with the same options export_start takes, without exporting.                                                                                                                                                |
-| [`export_start`](#export_start)             | Full   | Start an asynchronous export of the exact authored revision.                                                                                                                                                                           |
-| [`export_status`](#export_status)           | Read   | Read progress or the saved artifact identity for an export started in this connected browser session.                                                                                                                                  |
+| [`export_start`](#export_start)             | Full   | Start an asynchronous export of the exact authored revision and return its export_id.                                                                                                                                                  |
+| [`export_status`](#export_status)           | Read   | Read progress (0 to 1), eta_seconds, or the saved artifact identity for an export started in this connected browser session.                                                                                                           |
 | [`export_cancel`](#export_cancel)           | Full   | Abort an export in this connected browser session.                                                                                                                                                                                     |
 
 ### timeline_inspect
@@ -1148,13 +1167,13 @@ Read the timeline and transcript, change the edit, preview it, and export.
 
 Access: Read.
 
-| Argument                  | Type    | Description |
-| ------------------------- | ------- | ----------- |
-| `session_id` (required)   | string  |             |
-| `workspace_id` (required) | string  |             |
-| `item_id`                 | string  |             |
-| `limit`                   | integer |             |
-| `offset`                  | integer |             |
+| Argument       | Type    | Description                    |
+| -------------- | ------- | ------------------------------ |
+| `item_id`      | string  |                                |
+| `limit`        | integer |                                |
+| `offset`       | integer |                                |
+| `session_id`   | string  | Optional with one open editor. |
+| `workspace_id` | string  | Optional with one open editor. |
 
 ### item_inspect
 
@@ -1162,12 +1181,12 @@ Access: Read.
 
 Access: Read.
 
-| Argument                  | Type    | Description                                                                        |
-| ------------------------- | ------- | ---------------------------------------------------------------------------------- |
-| `item_id` (required)      | string  |                                                                                    |
-| `session_id` (required)   | string  |                                                                                    |
-| `workspace_id` (required) | string  |                                                                                    |
-| `frame`                   | integer | Sequence frame for animated values. Defaults to the playhead, clamped to the item. |
+| Argument             | Type    | Description                                                                        |
+| -------------------- | ------- | ---------------------------------------------------------------------------------- |
+| `item_id` (required) | string  |                                                                                    |
+| `frame`              | integer | Sequence frame for animated values. Defaults to the playhead, clamped to the item. |
+| `session_id`         | string  | Optional with one open editor.                                                     |
+| `workspace_id`       | string  | Optional with one open editor.                                                     |
 
 ### transcript_inspect
 
@@ -1175,28 +1194,28 @@ Access: Read.
 
 Access: Read.
 
-| Argument                  | Type    | Description                                                     |
-| ------------------------- | ------- | --------------------------------------------------------------- |
-| `session_id` (required)   | string  |                                                                 |
-| `workspace_id` (required) | string  |                                                                 |
-| `item_id`                 | string  | One clip; omit for the whole active sequence in timeline order. |
-| `limit`                   | integer |                                                                 |
-| `offset`                  | integer |                                                                 |
+| Argument       | Type    | Description                                                     |
+| -------------- | ------- | --------------------------------------------------------------- |
+| `item_id`      | string  | One clip; omit for the whole active sequence in timeline order. |
+| `limit`        | integer |                                                                 |
+| `offset`       | integer |                                                                 |
+| `session_id`   | string  | Optional with one open editor.                                  |
+| `workspace_id` | string  | Optional with one open editor.                                  |
 
 ### video_edit
 
-**Edit video in the open browser.** Apply up to 50 edits to the open Video Editor atomically, as one history entry. Each action runs an editor command, \{kind: "captions.style", args: \{...\}\} (list commands and their argument schemas with editor_reference kind command), or an original action kind with target_id and value (kind action). Later actions use earlier results through "$1.id", "$2.itemIds[0]" or a ref name. Exact stable IDs and the expected authored revision are required; commands never fall back to the user's selection. The receipt lists the result of every action and every changed id. Returns structured operation data in the structured result.
+**Edit video in the open browser.** Apply up to 50 edits to the open Video Editor atomically, as one history entry. Each action runs an editor command, \{kind: "captions.style", args: \{...\}\} (list commands and their argument schemas with editor_reference kind command), or an original action kind with target_id and value (kind action). Commands also list, sort and import files in the video folder the user connected (editor_reference query "folder"). Later actions use earlier results through "$1.id", "$2.itemIds[0]" or a ref name. Name items by their exact stable IDs; commands never fall back to the user's selection. expected_revision is optional and rejects the batch when someone edited since you looked. The receipt lists the result of every action and every changed id. Returns structured operation data in the structured result.
 
 Access: Full.
 
-| Argument                       | Type     | Description                                                                         |
-| ------------------------------ | -------- | ----------------------------------------------------------------------------------- |
-| `actions` (required)           | object[] |                                                                                     |
-| `expected_revision` (required) | string   |                                                                                     |
-| `project_id` (required)        | string   |                                                                                     |
-| `request_id` (required)        | string   | Stable idempotency key. Retry the exact same call with this key after a lost reply. |
-| `session_id` (required)        | string   |                                                                                     |
-| `workspace_id` (required)      | string   |                                                                                     |
+| Argument             | Type     | Description                                                                         |
+| -------------------- | -------- | ----------------------------------------------------------------------------------- |
+| `actions` (required) | object[] |                                                                                     |
+| `expected_revision`  | string   | Optional with one open editor.                                                      |
+| `project_id`         | string   | Optional with one open editor.                                                      |
+| `request_id`         | string   | Stable idempotency key. Retry the exact same call with this key after a lost reply. |
+| `session_id`         | string   | Optional with one open editor.                                                      |
+| `workspace_id`       | string   | Optional with one open editor.                                                      |
 
 ### preview_render
 
@@ -1204,14 +1223,31 @@ Access: Full.
 
 Access: Read.
 
-| Argument                       | Type    | Description                                           |
-| ------------------------------ | ------- | ----------------------------------------------------- |
-| `expected_revision` (required) | string  |                                                       |
-| `project_id` (required)        | string  |                                                       |
-| `session_id` (required)        | string  |                                                       |
-| `workspace_id` (required)      | string  |                                                       |
-| `frame`                        | integer | Required for Video Editor, in active-sequence frames. |
-| `page_id`                      | string  | Required for Image Editor.                            |
+| Argument            | Type    | Description                                           |
+| ------------------- | ------- | ----------------------------------------------------- |
+| `expected_revision` | string  | Optional with one open editor.                        |
+| `frame`             | integer | Required for Video Editor, in active-sequence frames. |
+| `page_id`           | string  | Required for Image Editor.                            |
+| `project_id`        | string  | Optional with one open editor.                        |
+| `session_id`        | string  | Optional with one open editor.                        |
+| `workspace_id`      | string  | Optional with one open editor.                        |
+
+### preview_storyboard
+
+**Sample the finished edit.** Render up to 48 frames of the composed active sequence, with effects, text, timers, captions and transitions, into one contact sheet labelled with timeline time. Uses the same renderer as preview_render at the exact authored revision and does not move the playhead or selection. Returns frames in reading order. A long edit can take longer than one reply: poll editor_work_status with the returned id.
+
+Access: Read.
+
+| Argument            | Type      | Description                                                                                   |
+| ------------------- | --------- | --------------------------------------------------------------------------------------------- |
+| `end_frame`         | integer   | Exclusive. Defaults to the end of the active sequence.                                        |
+| `expected_revision` | string    | Optional with one open editor.                                                                |
+| `frames`            | integer[] | A list of exact active-sequence frames to show instead of start_frame, end_frame and samples. |
+| `project_id`        | string    | Optional with one open editor.                                                                |
+| `samples`           | integer   | Frames spread evenly over the range. Use 48 to check a long edit.                             |
+| `session_id`        | string    | Optional with one open editor.                                                                |
+| `start_frame`       | integer   |                                                                                               |
+| `workspace_id`      | string    | Optional with one open editor.                                                                |
 
 ### preview_audio
 
@@ -1219,72 +1255,73 @@ Access: Read.
 
 Access: Read.
 
-| Argument                       | Type    | Description |
-| ------------------------------ | ------- | ----------- |
-| `end_frame` (required)         | integer |             |
-| `expected_revision` (required) | string  |             |
-| `project_id` (required)        | string  |             |
-| `session_id` (required)        | string  |             |
-| `start_frame` (required)       | integer |             |
-| `workspace_id` (required)      | string  |             |
+| Argument                 | Type    | Description                    |
+| ------------------------ | ------- | ------------------------------ |
+| `end_frame` (required)   | integer |                                |
+| `start_frame` (required) | integer |                                |
+| `expected_revision`      | string  | Optional with one open editor. |
+| `project_id`             | string  | Optional with one open editor. |
+| `session_id`             | string  | Optional with one open editor. |
+| `workspace_id`           | string  | Optional with one open editor. |
 
 ### export_preflight
 
-**Check a video export.** Plan a Video Editor export with the same options export_start takes, without exporting. Returns render_path (instant: packets copied without re-encoding; instant-video: video copied and only audio re-encoded; render: full re-encode), typed blockers with item_ids and frame, audio_reencoded_because, can_export, estimated_bytes, and fixes. A fix either names an editor command with arguments (snap_cuts runs cuts.snapToKeyframes and reports delta_seconds; close_gap runs gap.close) or export_options to pass to export_start. Apply fixes, then call export_preflight again before export_start.
+**Check a video export.** Plan a Video Editor export with the same options export_start takes, without exporting. Returns render_path (instant: packets copied without re-encoding; instant-video: video copied and only audio re-encoded; render: re-encoded only where the picture changes, up to all of it), typed blockers with item_ids and frame, audio_reencoded_because, can_export, estimated_bytes, and fixes. A fix either names an editor command with arguments (snap_cuts runs cuts.snapToKeyframes and reports delta_seconds; close_gap runs gap.close) or export_options to pass to export_start. Apply fixes, then call export_preflight again before export_start.
 
 Access: Read.
 
-| Argument                       | Type    | Description                                                                                                                                               |
-| ------------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `expected_revision` (required) | string  |                                                                                                                                                           |
-| `project_id` (required)        | string  |                                                                                                                                                           |
-| `session_id` (required)        | string  |                                                                                                                                                           |
-| `workspace_id` (required)      | string  |                                                                                                                                                           |
-| `captions`                     | string  | Video only. Burned-in captions always re-encode; sidecar writes an SRT file next to the video. One of `burn`, `sidecar`, `embedded`, `none`.              |
-| `codec`                        | string  | Video only. avc is H.264. Defaults to the container's usual codec; the source codec keeps an instant export possible. One of `avc`, `hevc`, `vp9`, `av1`. |
-| `end_frame`                    | integer | Video only. Exclusive end frame. Defaults to the end of the sequence.                                                                                     |
-| `format`                       | string  | One of `mp4`, `mov`, `webm`, `mkv`.                                                                                                                       |
-| `height`                       | integer | Video only. Output height; send with width.                                                                                                               |
-| `quality`                      | string  | Video only. Bitrate target for rendered video; ignored when packets are copied. One of `draft`, `standard`, `high`.                                       |
-| `start_frame`                  | integer | Video only. First active-sequence frame to export. Defaults to 0.                                                                                         |
-| `width`                        | integer | Video only. Output width; send with height. Defaults to the sequence size.                                                                                |
+| Argument            | Type    | Description                                                                                                                                               |
+| ------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `captions`          | string  | Video only. Burned-in captions rule out an instant export; sidecar writes an SRT file next to the video. One of `burn`, `sidecar`, `embedded`, `none`.    |
+| `codec`             | string  | Video only. avc is H.264. Defaults to the container's usual codec; the source codec keeps an instant export possible. One of `avc`, `hevc`, `vp9`, `av1`. |
+| `end_frame`         | integer | Video only. Exclusive end frame. Defaults to the end of the sequence.                                                                                     |
+| `expected_revision` | string  | Optional with one open editor.                                                                                                                            |
+| `format`            | string  | One of `mp4`, `mov`, `webm`, `mkv`.                                                                                                                       |
+| `height`            | integer | Video only. Output height; send with width.                                                                                                               |
+| `project_id`        | string  | Optional with one open editor.                                                                                                                            |
+| `quality`           | string  | Video only. Bitrate target for rendered video; ignored when packets are copied. One of `draft`, `standard`, `high`.                                       |
+| `session_id`        | string  | Optional with one open editor.                                                                                                                            |
+| `start_frame`       | integer | Video only. First active-sequence frame to export. Defaults to 0.                                                                                         |
+| `width`             | integer | Video only. Output width; send with height. Defaults to the sequence size.                                                                                |
+| `workspace_id`      | string  | Optional with one open editor.                                                                                                                            |
 
 ### export_start
 
-**Export editor result.** Start an asynchronous export of the exact authored revision. Video output is saved in the project's export storage and, unless destination is project, uploaded to Workspace Media. Image output is uploaded to Workspace Media. A completed export_status result carries media_id for Workspace Media exports, and video results report render_path (instant when source packets were copied without re-encoding, instant-video when only the audio was re-encoded, render otherwise), reencoded_seconds, fallback_reason when a planned instant export rendered instead, and warnings. Requires the browser editor to remain open. Returns structured operation data in the structured result.
+**Export editor result.** Start an asynchronous export of the exact authored revision and return its export_id. Fails at once when export_preflight finds a blocker. Image output is uploaded to Workspace Media. A completed export_status result carries saved_path and file_name, and media_id for Workspace Media exports. Video results also report render_path (instant when source packets were copied without re-encoding, instant-video when only the audio was re-encoded, render otherwise), reencoded_seconds, fallback_reason when a planned instant export rendered instead, and warnings. Requires the browser editor to remain open.
 
 Access: Full.
 
-| Argument                       | Type    | Description                                                                                                                                                                                                      |
-| ------------------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `expected_revision` (required) | string  |                                                                                                                                                                                                                  |
-| `format` (required)            | string  | One of `mp4`, `mov`, `webm`, `mkv`, `png`, `jpeg`, `webp`.                                                                                                                                                       |
-| `project_id` (required)        | string  |                                                                                                                                                                                                                  |
-| `request_id` (required)        | string  |                                                                                                                                                                                                                  |
-| `session_id` (required)        | string  |                                                                                                                                                                                                                  |
-| `workspace_id` (required)      | string  |                                                                                                                                                                                                                  |
-| `captions`                     | string  | Video only. Burned-in captions always re-encode; sidecar writes an SRT file next to the video. One of `burn`, `sidecar`, `embedded`, `none`.                                                                     |
-| `codec`                        | string  | Video only. avc is H.264. Defaults to the container's usual codec; the source codec keeps an instant export possible. One of `avc`, `hevc`, `vp9`, `av1`.                                                        |
-| `destination`                  | string  | Video only. workspace_media also uploads the export to Workspace Media and returns media_id for attaching to a Post; project keeps it in the project's export storage only. One of `workspace_media`, `project`. |
-| `end_frame`                    | integer | Video only. Exclusive end frame. Defaults to the end of the sequence.                                                                                                                                            |
-| `height`                       | integer | Video only. Output height; send with width.                                                                                                                                                                      |
-| `page_id`                      | string  | Required for image exports. Video exports use the active sequence.                                                                                                                                               |
-| `quality`                      | string  | Video only. Bitrate target for rendered video; ignored when packets are copied. One of `draft`, `standard`, `high`.                                                                                              |
-| `start_frame`                  | integer | Video only. First active-sequence frame to export. Defaults to 0.                                                                                                                                                |
-| `width`                        | integer | Video only. Output width; send with height. Defaults to the sequence size.                                                                                                                                       |
+| Argument            | Type    | Description                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format` (required) | string  | Use mp4 for video unless asked otherwise. One of `mp4`, `mov`, `webm`, `mkv`, `png`, `jpeg`, `webp`.                                                                                                                                                                                                                                                        |
+| `captions`          | string  | Video only. Burned-in captions rule out an instant export; sidecar writes an SRT file next to the video. One of `burn`, `sidecar`, `embedded`, `none`.                                                                                                                                                                                                      |
+| `codec`             | string  | Video only. avc is H.264. Defaults to the container's usual codec; the source codec keeps an instant export possible. One of `avc`, `hevc`, `vp9`, `av1`.                                                                                                                                                                                                   |
+| `destination`       | string  | Video only. project saves the file in the project's export storage, which for a project on this device is its exports folder. workspace_media also uploads it to Workspace Media and returns media_id for attaching to a Post. Defaults to project for projects on this device and workspace_media for cloud projects. One of `workspace_media`, `project`. |
+| `end_frame`         | integer | Video only. Exclusive end frame. Defaults to the end of the sequence.                                                                                                                                                                                                                                                                                       |
+| `expected_revision` | string  | Optional with one open editor.                                                                                                                                                                                                                                                                                                                              |
+| `height`            | integer | Video only. Output height; send with width.                                                                                                                                                                                                                                                                                                                 |
+| `page_id`           | string  | Required for image exports. Video exports use the active sequence.                                                                                                                                                                                                                                                                                          |
+| `project_id`        | string  | Optional with one open editor.                                                                                                                                                                                                                                                                                                                              |
+| `quality`           | string  | Video only. Bitrate target for rendered video; ignored when packets are copied. One of `draft`, `standard`, `high`.                                                                                                                                                                                                                                         |
+| `request_id`        | string  | Optional with one open editor.                                                                                                                                                                                                                                                                                                                              |
+| `session_id`        | string  | Optional with one open editor.                                                                                                                                                                                                                                                                                                                              |
+| `start_frame`       | integer | Video only. First active-sequence frame to export. Defaults to 0.                                                                                                                                                                                                                                                                                           |
+| `width`             | integer | Video only. Output width; send with height. Defaults to the sequence size.                                                                                                                                                                                                                                                                                  |
+| `workspace_id`      | string  | Optional with one open editor.                                                                                                                                                                                                                                                                                                                              |
 
 ### export_status
 
-**Export job status.** Read progress or the saved artifact identity for an export started in this connected browser session. Returns structured operation data in the structured result.
+**Export job status.** Read progress (0 to 1), eta_seconds, or the saved artifact identity for an export started in this connected browser session. Returns structured operation data in the structured result.
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `export_id` (required)    | string |             |
-| `project_id` (required)   | string |             |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument               | Type    | Description                                                                                             |
+| ---------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| `export_id` (required) | string  |                                                                                                         |
+| `project_id`           | string  | Optional with one open editor.                                                                          |
+| `session_id`           | string  | Optional with one open editor.                                                                          |
+| `wait_seconds`         | integer | Wait this long for the export to finish before replying. Use 50 to follow a long export with few calls. |
+| `workspace_id`         | string  | Optional with one open editor.                                                                          |
 
 ### export_cancel
 
@@ -1292,45 +1329,47 @@ Access: Read.
 
 Access: Full.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `export_id` (required)    | string |             |
-| `project_id` (required)   | string |             |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument               | Type   | Description                    |
+| ---------------------- | ------ | ------------------------------ |
+| `export_id` (required) | string |                                |
+| `project_id`           | string | Optional with one open editor. |
+| `session_id`           | string | Optional with one open editor. |
+| `workspace_id`         | string | Optional with one open editor. |
 
 ## Source media analysis
 
 Transcribe and analyze source footage so an agent can find the right moment.
 
-| Tool                                              | Access | What it does                                                                                                                                          |
-| ------------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`media_library`](#media_library)                 | Read   | List all imported source media in the connected Video Project, including assets not yet on the timeline.                                              |
-| [`media_inspect`](#media_inspect)                 | Read   | Read one source's metadata and a bounded page of available source transcript words.                                                                   |
-| [`media_search`](#media_search)                   | Read   | Search available transcripts across all project media, including sources not on the timeline.                                                         |
-| [`media_analyze`](#media_analyze)                 | Full   | Start the Video Editor's existing local source-transcription job for an audio or video asset.                                                         |
-| [`media_analysis_status`](#media_analysis_status) | Read   | Read the connected Video Editor's transcription job state, analysis version, and word count.                                                          |
-| [`media_analysis_cancel`](#media_analysis_cancel) | Full   | Cancel the running source transcription for this media in the connected Video Editor.                                                                 |
-| [`media_frame`](#media_frame)                     | Read   | Decode one bounded JPEG frame from source media before timeline effects and composition.                                                              |
-| [`media_storyboard`](#media_storyboard)           | Read   | Decode a 2-9 frame contact sheet from one video source, with exact sample times and coverage.                                                         |
-| [`scene_analyze`](#scene_analyze)                 | Full   | Start the Video Editor's existing cancellable, device-local scene detection and captioning job for a named video or image source.                     |
-| [`scene_analysis_status`](#scene_analysis_status) | Read   | Read source-scene analysis progress, version, scene count, caption coverage, and errors for one project source.                                       |
-| [`scene_analysis_cancel`](#scene_analysis_cancel) | Full   | Cancel the running source-scene analysis on the connected device.                                                                                     |
-| [`scene_search`](#scene_search)                   | Read   | Rank cached source-scene captions by keyword and fuzzy text.                                                                                          |
-| [`scene_inspect`](#scene_inspect)                 | Read   | Read a bounded page of detected source scenes with exact source ranges, representative sample times, captions where available, and analysis coverage. |
+| Tool                                              | Access | What it does                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`media_library`](#media_library)                 | Read   | List all imported source media in the connected Video Project, including assets not yet on the timeline.                                                                                                                                                                                                                                                                                                  |
+| [`media_inspect`](#media_inspect)                 | Read   | Read one source's metadata and a bounded page of available source transcript words.                                                                                                                                                                                                                                                                                                                       |
+| [`media_search`](#media_search)                   | Read   | Search available transcripts across all project media, including sources not on the timeline.                                                                                                                                                                                                                                                                                                             |
+| [`media_analyze`](#media_analyze)                 | Full   | Start the Video Editor's existing local source-transcription job for an audio or video asset.                                                                                                                                                                                                                                                                                                             |
+| [`media_analysis_status`](#media_analysis_status) | Read   | Read the connected Video Editor's transcription job state, analysis version, and word count.                                                                                                                                                                                                                                                                                                              |
+| [`media_analysis_cancel`](#media_analysis_cancel) | Full   | Cancel the running source transcription for this media in the connected Video Editor.                                                                                                                                                                                                                                                                                                                     |
+| [`media_frame`](#media_frame)                     | Read   | Decode one bounded JPEG frame from source media before timeline effects and composition.                                                                                                                                                                                                                                                                                                                  |
+| [`media_storyboard`](#media_storyboard)           | Read   | Decode up to 48 frames of one video source into a contact sheet, each frame labelled with its source second.                                                                                                                                                                                                                                                                                              |
+| [`audio_analyze`](#audio_analyze)                 | Read   | Measure the sound of one source in the connected browser: tempo (bpm, bpm_alternatives when half, double or related tempos also fit, first_downbeat_seconds), loudness (integrated LUFS and a coarse level curve), interval timer beeps, intervals (runs of evenly spaced beeps with period_seconds, start_seconds, end_seconds, count and missing times), and silences and sounds as [start, end] pairs. |
+| [`media_parts`](#media_parts)                     | Read   | Start here with a long recording from a fixed camera, such as a workout or a demonstration.                                                                                                                                                                                                                                                                                                               |
+| [`scene_analyze`](#scene_analyze)                 | Full   | Start the Video Editor's existing cancellable, device-local scene detection and captioning job for a named video or image source.                                                                                                                                                                                                                                                                         |
+| [`scene_analysis_status`](#scene_analysis_status) | Read   | Read source-scene analysis progress, version, scene count, caption coverage, and errors for one project source.                                                                                                                                                                                                                                                                                           |
+| [`scene_analysis_cancel`](#scene_analysis_cancel) | Full   | Cancel the running source-scene analysis on the connected device.                                                                                                                                                                                                                                                                                                                                         |
+| [`scene_search`](#scene_search)                   | Read   | Rank cached source-scene captions by keyword and fuzzy text.                                                                                                                                                                                                                                                                                                                                              |
+| [`scene_inspect`](#scene_inspect)                 | Read   | Read a bounded page of detected source scenes with exact source ranges, representative sample times, captions where available, and analysis coverage.                                                                                                                                                                                                                                                     |
 
 ### media_library
 
-**Project media library.** List all imported source media in the connected Video Project, including assets not yet on the timeline. Returns stable media IDs, metadata, preparation state, and active-sequence usage in bounded pages.
+**Project media library.** List all imported source media in the connected Video Project, including assets not yet on the timeline. Returns stable media IDs, metadata, preparation state, and active-sequence usage in bounded pages. Files in the user's connected folder that are not imported yet are listed by the video_edit command media.listFolder.
 
 Access: Read.
 
-| Argument                  | Type    | Description |
-| ------------------------- | ------- | ----------- |
-| `session_id` (required)   | string  |             |
-| `workspace_id` (required) | string  |             |
-| `limit`                   | integer |             |
-| `offset`                  | integer |             |
+| Argument       | Type    | Description                    |
+| -------------- | ------- | ------------------------------ |
+| `limit`        | integer |                                |
+| `offset`       | integer |                                |
+| `session_id`   | string  | Optional with one open editor. |
+| `workspace_id` | string  | Optional with one open editor. |
 
 ### media_inspect
 
@@ -1338,13 +1377,13 @@ Access: Read.
 
 Access: Read.
 
-| Argument                  | Type    | Description |
-| ------------------------- | ------- | ----------- |
-| `media_id` (required)     | string  |             |
-| `session_id` (required)   | string  |             |
-| `workspace_id` (required) | string  |             |
-| `limit`                   | integer |             |
-| `offset`                  | integer |             |
+| Argument              | Type    | Description                    |
+| --------------------- | ------- | ------------------------------ |
+| `media_id` (required) | string  |                                |
+| `limit`               | integer |                                |
+| `offset`              | integer |                                |
+| `session_id`          | string  | Optional with one open editor. |
+| `workspace_id`        | string  | Optional with one open editor. |
 
 ### media_search
 
@@ -1352,11 +1391,11 @@ Access: Read.
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `query` (required)        | string |             |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument           | Type   | Description                    |
+| ------------------ | ------ | ------------------------------ |
+| `query` (required) | string |                                |
+| `session_id`       | string | Optional with one open editor. |
+| `workspace_id`     | string | Optional with one open editor. |
 
 ### media_analyze
 
@@ -1364,13 +1403,13 @@ Access: Read.
 
 Access: Full.
 
-| Argument                       | Type   | Description |
-| ------------------------------ | ------ | ----------- |
-| `expected_revision` (required) | string |             |
-| `media_id` (required)          | string |             |
-| `project_id` (required)        | string |             |
-| `session_id` (required)        | string |             |
-| `workspace_id` (required)      | string |             |
+| Argument              | Type   | Description                    |
+| --------------------- | ------ | ------------------------------ |
+| `media_id` (required) | string |                                |
+| `expected_revision`   | string | Optional with one open editor. |
+| `project_id`          | string | Optional with one open editor. |
+| `session_id`          | string | Optional with one open editor. |
+| `workspace_id`        | string | Optional with one open editor. |
 
 ### media_analysis_status
 
@@ -1378,11 +1417,11 @@ Access: Full.
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `media_id` (required)     | string |             |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument              | Type   | Description                    |
+| --------------------- | ------ | ------------------------------ |
+| `media_id` (required) | string |                                |
+| `session_id`          | string | Optional with one open editor. |
+| `workspace_id`        | string | Optional with one open editor. |
 
 ### media_analysis_cancel
 
@@ -1390,12 +1429,12 @@ Access: Read.
 
 Access: Full.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `media_id` (required)     | string |             |
-| `project_id` (required)   | string |             |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument              | Type   | Description                    |
+| --------------------- | ------ | ------------------------------ |
+| `media_id` (required) | string |                                |
+| `project_id`          | string | Optional with one open editor. |
+| `session_id`          | string | Optional with one open editor. |
+| `workspace_id`        | string | Optional with one open editor. |
 
 ### media_frame
 
@@ -1403,27 +1442,62 @@ Access: Full.
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `media_id` (required)     | string |             |
-| `session_id` (required)   | string |             |
-| `time_seconds` (required) | number |             |
-| `workspace_id` (required) | string |             |
+| Argument                  | Type   | Description                    |
+| ------------------------- | ------ | ------------------------------ |
+| `media_id` (required)     | string |                                |
+| `time_seconds` (required) | number |                                |
+| `session_id`              | string | Optional with one open editor. |
+| `workspace_id`            | string | Optional with one open editor. |
 
 ### media_storyboard
 
-**Sample source video frames.** Decode a 2-9 frame contact sheet from one video source, with exact sample times and coverage. This is source evidence only; unsampled intervals and the edited composition remain unverified. Returns structured operation data in the structured result.
+**Sample source video frames.** Decode up to 48 frames of one video source into a contact sheet, each frame labelled with its source second. Pass ranges to check that chosen clips are clean from start to end. Returns times_seconds in reading order and failed_times_seconds only when frames could not be decoded. Samples more than 3 seconds apart show the nearest keyframe (keyframe_snapped), which keeps hour-long files quick; times_seconds always shows exact frames. This is source evidence: what happens between samples and in the edited composition stays unverified.
 
 Access: Read.
 
-| Argument                  | Type    | Description |
-| ------------------------- | ------- | ----------- |
-| `media_id` (required)     | string  |             |
-| `session_id` (required)   | string  |             |
-| `workspace_id` (required) | string  |             |
-| `end_seconds`             | number  |             |
-| `samples`                 | integer |             |
-| `start_seconds`           | number  |             |
+| Argument              | Type       | Description                                                                                                                                                                                                 |
+| --------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `media_id` (required) | string     |                                                                                                                                                                                                             |
+| `end_seconds`         | number     |                                                                                                                                                                                                             |
+| `ranges`              | number[][] | Check up to 10 clips in one picture, instead of the other arguments: [start, end] in source seconds, one row of 6 frames each, from the first to the last second. Each row is cropped to where things move. |
+| `samples`             | integer    | Frames spread evenly over the range. Use 48 to survey a long recording.                                                                                                                                     |
+| `session_id`          | string     | Optional with one open editor.                                                                                                                                                                              |
+| `start_seconds`       | number     |                                                                                                                                                                                                             |
+| `times_seconds`       | number[]   | Exact moments to show instead of start_seconds, end_seconds and samples, for a close check.                                                                                                                 |
+| `workspace_id`        | string     | Optional with one open editor.                                                                                                                                                                              |
+| `zoom`                | boolean    | Crop the frames to where things move between them, to see hands and small objects in a wide shot from a fixed camera. Works best on a short range.                                                          |
+
+### audio_analyze
+
+**Measure source audio.** Measure the sound of one source in the connected browser: tempo (bpm, bpm_alternatives when half, double or related tempos also fit, first_downbeat_seconds), loudness (integrated LUFS and a coarse level curve), interval timer beeps, intervals (runs of evenly spaced beeps with period_seconds, start_seconds, end_seconds, count and missing times), and silences and sounds as [start, end] pairs. All times are source seconds. Long files return status running with progress: call again with the same arguments for the result. Results are kept while the tab stays open. Beeps are reported only when one tone clearly repeats, so an empty list does not prove there is no timer.
+
+Access: Read.
+
+| Argument              | Type    | Description                                     |
+| --------------------- | ------- | ----------------------------------------------- |
+| `media_id` (required) | string  |                                                 |
+| `cancel`              | boolean | Stop the running analysis with these arguments. |
+| `end_seconds`         | number  |                                                 |
+| `session_id`          | string  | Optional with one open editor.                  |
+| `start_seconds`       | number  |                                                 |
+| `workspace_id`        | string  | Optional with one open editor.                  |
+
+### media_parts
+
+**Split a recording into parts.** Start here with a long recording from a fixed camera, such as a workout or a demonstration. Splits one video source where the movement changes, for example between two exercises, and picks a clip in each part: clip is [start, end] without getting into position or walking off, ready to use as in and out in timeline.assemble. The picture shows each clip as one numbered row of 6 frames, from its first to its last second, labelled with source seconds and cropped to where things move, 6 parts per page. Read every page. If a row shows the same activity from start to end, use its clip as it is. start_seconds and end_seconds give the whole part, for moving a clip that starts too early or late. continues: true marks a part that goes on from the one before without a break. pauses are [start, end] moments in the clip where movement nearly stops. still lists [start, end] ranges where nobody moves, such as an empty room. Two parts can show the same activity, for example a failed attempt and a second one. All times are source seconds. A long file takes a few minutes the first time and returns status running: call again with the same arguments. Later pages answer at once.
+
+Access: Read.
+
+| Argument              | Type    | Description                                                                                                                                                                                                                      |
+| --------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `media_id` (required) | string  |                                                                                                                                                                                                                                  |
+| `cancel`              | boolean | Stop the running analysis with these arguments.                                                                                                                                                                                  |
+| `clip_seconds`        | integer | Length of the clips you need, such as 40 for 40 second exercises. Every part then gives a clip of that length, a long part becomes several, and parts too short for one are left out. Without it, clip is the whole usable part. |
+| `end_seconds`         | number  |                                                                                                                                                                                                                                  |
+| `page`                | integer |                                                                                                                                                                                                                                  |
+| `session_id`          | string  | Optional with one open editor.                                                                                                                                                                                                   |
+| `start_seconds`       | number  |                                                                                                                                                                                                                                  |
+| `workspace_id`        | string  | Optional with one open editor.                                                                                                                                                                                                   |
 
 ### scene_analyze
 
@@ -1431,14 +1505,14 @@ Access: Read.
 
 Access: Full.
 
-| Argument                       | Type   | Description |
-| ------------------------------ | ------ | ----------- |
-| `expected_revision` (required) | string |             |
-| `media_id` (required)          | string |             |
-| `project_id` (required)        | string |             |
-| `request_id` (required)        | string |             |
-| `session_id` (required)        | string |             |
-| `workspace_id` (required)      | string |             |
+| Argument              | Type   | Description                    |
+| --------------------- | ------ | ------------------------------ |
+| `media_id` (required) | string |                                |
+| `expected_revision`   | string | Optional with one open editor. |
+| `project_id`          | string | Optional with one open editor. |
+| `request_id`          | string | Optional with one open editor. |
+| `session_id`          | string | Optional with one open editor. |
+| `workspace_id`        | string | Optional with one open editor. |
 
 ### scene_analysis_status
 
@@ -1446,11 +1520,11 @@ Access: Full.
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `media_id` (required)     | string |             |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument              | Type   | Description                    |
+| --------------------- | ------ | ------------------------------ |
+| `media_id` (required) | string |                                |
+| `session_id`          | string | Optional with one open editor. |
+| `workspace_id`        | string | Optional with one open editor. |
 
 ### scene_analysis_cancel
 
@@ -1458,12 +1532,12 @@ Access: Read.
 
 Access: Full.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `media_id` (required)     | string |             |
-| `project_id` (required)   | string |             |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument              | Type   | Description                    |
+| --------------------- | ------ | ------------------------------ |
+| `media_id` (required) | string |                                |
+| `project_id`          | string | Optional with one open editor. |
+| `session_id`          | string | Optional with one open editor. |
+| `workspace_id`        | string | Optional with one open editor. |
 
 ### scene_search
 
@@ -1471,13 +1545,13 @@ Access: Full.
 
 Access: Read.
 
-| Argument                  | Type    | Description |
-| ------------------------- | ------- | ----------- |
-| `query` (required)        | string  |             |
-| `session_id` (required)   | string  |             |
-| `workspace_id` (required) | string  |             |
-| `limit`                   | integer |             |
-| `media_id`                | string  |             |
+| Argument           | Type    | Description                    |
+| ------------------ | ------- | ------------------------------ |
+| `query` (required) | string  |                                |
+| `limit`            | integer |                                |
+| `media_id`         | string  |                                |
+| `session_id`       | string  | Optional with one open editor. |
+| `workspace_id`     | string  | Optional with one open editor. |
 
 ### scene_inspect
 
@@ -1485,13 +1559,13 @@ Access: Read.
 
 Access: Read.
 
-| Argument                  | Type    | Description |
-| ------------------------- | ------- | ----------- |
-| `media_id` (required)     | string  |             |
-| `session_id` (required)   | string  |             |
-| `workspace_id` (required) | string  |             |
-| `limit`                   | integer |             |
-| `offset`                  | integer |             |
+| Argument              | Type    | Description                    |
+| --------------------- | ------- | ------------------------------ |
+| `media_id` (required) | string  |                                |
+| `limit`               | integer |                                |
+| `offset`              | integer |                                |
+| `session_id`          | string  | Optional with one open editor. |
+| `workspace_id`        | string  | Optional with one open editor. |
 
 ## Image editing
 
@@ -1508,29 +1582,29 @@ Read and change an open Image Editor design.
 
 Access: Read.
 
-| Argument                  | Type    | Description |
-| ------------------------- | ------- | ----------- |
-| `session_id` (required)   | string  |             |
-| `workspace_id` (required) | string  |             |
-| `layer_id`                | string  |             |
-| `limit`                   | integer |             |
-| `offset`                  | integer |             |
-| `page_id`                 | string  |             |
+| Argument       | Type    | Description                    |
+| -------------- | ------- | ------------------------------ |
+| `layer_id`     | string  |                                |
+| `limit`        | integer |                                |
+| `offset`       | integer |                                |
+| `page_id`      | string  |                                |
+| `session_id`   | string  | Optional with one open editor. |
+| `workspace_id` | string  | Optional with one open editor. |
 
 ### image_edit
 
-**Edit image in the open browser.** Apply up to ten short, typed edits to the open Image Editor through its controller. Inspect pages and layers first. Exact stable IDs and expected authored revision are required. Returns structured operation data in the structured result.
+**Edit image in the open browser.** Apply up to ten short, typed edits to the open Image Editor through its controller. Inspect pages and layers first. Use exact stable IDs. Returns structured operation data in the structured result.
 
 Access: Full.
 
-| Argument                       | Type                    | Description                                                                         |
-| ------------------------------ | ----------------------- | ----------------------------------------------------------------------------------- |
-| `actions` (required)           | one of several shapes[] |                                                                                     |
-| `expected_revision` (required) | string                  |                                                                                     |
-| `project_id` (required)        | string                  |                                                                                     |
-| `request_id` (required)        | string                  | Stable idempotency key. Retry the exact same call with this key after a lost reply. |
-| `session_id` (required)        | string                  |                                                                                     |
-| `workspace_id` (required)      | string                  |                                                                                     |
+| Argument             | Type                    | Description                                                                         |
+| -------------------- | ----------------------- | ----------------------------------------------------------------------------------- |
+| `actions` (required) | one of several shapes[] |                                                                                     |
+| `expected_revision`  | string                  | Optional with one open editor.                                                      |
+| `project_id`         | string                  | Optional with one open editor.                                                      |
+| `request_id`         | string                  | Stable idempotency key. Retry the exact same call with this key after a lost reply. |
+| `session_id`         | string                  | Optional with one open editor.                                                      |
+| `workspace_id`       | string                  | Optional with one open editor.                                                      |
 
 ## Library, styles and preferences
 
@@ -1558,15 +1632,15 @@ Reuse saved items and styles, and remember how the person likes to edit.
 
 Access: Read.
 
-| Argument                  | Type    | Description                                                                             |
-| ------------------------- | ------- | --------------------------------------------------------------------------------------- |
-| `session_id` (required)   | string  |                                                                                         |
-| `workspace_id` (required) | string  |                                                                                         |
-| `favorites_only`          | boolean |                                                                                         |
-| `kind`                    | string  | Only entries of this recipe kind, such as text, effect, transition, selection or timer. |
-| `limit`                   | integer |                                                                                         |
-| `offset`                  | integer |                                                                                         |
-| `query`                   | string  | Every word must appear in the name, collection, kind or id.                             |
+| Argument         | Type    | Description                                                                             |
+| ---------------- | ------- | --------------------------------------------------------------------------------------- |
+| `favorites_only` | boolean |                                                                                         |
+| `kind`           | string  | Only entries of this recipe kind, such as text, effect, transition, selection or timer. |
+| `limit`          | integer |                                                                                         |
+| `offset`         | integer |                                                                                         |
+| `query`          | string  | Every word must appear in the name, collection, kind or id.                             |
+| `session_id`     | string  | Optional with one open editor.                                                          |
+| `workspace_id`   | string  | Optional with one open editor.                                                          |
 
 ### library_inspect
 
@@ -1574,11 +1648,11 @@ Access: Read.
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `entry_id` (required)     | string |             |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument              | Type   | Description                    |
+| --------------------- | ------ | ------------------------------ |
+| `entry_id` (required) | string |                                |
+| `session_id`          | string | Optional with one open editor. |
+| `workspace_id`        | string | Optional with one open editor. |
 
 ### library_apply
 
@@ -1586,19 +1660,19 @@ Access: Read.
 
 Access: Full.
 
-| Argument                       | Type     | Description |
-| ------------------------------ | -------- | ----------- |
-| `entry_id` (required)          | string   |             |
-| `expected_revision` (required) | string   |             |
-| `project_id` (required)        | string   |             |
-| `request_id` (required)        | string   |             |
-| `session_id` (required)        | string   |             |
-| `version` (required)           | string   |             |
-| `workspace_id` (required)      | string   |             |
-| `fills`                        | object   |             |
-| `frame`                        | integer  |             |
-| `target_ids`                   | string[] |             |
-| `track_id`                     | string   |             |
+| Argument              | Type     | Description                    |
+| --------------------- | -------- | ------------------------------ |
+| `entry_id` (required) | string   |                                |
+| `version` (required)  | string   |                                |
+| `expected_revision`   | string   | Optional with one open editor. |
+| `fills`               | object   |                                |
+| `frame`               | integer  |                                |
+| `project_id`          | string   | Optional with one open editor. |
+| `request_id`          | string   | Optional with one open editor. |
+| `session_id`          | string   | Optional with one open editor. |
+| `target_ids`          | string[] |                                |
+| `track_id`            | string   |                                |
+| `workspace_id`        | string   | Optional with one open editor. |
 
 ### library_save
 
@@ -1606,16 +1680,16 @@ Access: Full.
 
 Access: Full.
 
-| Argument                       | Type     | Description |
-| ------------------------------ | -------- | ----------- |
-| `expected_revision` (required) | string   |             |
-| `name` (required)              | string   |             |
-| `project_id` (required)        | string   |             |
-| `request_id` (required)        | string   |             |
-| `session_id` (required)        | string   |             |
-| `workspace_id` (required)      | string   |             |
-| `slots`                        | object[] |             |
-| `target_ids`                   | string[] |             |
+| Argument            | Type     | Description                    |
+| ------------------- | -------- | ------------------------------ |
+| `name` (required)   | string   |                                |
+| `expected_revision` | string   | Optional with one open editor. |
+| `project_id`        | string   | Optional with one open editor. |
+| `request_id`        | string   | Optional with one open editor. |
+| `session_id`        | string   | Optional with one open editor. |
+| `slots`             | object[] |                                |
+| `target_ids`        | string[] |                                |
+| `workspace_id`      | string   | Optional with one open editor. |
 
 ### style_capture
 
@@ -1623,10 +1697,10 @@ Access: Full.
 
 Access: Read.
 
-| Argument                  | Type   | Description |
-| ------------------------- | ------ | ----------- |
-| `session_id` (required)   | string |             |
-| `workspace_id` (required) | string |             |
+| Argument       | Type   | Description                    |
+| -------------- | ------ | ------------------------------ |
+| `session_id`   | string | Optional with one open editor. |
+| `workspace_id` | string | Optional with one open editor. |
 
 ### style_preview
 
@@ -1634,16 +1708,16 @@ Access: Read.
 
 Access: Full.
 
-| Argument                       | Type     | Description |
-| ------------------------------ | -------- | ----------- |
-| `definition` (required)        | object   |             |
-| `expected_revision` (required) | string   |             |
-| `project_id` (required)        | string   |             |
-| `request_id` (required)        | string   |             |
-| `session_id` (required)        | string   |             |
-| `workspace_id` (required)      | string   |             |
-| `frame`                        | integer  |             |
-| `target_ids`                   | string[] |             |
+| Argument                | Type     | Description                    |
+| ----------------------- | -------- | ------------------------------ |
+| `definition` (required) | object   |                                |
+| `expected_revision`     | string   | Optional with one open editor. |
+| `frame`                 | integer  |                                |
+| `project_id`            | string   | Optional with one open editor. |
+| `request_id`            | string   | Optional with one open editor. |
+| `session_id`            | string   | Optional with one open editor. |
+| `target_ids`            | string[] |                                |
+| `workspace_id`          | string   | Optional with one open editor. |
 
 ### style_list
 
@@ -1651,12 +1725,12 @@ Access: Full.
 
 Access: Read.
 
-| Argument                  | Type   | Description              |
-| ------------------------- | ------ | ------------------------ |
-| `editor_kind` (required)  | string | One of `video`, `image`. |
-| `workspace_id` (required) | string |                          |
-| `context`                 | string |                          |
-| `project_id`              | string |                          |
+| Argument                 | Type   | Description                    |
+| ------------------------ | ------ | ------------------------------ |
+| `editor_kind` (required) | string | One of `video`, `image`.       |
+| `context`                | string |                                |
+| `project_id`             | string | Optional with one open editor. |
+| `workspace_id`           | string | Optional with one open editor. |
 
 ### style_inspect
 
@@ -1664,12 +1738,12 @@ Access: Read.
 
 Access: Read.
 
-| Argument                  | Type    | Description |
-| ------------------------- | ------- | ----------- |
-| `id` (required)           | string  |             |
-| `workspace_id` (required) | string  |             |
-| `project_id`              | string  |             |
-| `version`                 | integer |             |
+| Argument        | Type    | Description                    |
+| --------------- | ------- | ------------------------------ |
+| `id` (required) | string  |                                |
+| `project_id`    | string  | Optional with one open editor. |
+| `version`       | integer |                                |
+| `workspace_id`  | string  | Optional with one open editor. |
 
 ### style_save
 
@@ -1677,12 +1751,12 @@ Access: Read.
 
 Access: Full.
 
-| Argument                      | Type    | Description |
-| ----------------------------- | ------- | ----------- |
-| `expected_version` (required) | integer |             |
-| `style` (required)            | object  |             |
-| `workspace_id` (required)     | string  |             |
-| `project_id`                  | string  |             |
+| Argument                      | Type    | Description                    |
+| ----------------------------- | ------- | ------------------------------ |
+| `expected_version` (required) | integer |                                |
+| `style` (required)            | object  |                                |
+| `project_id`                  | string  | Optional with one open editor. |
+| `workspace_id`                | string  | Optional with one open editor. |
 
 ### style_archive
 
@@ -1690,13 +1764,13 @@ Access: Full.
 
 Access: Full.
 
-| Argument                      | Type    | Description |
-| ----------------------------- | ------- | ----------- |
-| `archived` (required)         | boolean |             |
-| `expected_version` (required) | integer |             |
-| `id` (required)               | string  |             |
-| `workspace_id` (required)     | string  |             |
-| `project_id`                  | string  |             |
+| Argument                      | Type    | Description                    |
+| ----------------------------- | ------- | ------------------------------ |
+| `archived` (required)         | boolean |                                |
+| `expected_version` (required) | integer |                                |
+| `id` (required)               | string  |                                |
+| `project_id`                  | string  | Optional with one open editor. |
+| `workspace_id`                | string  | Optional with one open editor. |
 
 ### preferences_get
 
@@ -1704,12 +1778,12 @@ Access: Full.
 
 Access: Read.
 
-| Argument                  | Type   | Description              |
-| ------------------------- | ------ | ------------------------ |
-| `editor_kind` (required)  | string | One of `video`, `image`. |
-| `workspace_id` (required) | string |                          |
-| `context`                 | string |                          |
-| `project_id`              | string |                          |
+| Argument                 | Type   | Description                    |
+| ------------------------ | ------ | ------------------------------ |
+| `editor_kind` (required) | string | One of `video`, `image`.       |
+| `context`                | string |                                |
+| `project_id`             | string | Optional with one open editor. |
+| `workspace_id`           | string | Optional with one open editor. |
 
 ### preferences_set
 
@@ -1717,12 +1791,12 @@ Access: Read.
 
 Access: Full.
 
-| Argument                       | Type    | Description |
-| ------------------------------ | ------- | ----------- |
-| `expected_revision` (required) | integer |             |
-| `preference` (required)        | object  |             |
-| `workspace_id` (required)      | string  |             |
-| `project_id`                   | string  |             |
+| Argument                       | Type    | Description                    |
+| ------------------------------ | ------- | ------------------------------ |
+| `expected_revision` (required) | integer |                                |
+| `preference` (required)        | object  |                                |
+| `project_id`                   | string  | Optional with one open editor. |
+| `workspace_id`                 | string  | Optional with one open editor. |
 
 ### preferences_remove
 
@@ -1730,12 +1804,12 @@ Access: Full.
 
 Access: Full.
 
-| Argument                       | Type    | Description |
-| ------------------------------ | ------- | ----------- |
-| `expected_revision` (required) | integer |             |
-| `id` (required)                | string  |             |
-| `workspace_id` (required)      | string  |             |
-| `project_id`                   | string  |             |
+| Argument                       | Type    | Description                    |
+| ------------------------------ | ------- | ------------------------------ |
+| `expected_revision` (required) | integer |                                |
+| `id` (required)                | string  |                                |
+| `project_id`                   | string  | Optional with one open editor. |
+| `workspace_id`                 | string  | Optional with one open editor. |
 
 ## Help and links
 

@@ -8,6 +8,7 @@ import { userProfileDefaults } from '#lib/test-fixtures/user-profile.ts';
 import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 import AccountsPage from '../../routes/accounts/+page.svelte';
 import AccountManagement from './account-management.svelte';
+import { Toaster } from '@openpost/ui/components/sonner';
 import '../../routes/layout.css';
 
 // A shallow navigation updates page.shallow while page.url remains the loaded URL.
@@ -135,17 +136,19 @@ it.each([
 
 	await page
 		.getByTestId(`provider-card-${provider.platform}`)
-		.getByRole('button', { name: 'Connect', exact: true })
+		.getByRole('button', { name: `Connect ${provider.display_name}`, exact: true })
 		.click();
-	const dialog = page.getByRole('dialog', {
-		name: `Connect ${provider.display_name}`
-	});
-	await expect.element(dialog).toBeVisible();
+	// Only a network with something to know first asks before handing over to its own sign-in.
 	if (provider.description) {
+		const dialog = page.getByRole('dialog', { name: `Connect ${provider.display_name}` });
 		await expect.element(dialog.getByText(provider.description)).toBeVisible();
+		await dialog.getByRole('button', { name: `Continue to ${provider.display_name}` }).click();
+	} else {
+		await expect.poll(() => onContinue.mock.calls.length).toBe(1);
+		expect(page.getByRole('dialog').query()).toBeNull();
 	}
-	await dialog.getByRole('button', { name: `Continue to ${provider.display_name}` }).click();
 
+	await expect.poll(() => onContinue.mock.calls.length).toBe(1);
 	expect(get).toHaveBeenCalledWith(
 		'/accounts/{platform}/auth-url',
 		expect.objectContaining({
@@ -212,7 +215,7 @@ async function openNetwork({
 	});
 	await page
 		.getByTestId(`provider-card-${platform}`)
-		.getByRole('button', { name: 'Connect', exact: true })
+		.getByRole('button', { name: /^Connect / })
 		.click();
 	return { workspace, onContinue, onConnected };
 }
@@ -486,15 +489,14 @@ it('keeps Bluesky on its native app password flow', async () => {
 });
 
 it('rejects unsafe authorization URLs without reflecting provider data', async () => {
+	await render(Toaster);
 	const { onContinue } = await openNetwork();
 	vi.spyOn(client, 'POST').mockResolvedValue({
 		data: { auth_url: 'javascript:alert("secret")' },
 		response: new Response()
 	});
 	await viaZernio().click();
-	await expect
-		.element(page.getByTestId('provider-connection-error'))
-		.toHaveTextContent(/Couldn’t connect this account/);
+	await expect.element(page.getByText(/Couldn’t connect this account/)).toBeVisible();
 	expect(document.body.textContent).not.toContain('secret');
 	expect(onContinue).not.toHaveBeenCalled();
 });
@@ -505,7 +507,11 @@ function renderZernioReturn(query: string) {
 	route.url = new URL(`https://app.example/accounts?${query}`);
 	vi.spyOn(client, 'GET').mockResolvedValue({ data: [], response: new Response() });
 	const post = vi.spyOn(client, 'POST').mockRejectedValue(new Error('Unexpected request'));
-	return { post, workspace, renderPage: () => render(AccountsPage) };
+	const renderPage = () => {
+		render(Toaster);
+		return render(AccountsPage);
+	};
+	return { post, workspace, renderPage };
 }
 
 it('clears provider data before completing and opens the composer only with server IDs', async () => {
@@ -622,7 +628,8 @@ async function renderZernioAccount(
 	platform = 'instagram',
 	verified = true,
 	managed = false,
-	role: Workspace['role'] = 'admin'
+	role: Workspace['role'] = 'admin',
+	scheduledFor: string[] = []
 ) {
 	const workspace = { ...setupWorkspace(instanceAdmin), role };
 	const account = {
@@ -639,34 +646,41 @@ async function renderZernioAccount(
 	const get = vi.spyOn(client, 'GET').mockImplementation(async (path) => ({
 		response: new Response(),
 		data:
-			path === '/accounts/zernio'
-				? { configured: true, platforms: [platform], enabled_platforms: [platform] }
-				: path === '/accounts'
-					? [account]
-					: path === '/account-features'
-						? [
-								{
-									feature: 'analytics',
-									social_account_id: account.id,
-									supported: true,
-									availability: 'available',
-									stored_exists: false,
-									effective_enabled: false
-								}
-							]
-						: [
-								{
-									platform,
-									display_name: platform,
-									auth_mode: managed ? 'zernio' : 'oauth',
-									status: 'available',
-									configured: true,
-									zernio_configured: instanceAdmin,
-									zernio_managed: managed,
-									zernio_available: true,
-									zernio_manage: instanceAdmin
-								}
-							]
+			path === '/publications'
+				? scheduledFor.map((id, index) => ({
+						id: `post-${index}`,
+						workspace_id: workspace.id,
+						status: 'scheduled',
+						renditions: [{ id: `rendition-${index}`, social_account_id: id }]
+					}))
+				: path === '/accounts/zernio'
+					? { configured: true, platforms: [platform], enabled_platforms: [platform] }
+					: path === '/accounts'
+						? [account]
+						: path === '/account-features'
+							? [
+									{
+										feature: 'analytics',
+										social_account_id: account.id,
+										supported: true,
+										availability: 'available',
+										stored_exists: false,
+										effective_enabled: false
+									}
+								]
+							: [
+									{
+										platform,
+										display_name: platform,
+										auth_mode: managed ? 'zernio' : 'oauth',
+										status: 'available',
+										configured: true,
+										zernio_configured: instanceAdmin,
+										zernio_managed: managed,
+										zernio_available: true,
+										zernio_manage: instanceAdmin
+									}
+								]
 	}));
 	const remove = vi.spyOn(client, 'DELETE').mockResolvedValue({
 		response: new Response(null, { status: 204 }),
@@ -744,8 +758,38 @@ it('tells members who can restore a rejected connection without exposing key act
 		.not.toBeInTheDocument();
 });
 
+it('lets a workspace admin disconnect a Zernio account when the instance hides key setup', async () => {
+	const { actions, remove } = await renderZernioAccount(false);
+	await expect
+		.element(page.getByRole('button', { name: /Set up Zernio|Manage Zernio/ }))
+		.not.toBeInTheDocument();
+	await actions.click();
+	await page.getByRole('menuitem', { name: 'Disconnect this destination' }).click();
+	await page
+		.getByRole('dialog', { name: /Disconnect/ })
+		.getByRole('button', { name: 'Disconnect this destination' })
+		.click();
+	expect(remove).toHaveBeenCalledWith('/accounts/{account_id}', {
+		params: { path: { account_id: 'local' } }
+	});
+});
+
+it('says how many scheduled posts an account leaves behind before disconnecting it', async () => {
+	const { actions, card } = await renderZernioAccount(false, 'instagram', true, false, 'admin', [
+		'local',
+		'another-account',
+		'local'
+	]);
+	await expect.element(card).toHaveTextContent(/Analytics off/);
+	await actions.click();
+	await page.getByRole('menuitem', { name: 'Disconnect this destination' }).click();
+	await expect
+		.element(page.getByRole('dialog', { name: /Disconnect/ }))
+		.toHaveTextContent(/2 scheduled posts include this account/);
+});
+
 it('lets a member inspect a Zernio account without disconnecting it', async () => {
-	const { actions } = await renderZernioAccount(false);
+	const { actions } = await renderZernioAccount(false, 'instagram', true, false, 'editor');
 	await actions.click();
 	await expect
 		.element(page.getByRole('button', { name: /Set up Zernio|Manage Zernio/ }))
@@ -831,7 +875,7 @@ it('connects one Slack channel without reflecting errors containing a bot token'
 	});
 	await page
 		.getByTestId('provider-card-slack')
-		.getByRole('button', { name: 'Connect', exact: true })
+		.getByRole('button', { name: /^Connect / })
 		.click();
 	await page.getByLabelText('Channel ID').fill('C0123456789');
 	const token = page.getByLabelText('Slack bot token');
@@ -850,4 +894,95 @@ it('connects one Slack channel without reflecting errors containing a bot token'
 		})
 	);
 	await vi.waitFor(() => expect(onConnected).toHaveBeenCalledWith(['channel-1']));
+});
+
+it.each([
+	{
+		name: 'tells the person who runs the server what X refused',
+		admin: true,
+		code: 'provider_app_refused',
+		says: /Check the app’s keys and callback address/,
+		action: 'Setup guide'
+	},
+	{
+		name: 'tells everyone else who can fix a network',
+		admin: false,
+		code: 'provider_app_refused',
+		says: 'Whoever runs this server can fix this.',
+		action: null
+	},
+	{
+		name: 'offers another try when the failure can pass',
+		admin: false,
+		code: 'bad_request',
+		says: /Try again in a moment/,
+		action: 'Try again'
+	}
+])('$name', async ({ admin, code, says, action }) => {
+	const workspace = setupWorkspace(admin);
+	const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+	vi.spyOn(client, 'GET').mockImplementation(async (path) => {
+		const response = new Response();
+		if (path === '/accounts') return { data: [], response };
+		if (path === '/accounts/{platform}/auth-url') {
+			return {
+				error: {
+					status: code === 'bad_request' ? 400 : 409,
+					code,
+					detail: 'X did not start the sign-in. Try again in a moment.'
+				},
+				response
+			};
+		}
+		if (path !== '/accounts/providers') throw new Error('Unexpected request');
+		const network = { auth_mode: 'oauth', status: 'available', configured: true };
+		return {
+			data: [
+				{
+					...network,
+					platform: 'x',
+					display_name: 'X (Twitter)',
+					readiness: { state: 'healthy', connectable: true }
+				},
+				{
+					...network,
+					platform: 'instagram',
+					display_name: 'Instagram',
+					configured: false,
+					readiness: { state: 'needs_configuration', connectable: false }
+				}
+			],
+			response
+		};
+	});
+	render(Toaster);
+	render(AccountManagement, {
+		workspace,
+		workspaces: [workspace],
+		links,
+		onContinue: vi.fn(),
+		onAccountsChanged: vi.fn(),
+		connectOnly: true
+	});
+
+	const unavailable = page.getByTestId('unavailable-networks');
+	await expect.element(unavailable.getByRole('listitem')).toHaveTextContent('Instagram');
+	expect(unavailable.getByRole('button').query()).toBeNull();
+
+	await page.getByRole('button', { name: 'Connect X (Twitter)' }).click();
+	await expect.element(page.getByText(says)).toBeVisible();
+	if (action !== 'Try again')
+		await expect.element(page.getByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+	if (!action) {
+		await expect.element(page.getByRole('button', { name: 'Setup guide' })).not.toBeInTheDocument();
+		return;
+	}
+	await expect.element(page.getByRole('button', { name: action })).toBeVisible();
+	if (action === 'Try again') return;
+	await page.getByRole('button', { name: action }).click();
+	expect(opened).toHaveBeenCalledWith(
+		'https://openpo.st/docs/self-hosting/integrations/x',
+		'_blank',
+		expect.any(String)
+	);
 });

@@ -77,7 +77,7 @@ it('keeps unsaved edits in a second voice when the first save finishes', async (
 	}));
 	await editFounder();
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
-	await page.getByRole('button', { name: 'All voices' }).click();
+	await page.getByRole('button', { name: 'Close', exact: true }).click();
 	await page.getByRole('button', { name: /Team/ }).click();
 	const name = page.getByLabelText('Name', { exact: true });
 	await name.fill('Team draft');
@@ -93,7 +93,7 @@ it('retries from the saved revision if setting the default fails', async () => {
 		.mockRejectedValueOnce(new Error('Offline'))
 		.mockResolvedValue({ data: { ...saved, is_default: true }, response: new Response() });
 	await editFounder();
-	await page.getByRole('checkbox').click();
+	await page.getByRole('switch').click();
 	const submit = page.getByRole('button', { name: 'Save', exact: true });
 	vi.spyOn(console, 'error').mockImplementationOnce(() => {});
 	await submit.click();

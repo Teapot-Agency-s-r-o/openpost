@@ -10,9 +10,13 @@
 	import { getPlatformName } from '#lib/utils.ts';
 	import PlatformIcon from './platform-icon.svelte';
 	import CopyButton from './copy-button.svelte';
+	import FilterSwitch from './filter-switch.svelte';
 	import InlineNotice from './inline-notice.svelte';
+	import { formatDate } from '#lib/relative-time.ts';
 	let { workspaceID, networks }: { workspaceID: string; networks: string[] } = $props();
 	let open = $state(false);
+	/** Earlier links load as the button is reached, so the dialog opens at its full size. */
+	let near = $state(false);
 	let selected = $state<string[]>([]);
 	let days = $state(3);
 	let url = $state('');
@@ -20,7 +24,10 @@
 	let error = $state('');
 	const options = $derived([...new Set(networks)]);
 	const history = createQuery(
-		() => ({ ...connectionLinksQueryOptions(accountCatalogQueryAPI, workspaceID), enabled: open }),
+		() => ({
+			...connectionLinksQueryOptions(accountCatalogQueryAPI, workspaceID),
+			enabled: open || near
+		}),
 		() => queryClient
 	);
 	const status = {
@@ -64,8 +71,13 @@
 </script>
 
 {#if options.length}
-	<Button size="sm" variant="outline" onclick={() => changeOpen(true)}
-		>{m.accounts_links_title()}</Button
+	<Button
+		size="sm"
+		variant="ghost"
+		class="-ms-2 text-muted-foreground"
+		onpointerenter={() => (near = true)}
+		onfocus={() => (near = true)}
+		onclick={() => changeOpen(true)}>{m.accounts_links_title()}</Button
 	>
 {/if}
 <Dialog.Root {open} onOpenChange={changeOpen}>
@@ -74,10 +86,7 @@
 			<Dialog.Title>{m.accounts_links_title()}</Dialog.Title>
 			<Dialog.Description>{m.accounts_links_intro()}</Dialog.Description>
 		</Dialog.Header>
-		{#if error || history.isError}<InlineNotice
-				tone="error"
-				message={error || m.accounts_links_failed()}
-			/>{/if}
+		{#if error}<InlineNotice tone="error" message={error} />{/if}
 		{#if url}
 			<p class="text-sm">{m.accounts_links_ready()}</p>
 			<CopyButton
@@ -116,23 +125,28 @@
 			</fieldset>
 			<fieldset disabled={busy}>
 				<legend class="mb-2 text-sm font-medium">{m.accounts_links_expires()}</legend>
-				<div class="flex flex-wrap gap-2">
-					{#each [1, 3, 7] as count (count)}
-						<Button
-							variant={days === count ? 'default' : 'outline'}
-							aria-pressed={days === count}
-							onclick={() => (days = count)}
-							>{count === 1
-								? m.public_profile_days_one()
-								: m.public_profile_days_many({ count })}</Button
-						>
-					{/each}
-				</div>
+				<FilterSwitch
+					label={m.accounts_links_expires()}
+					value={String(days)}
+					options={[1, 3, 7].map((count) => ({
+						value: String(count),
+						label: count === 1 ? m.public_profile_days_one() : m.public_profile_days_many({ count })
+					}))}
+					onchange={(value) => (days = Number(value))}
+				/>
 			</fieldset>
-			<Button disabled={busy || !selected.length} onclick={() => void update()}
-				>{m.links_create()}</Button
-			>
-			{#if history.data?.length}
+			{#if history.isError}
+				<InlineNotice tone="error" size="compact" message={m.accounts_links_history_failed()}>
+					{#snippet actions()}
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={history.isFetching}
+							onclick={() => void history.refetch()}>{m.common_retry()}</Button
+						>
+					{/snippet}
+				</InlineNotice>
+			{:else if history.data?.length}
 				<section class="space-y-2 border-t pt-3">
 					<h3 class="text-sm font-medium">{m.accounts_links_history()}</h3>
 					<ul class="max-h-44 space-y-3 overflow-y-auto">
@@ -145,7 +159,7 @@
 									<p class="text-xs text-muted-foreground">
 										{status[item.status]()}
 										{#if item.status === 'open'}· {m.settings_expires()}
-											{new Date(item.expires_at).toLocaleDateString()}{/if}
+											{formatDate(item.expires_at)}{/if}
 									</p>
 								</div>
 								{#if item.status === 'open'}<Button
@@ -159,6 +173,14 @@
 					</ul>
 				</section>
 			{/if}
+			<Dialog.Footer>
+				<Button variant="outline" disabled={busy} onclick={() => changeOpen(false)}
+					>{m.common_cancel()}</Button
+				>
+				<Button disabled={busy || !selected.length} onclick={() => void update()}
+					>{m.links_create()}</Button
+				>
+			</Dialog.Footer>
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>

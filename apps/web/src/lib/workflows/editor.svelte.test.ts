@@ -233,10 +233,10 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function openSample() {
-	const screen = await renderEditor();
+async function openSample(workflow = initial) {
+	const screen = await renderEditor(workflow);
 	await screen.getByRole('button', { name: 'Test data', exact: true }).click();
-	return page.getByRole('dialog');
+	return page.getByRole('dialog', { name: 'Run manually', exact: true });
 }
 
 it.each([{ width: 320, scheme: 'dark' }])(
@@ -276,27 +276,30 @@ it.each([{ width: 320, scheme: 'dark' }])(
 	}
 );
 
-async function openNodeSample(workflow = initial) {
-	const screen = await renderEditor(workflow);
-	await screen.getByRole('button', { name: /^Parse sample / }).click();
-	await page.getByRole('button', { name: 'Back to canvas', exact: true }).click();
-	await screen.getByRole('button', { name: 'Test data', exact: true }).click();
-	return page.getByRole('dialog');
+/** From the trigger's test data to the first step, inside the workspace. */
+async function moveToParse() {
+	await page.getByRole('button', { name: 'Next step: Parse sample', exact: true }).click();
+	await expect
+		.element(page.getByRole('dialog', { name: 'Parse sample', exact: true }))
+		.toBeVisible();
 }
+const testStep = () => page.getByRole('button', { name: 'Test this step', exact: true });
 
-it('blocks malformed node-test sample data and recovers without substituting an empty source', async () => {
+it('takes a rejected node test back to its sample data without substituting an empty source', async () => {
 	await page.viewport(1280, 900);
-	const dialog = await openNodeSample();
+	const dialog = await openSample();
 	const sample = dialog.getByRole('textbox', { name: 'Sample input (JSON)' });
 	await sample.fill('{bad');
-	await dialog.getByRole('button', { name: 'Test this step', exact: true }).click();
+	await moveToParse();
+	await testStep().click();
 	expect(post).not.toHaveBeenCalled();
 	await expect.element(page.getByRole('alert')).toHaveTextContent('Enter valid JSON.');
-	await expect.element(sample).toHaveFocus();
+	const reopened = page.getByRole('textbox', { name: 'Sample input (JSON)' });
+	await expect.element(reopened).toHaveFocus();
 	const value = { body: '{"ok":true}', missing: null };
-	await sample.fill(JSON.stringify(value));
-	await userEvent.keyboard('{Tab}');
-	await dialog.getByRole('button', { name: 'Test this step', exact: true }).click();
+	await reopened.fill(JSON.stringify(value));
+	await moveToParse();
+	await testStep().click();
 	expect(post).toHaveBeenCalledExactlyOnceWith('/workflows/{id}/test-node', {
 		params: {
 			query: { workspace_id: initial.workspace_id },
@@ -326,7 +329,7 @@ it.each([{ value: 7 }, { value: null }, { value: [true, 'é', { value: null }] }
 		};
 		run.definition = workflow.definition;
 		run.mode = 'test';
-		const dialog = await openNodeSample(workflow);
+		const dialog = await openSample(workflow);
 		const sample = dialog.getByRole('textbox', { name: 'Sample input (JSON)' });
 		await sample.fill(JSON.stringify(value));
 		await dialog.getByRole('button', { name: 'Run preview', exact: true }).click();
@@ -336,7 +339,8 @@ it.each([{ value: 7 }, { value: null }, { value: [true, 'é', { value: null }] }
 		await expect.element(sample).toHaveFocus();
 		await expect.element(sample).toHaveAttribute('aria-invalid', 'true');
 		expect(post).not.toHaveBeenCalled();
-		await dialog.getByRole('button', { name: 'Test this step', exact: true }).click();
+		await moveToParse();
+		await testStep().click();
 		expect(post).toHaveBeenCalledExactlyOnceWith('/workflows/{id}/test-node', {
 			params: {
 				query: { workspace_id: initial.workspace_id },
@@ -429,7 +433,11 @@ it('explains retained child states under a cancelled run', async () => {
 		);
 	await vi.waitFor(() =>
 		expect(stepSummaries()).toEqual(
-			expect.arrayContaining(['Parse sample Completed', 'Wait Waiting'])
+			expect.arrayContaining([
+				// A finished step also says when it finished.
+				expect.stringMatching(/^Parse sample Completed· \d{1,2}:\d{2}/),
+				'Wait Waiting'
+			])
 		)
 	);
 	Array.from(document.querySelectorAll('summary'))
@@ -507,11 +515,7 @@ it.each(['test', 'preview'] as const)(
 		const screen = await renderEditor(workflow);
 		screen.container.style.height = '850px';
 		await screen.getByRole('button', { name: /^Parse sample / }).click();
-		if (mode === 'test')
-			await page
-				.getByRole('dialog')
-				.getByRole('button', { name: 'Test this step', exact: true })
-				.click();
+		if (mode === 'test') await testStep().click();
 		else {
 			await page.getByRole('button', { name: 'Back to canvas', exact: true }).click();
 			await screen.getByRole('button', { name: 'Run preview', exact: true }).click();
@@ -665,4 +669,263 @@ it('explains skipped routes from the immutable history snapshot', async () => {
 	await screen.getByRole('button', { name: /^Completed/ }).click();
 	for (const text of ['Customer support', '54%', '8%', 'Too close to the next route', 'Skipped'])
 		await expect.element(screen.getByText(text, { exact: true }).first()).toBeVisible();
+});
+
+const twoSteps: Workflow = {
+	...initial,
+	definition: {
+		schema: 1,
+		source: { kind: 'manual' },
+		steps: [
+			{
+				id: 'parse',
+				name: 'Parse sample',
+				kind: 'parse_json',
+				inputs: { text: { literal: '{"value":1}' } }
+			},
+			{ id: 'pause', name: 'Cool off', kind: 'wait', inputs: { minutes: { literal: 5 } } }
+		]
+	}
+};
+const stepButton = (id: string) =>
+	document.querySelector<HTMLElement>(`.svelte-flow__node[data-id="${id}"] button`)!;
+const workspaceFor = (name: string) => page.getByRole('dialog', { name, exact: true });
+const postText = () => page.getByRole('textbox', { name: 'Text', exact: true });
+const value = (reference: string) =>
+	document.querySelector<HTMLElement>(`[data-variable="${reference}"]`)!;
+
+it('opens a step over the canvas and gives the keyboard back to its node', async () => {
+	await page.viewport(1280, 900);
+	await openLayout(twoSteps);
+	await userEvent.click(stepButton('pause'));
+	const dialog = workspaceFor('Cool off');
+	await expect.element(dialog.getByRole('region', { name: 'Input', exact: true })).toBeVisible();
+	await expect.element(dialog.getByRole('region', { name: 'Output', exact: true })).toBeVisible();
+	// Typing in a field is never a canvas shortcut.
+	const name = page.getByRole('textbox', { name: 'Step name', exact: true });
+	await name.fill('Rest');
+	await userEvent.keyboard('{Backspace}{Delete}');
+	await expect.element(name).toHaveValue('Res');
+	await userEvent.keyboard('{Escape}');
+	await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+	expect(document.activeElement).toBe(stepButton('pause'));
+	await userEvent.keyboard('{Delete}');
+	await expect.poll(() => stepButton('pause')).toBeNull();
+	stepButton('parse').focus();
+	await userEvent.keyboard('{Enter}');
+	await expect.element(workspaceFor('Parse sample')).toBeVisible();
+});
+
+it('moves between steps with the strip and Alt with the arrow keys', async () => {
+	await page.viewport(1280, 900);
+	await openLayout(twoSteps);
+	stepButton('parse').focus();
+	await userEvent.keyboard('{Enter}');
+	await expect.element(workspaceFor('Parse sample')).toBeVisible();
+	await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+	await expect.element(workspaceFor('Cool off')).toBeVisible();
+	await userEvent.keyboard('{Alt>}{ArrowLeft}{ArrowLeft}{/Alt}');
+	await expect.element(workspaceFor('Run manually')).toBeVisible();
+	await page.getByRole('button', { name: 'Next step: Parse sample', exact: true }).click();
+	await expect.element(workspaceFor('Parse sample')).toBeVisible();
+	await userEvent.keyboard('{Escape}');
+	await expect.poll(() => document.activeElement).toBe(stepButton('parse'));
+});
+
+it('adds a value to the field used last, by press, by key and at the place it is dropped', async () => {
+	await page.viewport(1280, 900);
+	await openLayout({
+		...initial,
+		definition: {
+			...initial.definition,
+			steps: [
+				{
+					id: 'parse',
+					name: 'Parse sample',
+					kind: 'parse_json',
+					inputs: { text: { literal: 'Read this' } }
+				}
+			]
+		}
+	});
+	await userEvent.click(stepButton('parse'));
+	await expect.element(postText()).toHaveTextContent('Read this');
+	value('source.title').focus();
+	await userEvent.keyboard('{Enter}');
+	await expect.element(postText()).toHaveTextContent('Read this Source: title');
+	await expect.element(postText()).toHaveFocus();
+	await userEvent.keyboard('!');
+	await userEvent.click(value('source.url'));
+	await expect.element(postText()).toHaveTextContent('Read this Source: title!Source: url');
+	const transfer = new DataTransfer();
+	const line = postText().element().querySelector('.cm-line')!.getBoundingClientRect();
+	const at = { clientX: line.left + 1, clientY: line.top + line.height / 2 };
+	const drag = (type: string, target: Element) =>
+		target.dispatchEvent(
+			new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer, ...at })
+		);
+	drag('dragstart', value('source.body'));
+	await expect.poll(() => document.querySelectorAll('[data-takes-variable]').length).toBe(1);
+	drag('dragover', postText().element());
+	drag('drop', postText().element());
+	drag('dragend', value('source.body'));
+	await expect
+		.element(postText())
+		.toHaveTextContent('Source: bodyRead this Source: title!Source: url');
+	await expect.poll(() => document.querySelectorAll('[data-takes-variable]').length).toBe(0);
+});
+
+it('lets Escape close the variable suggestions before the workspace', async () => {
+	await page.viewport(1280, 900);
+	await openLayout(twoSteps);
+	await userEvent.click(stepButton('parse'));
+	await userEvent.click(postText());
+	await userEvent.keyboard('{{{{ti');
+	const suggestions = page.getByRole('listbox');
+	await expect.element(suggestions).toBeVisible();
+	await userEvent.keyboard('{Escape}');
+	await expect.element(suggestions).not.toBeInTheDocument();
+	// A closing dialog stays on screen for a moment, so its state is what counts.
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	expect(workspaceFor('Parse sample').element().getAttribute('data-state')).toBe('open');
+	await userEvent.keyboard('{Escape}');
+	await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('keeps what each step gave and feeds it to the next one', async () => {
+	await page.viewport(1280, 900);
+	const workflow: Workflow = {
+		...initial,
+		definition: {
+			...initial.definition,
+			steps: [
+				{
+					id: 'parse',
+					name: 'Parse sample',
+					kind: 'parse_json',
+					inputs: { text: { literal: '{"piece":"Bowl"}' } }
+				},
+				{
+					id: 'shape',
+					name: 'Shape it',
+					kind: 'code',
+					inputs: { data: { reference: 'parse.data' }, code: { literal: 'return input;' } }
+				}
+			]
+		}
+	};
+	run = {
+		...run,
+		mode: 'test',
+		steps: [
+			{
+				step_id: 'parse',
+				kind: 'parse_json',
+				name: 'Parse sample',
+				state: 'succeeded',
+				started_at: '2026-10-02T00:00:00.000Z',
+				completed_at: '2026-10-02T00:00:00.240Z',
+				inputs: {},
+				output: { data: { piece: 'Bowl' } }
+			}
+		]
+	};
+	// SAFETY: This complete Run is the declared response of the node-test endpoint.
+	post.mockResolvedValue({ data: run, response: new Response() } as never);
+	await openLayout(workflow);
+	await userEvent.click(stepButton('shape'));
+	await expect.element(workspaceFor('Shape it')).toBeVisible();
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	// Its input is still unknown, so the test says which step comes first.
+	expect(post).not.toHaveBeenCalled();
+	await page.getByRole('button', { name: 'Open Parse sample', exact: true }).click();
+	await expect.element(workspaceFor('Parse sample')).toBeVisible();
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	const output = page.getByRole('region', { name: 'Output', exact: true });
+	await expect.element(output.getByText('Bowl', { exact: true })).toBeVisible();
+	await expect.element(output.getByText(/240 ms/)).toBeVisible();
+	await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+	const input = page.getByRole('region', { name: 'Input', exact: true });
+	await expect.element(input.getByText('Bowl', { exact: true })).toBeVisible();
+	run = {
+		...run,
+		id: 'second',
+		steps: [
+			{ ...run.steps![0], step_id: 'shape', kind: 'code', state: 'failed', error: 'no glaze' }
+		]
+	};
+	// SAFETY: As above, for the second step's own test run.
+	post.mockResolvedValue({ data: run, response: new Response() } as never);
+	await testStep().click();
+	await expect.element(output.getByRole('alert')).toHaveTextContent('No glaze.');
+	expect(post.mock.lastCall).toMatchObject([
+		'/workflows/{id}/test-node',
+		{ body: { step_id: 'shape', data: { parse: { data: { piece: 'Bowl' } } } } }
+	]);
+	await userEvent.click(page.getByRole('button', { name: 'Previous step: Parse sample' }));
+	await expect.element(output.getByText('Bowl', { exact: true })).toBeVisible();
+});
+
+it('opens a step with what it received and gave in the last run', async () => {
+	await page.viewport(1280, 900);
+	run = {
+		...run,
+		mode: 'live',
+		source: { id: '7', title: 'Kiln news', body: '{"piece":"Vase"}', url: '', published_at: '' },
+		steps: [
+			{
+				step_id: 'parse',
+				kind: 'parse_json',
+				name: 'Parse sample',
+				state: 'succeeded',
+				started_at: '2026-10-02T00:00:00.000Z',
+				completed_at: '2026-10-02T00:00:00.240Z',
+				inputs: {},
+				output: { data: { piece: 'Vase' } }
+			}
+		]
+	};
+	// SAFETY: The summary list and the run detail both accept this complete Run fixture.
+	vi.mocked(client.GET).mockImplementation(
+		async (path) =>
+			({
+				data: path === '/workflow-run-summaries' ? [run] : run,
+				response: new Response()
+			}) as never
+	);
+	await openLayout();
+	await userEvent.click(stepButton('parse'));
+	await expect.element(workspaceFor('Parse sample')).toBeVisible();
+	await expect
+		.element(page.getByRole('region', { name: 'Input', exact: true }).getByText('Kiln news'))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole('region', { name: 'Output', exact: true }).getByText('Vase'))
+		.toBeVisible();
+});
+
+it('remembers the pane widths, and shows one pane at a time on a phone', async () => {
+	await page.viewport(1280, 900);
+	const { screen } = await openLayout(twoSteps);
+	await userEvent.click(stepButton('parse'));
+	const handle = page.getByRole('separator', { name: 'Resize input', exact: true });
+	const before = Number(handle.element().getAttribute('aria-valuenow'));
+	handle.element().focus();
+	await userEvent.keyboard('{ArrowRight}{ArrowRight}');
+	const widened = Number(handle.element().getAttribute('aria-valuenow'));
+	expect(widened).toBe(before + 32);
+	await screen.unmount();
+	await openLayout(twoSteps);
+	await userEvent.click(stepButton('parse'));
+	await expect.element(handle).toHaveAttribute('aria-valuenow', String(widened));
+	await page.viewport(390, 780);
+	await expect.element(postText()).toBeVisible();
+	const input = page.getByRole('region', { name: 'Input', exact: true });
+	await expect.element(input).not.toBeInTheDocument();
+	await page.getByRole('button', { name: 'Input', exact: true }).click();
+	await expect.element(input).toBeVisible();
+	// A pressed value shows the setting it went into.
+	await userEvent.click(value('source.title'));
+	await expect.element(postText()).toHaveFocus();
+	await expect.element(input).not.toBeInTheDocument();
 });

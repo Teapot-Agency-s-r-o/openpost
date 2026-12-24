@@ -25,6 +25,7 @@
 		notificationTopicLabel,
 		type NotificationTopicDefinition
 	} from '#lib/notification-topics.ts';
+	import AppToast from '#lib/components/app-toast.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PageLoading from '#lib/components/page-loading.svelte';
 	import SectionHeader from '#lib/components/section-header.svelte';
@@ -34,7 +35,7 @@
 	import QueueReminderSettings from '#lib/components/queue-reminder-settings.svelte';
 	import { workspaceCtx } from '#lib/stores/workspace.svelte.ts';
 	import { Button } from '@openpost/ui/components/button';
-	import { Checkbox } from '@openpost/ui/components/checkbox';
+	import { Switch } from '@openpost/ui/components/switch';
 	import { Input } from '@openpost/ui/components/input';
 	import TimezoneSelect from '#lib/components/timezone-select.svelte';
 	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
@@ -281,7 +282,7 @@
 	<Select.Root
 		type="single"
 		value={preference.email_frequency}
-		disabled={!emailAvailable || !definition.email_mutable}
+		disabled={!definition.email_mutable}
 		onValueChange={(value) => updateEmailFrequency(definition.id, value)}
 	>
 		<Select.Trigger
@@ -311,15 +312,14 @@
 {:else}
 	<div class="space-y-8">
 		{#if staleError}
-			<InlineNotice tone="error" message={staleError}>
-				{#snippet actions()}
-					<Button variant="outline" size="sm" onclick={() => void preferencesQuery.refetch()}
-						>{m.common_retry()}</Button
-					>
-				{/snippet}
-			</InlineNotice>
+			<AppToast
+				message={staleError}
+				tone="error"
+				actionLabel={m.common_retry()}
+				onAction={() => void preferencesQuery.refetch()}
+			/>
 		{/if}
-		<section class="space-y-4">
+		<section id="notification-delivery" class="scroll-mt-24 space-y-4">
 			<SectionHeader
 				title={m.notifications_delivery_heading()}
 				description={emailAvailable
@@ -334,7 +334,7 @@
 					{m.notifications_in_app()} · {m.notifications_in_app_required()}
 				</p>
 			{/if}
-			{#each eventGroups as group (group.id)}
+			{#each eventGroups as group, index (group.id)}
 				<table
 					class="w-full table-fixed text-sm wrap-anywhere hyphens-auto"
 					aria-label={group.label}
@@ -348,15 +348,16 @@
 								scope="col"
 								class="w-14 px-1 py-2 text-center text-xs font-medium text-muted-foreground sm:w-36"
 							>
-								{m.notifications_in_app()}
+								<span class={{ 'sr-only': index > 0 }}>{m.notifications_in_app()}</span>
 							</th>
-							<th
-								scope="col"
-								class="w-29 py-2 text-start text-xs font-medium text-muted-foreground sm:w-40"
-							>
-								<span class="sm:hidden">{m.common_email()}</span>
-								<span class="hidden sm:inline">{m.notifications_email_frequency()}</span>
-							</th>
+							{#if emailAvailable}
+								<th
+									scope="col"
+									class="w-29 py-2 text-start text-xs font-medium text-muted-foreground sm:w-40"
+								>
+									<span class={{ 'sr-only': index > 0 }}>{m.common_email()}</span>
+								</th>
+							{/if}
 						</tr>
 					</thead>
 					<tbody class="divide-y">
@@ -364,13 +365,13 @@
 							{@const eventType = definition.id}
 							{@const preference = preferenceFor(definition)}
 							<tr>
-								<th scope="row" class="py-2 text-start font-normal sm:pe-2">
+								<th scope="row" class="py-2.5 text-start font-normal sm:pe-2">
 									{notificationTopicLabel(eventType)}
 								</th>
 								<td class="px-1 py-1 text-center">
 									{#if definition.in_app_mutable}
-										<Checkbox
-											class="mx-auto after:-inset-4"
+										<Switch
+											class="mx-auto flex"
 											checked={preference.in_app}
 											aria-label={`${notificationTopicLabel(eventType)} · ${m.notifications_in_app()}`}
 											onCheckedChange={(checked) => updateInApp(eventType, checked)}
@@ -384,9 +385,11 @@
 										</span>
 									{/if}
 								</td>
-								<td class="py-1.5 sm:py-2">
-									{@render emailFrequencyControl(definition, preference)}
-								</td>
+								{#if emailAvailable}
+									<td class="py-1.5 sm:py-2">
+										{@render emailFrequencyControl(definition, preference)}
+									</td>
+								{/if}
 							</tr>
 						{/each}
 					</tbody>
@@ -431,7 +434,7 @@
 <!-- Queue reminders load on their own, so a preferences failure never hides them or holds the
 	settings page skeleton open. -->
 {#if workspaceID && workspaceCtx.currentWorkspace?.can_edit}
-	<div class="mt-8 border-t pt-6" hidden={loading}>
+	<div id="notification-queue" class="mt-8 scroll-mt-24 border-t pt-6" hidden={loading}>
 		<QueueReminderSettings
 			{workspaceID}
 			{workspaceName}

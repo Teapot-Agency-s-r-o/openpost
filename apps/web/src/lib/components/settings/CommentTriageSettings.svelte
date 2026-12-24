@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { Checkbox } from '@openpost/ui/components/checkbox';
-	import { Label } from '@openpost/ui/components/label';
+	import { Button } from '@openpost/ui/components/button';
+	import SettingSwitch from '#lib/components/setting-switch.svelte';
 	import { createQuery } from '@tanstack/svelte-query';
 	import {
 		commentTriageQueryOptions,
@@ -8,7 +8,7 @@
 		workspaceSettingsQueryKeys
 	} from '@openpost/query-catalog';
 	import { client } from '#lib/api/client.ts';
-	import SectionHeader from '#lib/components/section-header.svelte';
+	import SettingGroup from '#lib/components/setting-group.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { queryClient } from '#lib/query/client.ts';
 	import {
@@ -20,18 +20,22 @@
 	import { workspaceSettingsQueryAPI } from '#lib/query/workspace-settings.ts';
 	import { showToast } from '#lib/toast.ts';
 	import { toUserMessage } from '#lib/errors.ts';
+	import SectionLoading from '#lib/components/section-loading.svelte';
+	import InlineNotice from '#lib/components/inline-notice.svelte';
 
 	let { workspaceId }: { workspaceId: string } = $props();
 	const settings = createQuery(() =>
 		commentTriageQueryOptions(workspaceSettingsQueryAPI, workspaceId)
 	);
 	let pending = $state<boolean>();
+	let announcement = $state('');
 	const saving = $derived(pending !== undefined);
 	async function change(enabled: boolean) {
 		if (saving) return;
 		const session = captureQueryMutationSession();
 		const id = workspaceId;
 		pending = enabled;
+		announcement = '';
 		try {
 			const { error, response } = await client.PUT('/engagement/triage', {
 				body: { workspace_id: id, enabled }
@@ -46,7 +50,7 @@
 					invalidate: affected
 				})
 			)
-				showToast(m.settings_saved());
+				announcement = m.settings_saved();
 		} catch (cause) {
 			if (queryMutationSessionIsCurrent(session))
 				showToast(toUserMessage(cause, m.workspace_settings_save_failed()), 'error');
@@ -56,41 +60,32 @@
 	}
 </script>
 
-<section class="mt-10 space-y-4">
-	<SectionHeader title={m.common_inbox()} />
+<!-- The switch shows the result, so only screen readers are told. -->
+<p class="sr-only" role="status">{announcement}</p>
+<SettingGroup title={m.common_inbox()}>
 	{#if settings.data}
 		{@const disabled = !settings.data.enabled && !settings.data.available}
-		<div class="flex max-w-lg items-start gap-3">
-			<Checkbox
-				id="comment-triage"
-				class="mt-0.5 after:-inset-4"
-				aria-labelledby="comment-triage-label"
-				aria-describedby="comment-triage-description"
-				aria-busy={saving}
-				readonly={saving}
-				{disabled}
-				bind:checked={
-					() => pending ?? settings.data?.enabled ?? false, (checked) => void change(checked)
-				}
-			/>
-			<Label
-				for="comment-triage"
-				class="block min-w-0 flex-1 cursor-pointer text-sm leading-5 peer-disabled:opacity-100"
-			>
-				<span id="comment-triage-label">{m.engagement_triage_title()}</span>
-				<span
-					id="comment-triage-description"
-					class="mt-1 block font-normal text-pretty text-muted-foreground"
-				>
-					{settings.data.available
-						? m.engagement_triage_description()
-						: m.engagement_triage_unavailable()}
-				</span>
-			</Label>
-		</div>
+		<SettingSwitch
+			id="comment-triage"
+			label={m.engagement_triage_title()}
+			description={settings.data.available
+				? m.engagement_triage_description()
+				: m.engagement_triage_unavailable()}
+			busy={saving}
+			{disabled}
+			bind:checked={
+				() => pending ?? settings.data?.enabled ?? false, (checked) => void change(checked)
+			}
+		/>
 	{:else if settings.isError}
-		<p class="text-sm text-muted-foreground">{m.settings_workspace_load_failed()}</p>
+		<InlineNotice tone="error" class="my-3" message={m.settings_workspace_load_failed()}>
+			{#snippet actions()}<Button
+					variant="outline"
+					size="sm"
+					onclick={() => void settings.refetch()}>{m.common_retry()}</Button
+				>{/snippet}
+		</InlineNotice>
 	{:else}
-		<p class="text-sm text-muted-foreground">{m.common_loading()}</p>
+		<SectionLoading rows={1} class="py-3" />
 	{/if}
-</section>
+</SettingGroup>

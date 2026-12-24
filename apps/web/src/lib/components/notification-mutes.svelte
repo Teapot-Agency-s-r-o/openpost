@@ -18,11 +18,13 @@
 	import { notificationQueryAPI } from '#lib/query/notifications.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { showToast } from '#lib/toast.ts';
+	import AppToast from '#lib/components/app-toast.svelte';
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import { Button } from '@openpost/ui/components/button';
 	import * as Select from '@openpost/ui/components/select';
 	import SectionHeader from '#lib/components/section-header.svelte';
 	import { toUserMessage } from '#lib/errors.ts';
+	import { getLocaleTag } from '#lib/i18n.ts';
 
 	type NotificationMute = components['schemas']['Mute'];
 	interface MuteMutationView {
@@ -129,7 +131,7 @@
 	}
 
 	function muteEndLabel(endsAt: string) {
-		return new Intl.DateTimeFormat(undefined, {
+		return new Intl.DateTimeFormat(getLocaleTag(), {
 			year: 'numeric',
 			month: 'short',
 			day: 'numeric',
@@ -241,7 +243,7 @@
 	}
 </script>
 
-<section class="space-y-4 border-t pt-6">
+<section id="notification-mutes" class="scroll-mt-24 space-y-4 border-t pt-6">
 	<SectionHeader title={m.notifications_mutes_heading()} />
 	{#if queryStatus === 'local' && initialError}
 		<InlineNotice tone="error" message={initialError}>
@@ -253,13 +255,12 @@
 		</InlineNotice>
 	{:else}
 		{#if queryStatus === 'local' && staleError}
-			<InlineNotice tone="error" message={staleError}>
-				{#snippet actions()}
-					<Button variant="outline" size="sm" onclick={() => void preferencesQuery.refetch()}>
-						{m.common_retry()}
-					</Button>
-				{/snippet}
-			</InlineNotice>
+			<AppToast
+				message={staleError}
+				tone="error"
+				actionLabel={m.common_retry()}
+				onAction={() => void preferencesQuery.refetch()}
+			/>
 		{/if}
 		{#if mutes.length > 0}
 			<ul class="divide-y" aria-label={m.notifications_active_mutes()}>

@@ -3,6 +3,7 @@
 	ships with the editor; every other gallery loads when it is first opened.
 -->
 <script lang="ts">
+	import { segments } from '@openpost/ui/motion';
 	import { inspectorView } from '#lib/video-editor/inspector/inspector-view.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale, getTextDirection } from '#lib/paraglide/runtime.js';
@@ -264,11 +265,11 @@
 		<div class="flex min-w-0 flex-1 flex-col {layout.leftSidebarRail ? 'lg:hidden' : ''}">
 			{#if groupTabs.length > 1}
 				<div
-					class="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-[var(--video-editor-border)] pe-1.5"
+					class="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-[var(--video-editor-border)] pe-1.5 [@media(pointer:coarse)]:h-11"
 				>
 					<h2 class="sr-only">{heading}</h2>
 					<EditorTabs value={activeGroupTab} onValueChange={openGroupTab} class="min-w-0 flex-1">
-						<TabsList aria-label={heading} class="h-8 border-b-0">
+						<TabsList aria-label={heading} class="h-8 border-b-0 [@media(pointer:coarse)]:h-11">
 							{#each groupTabs as tab (groupTabKey(tab))}
 								<TabsTrigger value={groupTabKey(tab)} data-left-group-tab={groupTabKey(tab)}>
 									{tab.label}
@@ -292,7 +293,7 @@
 				</div>
 			{:else}
 				<div
-					class="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--video-editor-border)] ps-2.5 pe-1.5"
+					class="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--video-editor-border)] ps-2.5 pe-1.5 [@media(pointer:coarse)]:h-11"
 				>
 					<h2 class="min-w-0 truncate text-xs font-semibold text-[var(--video-editor-text)]">
 						{heading}
@@ -313,7 +314,8 @@
 				</div>
 			{/if}
 			<div
-				class="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--video-editor-border)] p-1 lg:hidden"
+				class="segments flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--video-editor-border)] p-1 [--thumb-fill:var(--navigation-active)] [--thumb-shadow:none] lg:hidden"
+				{@attach segments}
 				aria-label={m.video_editor_assets()}
 				aria-orientation="horizontal"
 				role="tablist"
@@ -322,7 +324,7 @@
 					<button
 						type="button"
 						class:active={activeGroup === option.value}
-						class="relative flex min-h-8 shrink-0 items-center gap-1.5 rounded px-2 text-xs text-[var(--video-editor-muted)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)] [&.active]:bg-navigation-active [&.active]:text-navigation-active-foreground [@media(pointer:coarse)]:min-h-11"
+						class="relative flex min-h-8 shrink-0 items-center gap-1.5 rounded px-2 text-xs text-[var(--video-editor-muted)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)] [&.active]:text-navigation-active-foreground [@media(pointer:coarse)]:min-h-11"
 						data-left-panel-tab={option.value}
 						data-tab-orientation="horizontal"
 						role="tab"
