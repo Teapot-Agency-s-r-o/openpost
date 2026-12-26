@@ -1018,6 +1018,12 @@ export const selectedContract = {
           },
           {
             in: "query",
+            name: "social_account_ids",
+            required: false,
+            type: "string",
+          },
+          {
+            in: "query",
             name: "social_account_id",
             required: false,
             type: "string",
@@ -1025,6 +1031,12 @@ export const selectedContract = {
           {
             in: "query",
             name: "rendition_id",
+            required: false,
+            type: "string",
+          },
+          {
+            in: "query",
+            name: "review_state",
             required: false,
             type: "string",
           },
@@ -2941,7 +2953,7 @@ export const selectedContract = {
       synthetic: false,
     },
   ],
-  checksum: "8088d20c361f651963e2d66165f8f745c31d232c4fb2215f192bd6fbe49abfe8",
+  checksum: "d0b47634854398ba4f09d32332d66121661159706ef8cbf2120595ab9f84d2d7",
   findings: [
     {
       code: "selector-metadata-missing",

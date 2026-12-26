@@ -44937,10 +44937,14 @@ export interface operations {
                 content_profile?: string;
                 /** @description Optional destination platform filter */
                 platform?: string;
+                /** @description Optional comma-separated social account IDs; keeps posts with a destination on any of them */
+                social_account_ids?: string;
                 /** @description Optional connected account filter. Lists posts with a version for that account */
                 social_account_id?: string;
                 /** @description Optional version filter. Lists only the post that holds this version */
                 rendition_id?: string;
+                /** @description Optional comma-separated review states: none, pending, approved, changes_requested, rejected, needs_review */
+                review_state?: string;
                 /** @description Case-insensitive title or source-text search */
                 search?: string;
                 /** @description Opaque cursor for stable pagination in the order of the list */

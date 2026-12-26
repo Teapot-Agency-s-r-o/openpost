@@ -63700,6 +63700,16 @@
 						}
 					},
 					{
+						"description": "Optional comma-separated social account IDs; keeps posts with a destination on any of them",
+						"explode": false,
+						"in": "query",
+						"name": "social_account_ids",
+						"schema": {
+							"description": "Optional comma-separated social account IDs; keeps posts with a destination on any of them",
+							"type": "string"
+						}
+					},
+					{
 						"description": "Optional connected account filter. Lists posts with a version for that account",
 						"explode": false,
 						"in": "query",
@@ -63716,6 +63726,16 @@
 						"name": "rendition_id",
 						"schema": {
 							"description": "Optional version filter. Lists only the post that holds this version",
+							"type": "string"
+						}
+					},
+					{
+						"description": "Optional comma-separated review states: none, pending, approved, changes_requested, rejected, needs_review",
+						"explode": false,
+						"in": "query",
+						"name": "review_state",
+						"schema": {
+							"description": "Optional comma-separated review states: none, pending, approved, changes_requested, rejected, needs_review",
 							"type": "string"
 						}
 					},
