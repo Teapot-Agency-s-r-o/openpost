@@ -539,7 +539,7 @@ export class ComposerMedia {
 		const resolved = this.host.resolvedCapabilities[account.id];
 		const requested = this.host.requestedOutputProfiles[account.id];
 		if (
-			!resolved?.media.max_count ||
+			!resolved?.media?.max_count ||
 			(requested &&
 				this.host.formatLockedByAccount[account.id] &&
 				requested !== resolved.output_profile)

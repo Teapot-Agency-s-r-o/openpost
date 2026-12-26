@@ -8,6 +8,10 @@ test.use({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
 
 const startField = (page: Page) => page.locator("#openpost-start-writing");
 const editor = (page: Page) => page.getByRole("textbox", { name: "Post text", exact: true });
+// Teapot: the composer's side preview has tabs of its own (Preview / Communication, Preview as),
+// so count only the destination tabs above the editor.
+const destinationTabs = (page: Page) =>
+  page.getByRole("tablist", { name: "Destinations", exact: true }).getByRole("tab");
 
 /** Where the first line of a text box starts, without its padding. */
 const textStart = (page: Page, selector: string) =>
@@ -45,7 +49,7 @@ test("a reload holds the page still while the composer loads", async ({ page, re
   await authenticatePage(page, auth.token);
   await page.goto("/");
   await expect(editor(page)).toBeFocused();
-  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(destinationTabs(page)).toHaveCount(2);
   await page.waitForLoadState("networkidle");
 
   // Answers arrive late, and the app after them.
@@ -70,7 +74,7 @@ test("a reload holds the page still while the composer loads", async ({ page, re
       if (document.getElementById("post-textarea-0")) {
         const loading = document.querySelector("[data-testid=composer-account-loading]");
         painted.add(
-          `${document.querySelectorAll("[role=tab]").length} tabs${loading ? ", loading" : ""}`,
+          `${document.querySelectorAll('[role=tablist][aria-label="Destinations"] [role=tab]').length} tabs${loading ? ", loading" : ""}`,
         );
       }
       requestAnimationFrame(look);
@@ -97,7 +101,7 @@ test("a reload holds the page still while the composer loads", async ({ page, re
     text: await textStart(page, "#post-textarea-0"),
     sidebar: await inlineEnd(page, "[data-start-frame=sidebar]"),
   }).toEqual(before);
-  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(destinationTabs(page)).toHaveCount(2);
   await page.waitForLoadState("networkidle");
   expect(
     await page.evaluate(() => [...(window as unknown as { painted: Set<string> }).painted]),
