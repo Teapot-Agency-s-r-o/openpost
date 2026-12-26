@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { canEncodeVideo, type VideoCodec } from 'mediabunny';
+	import type { VideoCodec } from 'mediabunny';
 	import { m } from '#lib/paraglide/messages.js';
 	import { Tip } from '@openpost/ui/components/tooltip';
 	import { Button } from '@openpost/ui/components/button';
@@ -20,6 +20,12 @@
 	import { toUserMessage } from '#lib/errors.ts';
 	import type { Project } from '#lib/video-editor/project/types.ts';
 	import { supportedExportVideoCodecs } from '#lib/video-editor/media/render-export.ts';
+	import {
+		releaseWarmExportResources,
+		scheduleWarmExportRelease,
+		warmExportPipeline
+	} from '#lib/video-editor/media/export-warmup.ts';
+	import { renderVideoBitrate } from '../../export/render-bitrate';
 	import { mediaPool } from '#lib/video-editor/media/pool.svelte.ts';
 	import { assessExportPreflight } from '#lib/video-editor/media/export-preflight.ts';
 	import {
@@ -31,22 +37,38 @@
 	import { editorCommands } from '#lib/video-editor/commands/registry.ts';
 	import { setCurrentFrame } from '#lib/video-editor/timeline/actions/items.ts';
 	import { getEditorShell } from '#lib/video-editor/shell/editor-shell.svelte.ts';
-	import { planInstantExport, type InstantSourceInfo } from '../../export/instant-plan';
-	import { probeInstantSources } from '../../export/instant-sources';
-	import { audioCodecToEncode, probeAudioEncoder, referencedMedia } from '../../export/export-plan';
+	import { planInstantExport } from '../../export/instant-plan';
+	import { probeInstantSources, type ProbedSourceInfo } from '../../export/instant-sources';
+	import { diagnoseSplices } from '../../export/splice-reasons';
+	import {
+		audioCodecToEncode,
+		probeAudioEncoder,
+		probeVideoEncoder,
+		referencedMedia
+	} from '../../export/export-plan';
 	import { isVideoContainer } from '../../export/container-formats';
 	import { sourceOutcome } from '../../export/source-export';
 	import {
 		estimateExportSeconds,
 		exportFixesReachInstant,
-		exportReasons,
+		exportReasonsWithSplices,
 		type ExportReason
 	} from '../../export/export-fixes';
 	import { exportSpeedFactor } from '../../export/export-speed';
 	import {
+		estimateRemainingExportSeconds,
+		inspectRenderAheadReadiness,
+		type RenderAheadReadiness
+	} from '../../export/render-ahead/cached-export';
+	import { renderAheadController } from '../../export/render-ahead/controller.svelte';
+	import { renderAheadTargetKey } from '../../export/render-ahead/handoff-types';
+	import { recordLastExportSettings } from '../../export/render-ahead/last-export-settings';
+	import {
 		exportOutcomes,
+		exportResolutions,
 		matchOutcome,
 		outcomeSettings,
+		resolutionLabel,
 		type ExportOutcomeContext,
 		type ExportOutcomeId,
 		type ExportPresetSelection
@@ -80,10 +102,10 @@
 
 	let {
 		project,
-		probeCodec = canEncodeVideo
+		probeCodec = probeVideoEncoder
 	}: {
 		project: Project | null;
-		probeCodec?: typeof canEncodeVideo;
+		probeCodec?: (codec: VideoCodec, size: { width: number; height: number }) => Promise<boolean>;
 	} = $props();
 
 	const shell = getEditorShell();
@@ -97,6 +119,7 @@
 	let framesFormat = $state<FramesFormat>('png-sequence');
 	/** Settings the person chose; until then they follow the default outcome. */
 	let manual = $state<ExportPresetSelection | null>(null);
+	let preferredOutcome = $state<ExportOutcomeId | null>(null);
 	let rangeMode = $state<ExportRangeMode>('all');
 	let fileName = $state('');
 	let subtitleMode = $state<SubtitleMode>('burn');
@@ -105,7 +128,8 @@
 	let codecSupport = $state<Partial<Record<VideoCodec, boolean>>>({});
 	let audioEncoderSupport = $state<Record<string, boolean>>({});
 	let webpSupported = $state<boolean | undefined>(undefined);
-	let instantSources = $state.raw<ReadonlyMap<string, InstantSourceInfo> | null>(null);
+	let instantSources = $state.raw<ReadonlyMap<string, ProbedSourceInfo> | null>(null);
+	let readiness = $state.raw<RenderAheadReadiness | null>(null);
 	let busyFix = $state<number | null>(null);
 	let submitError = $state('');
 	let destroyed = false;
@@ -124,15 +148,21 @@
 		width: exportProject?.metadata.width ?? 1920,
 		height: exportProject?.metadata.height ?? 1080
 	});
-	const hasInOut = $derived(timeline?.inPoint !== undefined && timeline?.outPoint !== undefined);
+	const inOut = $derived.by(() => {
+		if (timeline?.inPoint === undefined && timeline?.outPoint === undefined) return null;
+		// One mark is enough: the other side is then the start or the end of the video.
+		const startFrame = timeline.inPoint ?? 0;
+		const duration = selectedSequence?.durationInFrames ?? 0;
+		const endFrame = Math.min(timeline.outPoint ?? duration, duration);
+		return endFrame > startFrame ? { startFrame, endFrame } : null;
+	});
 	const selectedItems = $derived(
 		isActiveSequence
 			? (timeline?.items ?? []).filter((item) => editorSelection.ids.includes(item.id))
 			: []
 	);
 	const range = $derived.by(() => {
-		if (rangeMode === 'inout' && hasInOut)
-			return { startFrame: timeline!.inPoint!, endFrame: timeline!.outPoint! };
+		if (rangeMode === 'inout' && inOut) return inOut;
 		if (rangeMode === 'selection' && selectedItems.length > 0)
 			return {
 				startFrame: Math.min(...selectedItems.map((item) => item.from)),
@@ -211,21 +241,29 @@
 	);
 	const activeOutcome = $derived(
 		kind === 'video'
-			? matchOutcome({ format: videoFormat, codec, quality, resolution }, outcomeContext)
+			? matchOutcome(
+					{ format: videoFormat, codec, quality, resolution },
+					outcomeContext,
+					preferredOutcome
+				)
 			: null
 	);
 	const codecs = $derived(kind === 'video' ? supportedExportVideoCodecs(videoFormat) : []);
 	$effect(() => {
 		if (kind !== 'video' || !open) return;
 		const requestFormat = videoFormat;
+		const activeCodec = codec;
 		const size = output;
-		const candidates = supportedExportVideoCodecs(requestFormat);
+		// Only probe the active codec until the user expands the Format disclosure.
+		const candidates = formatOpen ? supportedExportVideoCodecs(requestFormat) : [activeCodec];
 		const version = ++codecProbeVersion;
 		void Promise.all(
 			candidates.map(async (candidate) => [candidate, await probeCodec(candidate, size)] as const)
 		).then((results) => {
 			if (destroyed || version !== codecProbeVersion) return;
-			codecSupport = Object.fromEntries(results);
+			codecSupport = formatOpen
+				? Object.fromEntries(results)
+				: { ...codecSupport, ...Object.fromEntries(results) };
 		});
 	});
 	$effect(() => {
@@ -251,10 +289,69 @@
 			}
 		});
 	});
+	// Pre-warm export workers, encoder probes, and WASM kernels while the dialog is open for
+	// rendered video exports so short timelines do not spend a second starting up on submit.
+	$effect(() => {
+		if (!open) {
+			scheduleWarmExportRelease();
+			return;
+		}
+		if (kind !== 'video' || !exportProject) return;
+		const needsRender =
+			plan !== undefined
+				? plan.kind === 'render'
+				: planInstantExport({
+						project: exportProject,
+						media: mediaPool.mediaList,
+						sources: new Map(),
+						settings: {
+							format: videoFormat,
+							codec,
+							width: output.width,
+							height: output.height,
+							range,
+							subtitleMode: effectiveSubtitles
+						}
+					}).blockers.some((blocker) => blocker.code !== 'source-unread');
+		if (!needsRender) return;
+		const items = timeline?.items ?? [];
+		const media = mediaPool.mediaList;
+		const videos = media.filter((entry) => entry.mimeType.startsWith('video/'));
+		const bitrate = renderVideoBitrate({
+			quality,
+			width: output.width,
+			height: output.height,
+			startFrame: range.startFrame,
+			endFrame: range.endFrame,
+			items,
+			media
+		});
+		const controller = new AbortController();
+		void warmExportPipeline({
+			format: videoFormat,
+			codec,
+			width: output.width,
+			height: output.height,
+			bitrate,
+			fps,
+			sourcePixels: Math.max(0, ...videos.map((entry) => entry.width * entry.height)),
+			signal: controller.signal
+		});
+		return () => controller.abort();
+	});
 	const audioCodecNeeded = $derived(kind === 'frames' ? null : audioCodecToEncode(format, plan));
 	$effect(() => {
-		for (const candidate of ['mp3', 'aac', 'opus'] as const) {
-			if (!open || audioEncoderSupport[candidate] !== undefined) continue;
+		if (!open) return;
+		const needed = audioCodecNeeded;
+		const candidates: Array<'mp3' | 'aac' | 'opus'> = [];
+		if (needed === 'mp3' || needed === 'aac' || needed === 'opus') {
+			candidates.push(needed);
+		}
+		if (kind === 'audio' && !candidates.includes('mp3')) {
+			candidates.push('mp3');
+		}
+		for (const candidate of candidates) {
+			if (audioEncoderSupport[candidate] !== undefined) continue;
 			void probeAudioEncoder(candidate).then((supported) => {
 				if (!destroyed) audioEncoderSupport = { ...audioEncoderSupport, [candidate]: supported };
 			});
@@ -292,20 +389,132 @@
 			streamingOutputAvailable: Boolean(globalThis.navigator?.storage?.getDirectory)
 		})
 	);
-	const reasons = $derived(plan ? exportReasons(plan) : []);
+	const spliceDiagnosis = $derived.by(() => {
+		if (!exportProject || !instantSources || kind !== 'video' || plan?.kind !== 'render')
+			return undefined;
+		return diagnoseSplices({
+			project: exportProject,
+			media: mediaPool.mediaList,
+			sources: instantSources,
+			settings: {
+				format: videoFormat,
+				codec,
+				quality,
+				width: output.width,
+				height: output.height,
+				burnSubtitles: effectiveSubtitles === 'burn',
+				startFrame: plan.startFrame,
+				totalFrames: Math.max(0, plan.endFrame - plan.startFrame)
+			}
+		});
+	});
+	const reasons = $derived(plan ? exportReasonsWithSplices(plan, spliceDiagnosis) : []);
 	const fixesReachInstant = $derived(plan ? exportFixesReachInstant(plan) : false);
-	// The model, scaled by how fast exports of this kind really ran on this device.
-	const estimateSeconds = $derived(
-		exportSpeedFactor(plan?.kind ?? 'render') *
-			estimateExportSeconds({
-				kind: plan?.kind ?? 'render',
+	// Opening the Export dialog boosts remaining pieces at full power with the shown settings.
+	$effect(() => {
+		if (!open || kind !== 'video' || !exportProject || !preflight.canExport) return;
+		if (plan?.kind === 'instant' || range.endFrame <= range.startFrame) return;
+		return renderAheadController.boostDialog({
+			project: exportProject,
+			media: mediaPool.mediaList,
+			workspaceId: shell.env.cloudStorage ? shell.env.workspaceId : undefined,
+			format: videoFormat,
+			codec,
+			quality,
+			width: output.width,
+			height: output.height,
+			range,
+			subtitleMode: effectiveSubtitles
+		});
+	});
+
+	// First-look readiness check when the dialog opens or settings change (live piece updates
+	// flow directly from `renderAheadController.progress` without re-planning or re-hashing).
+	$effect(() => {
+		if (!open || kind !== 'video' || !exportProject || range.endFrame <= range.startFrame) {
+			readiness = null;
+			return;
+		}
+		const currentPlan = plan;
+		const controller = new AbortController();
+		void inspectRenderAheadReadiness({
+			project: exportProject,
+			media: mediaPool.mediaList,
+			format: videoFormat,
+			codec,
+			quality,
+			width: output.width,
+			height: output.height,
+			range,
+			subtitleMode: effectiveSubtitles,
+			estimatedBytes: preflight.estimatedFileSizeBytes,
+			plan: currentPlan,
+			workspaceId: shell.env.cloudStorage ? shell.env.workspaceId : undefined,
+			signal: controller.signal
+		}).then(
+			(value) => {
+				if (!controller.signal.aborted && !destroyed) readiness = value;
+			},
+			() => {
+				if (!controller.signal.aborted && !destroyed) readiness = null;
+			}
+		);
+		return () => controller.abort();
+	});
+
+	const dialogTargetKey = $derived(
+		exportProject
+			? renderAheadTargetKey({
+					projectId: exportProject.id,
+					workspaceId: shell.env.cloudStorage ? shell.env.workspaceId : undefined,
+					format: videoFormat,
+					codec,
+					quality,
+					width: output.width,
+					height: output.height,
+					range,
+					subtitleMode: effectiveSubtitles
+				})
+			: null
+	);
+	const livePassProgress = $derived(
+		dialogTargetKey && renderAheadController.progress?.targetKey === dialogTargetKey
+			? renderAheadController.progress
+			: null
+	);
+
+	// The model, scaled by how fast exports of this kind really ran on this device,
+	// counting only the work not yet ready in browser storage.
+	const estimateSeconds = $derived.by(() => {
+		const durationSeconds = preflight.range.frameCount / Math.max(1, fps);
+		if (kind === 'video' && plan?.kind === 'render' && livePassProgress !== null) {
+			return estimateRemainingExportSeconds({
 				estimatedBytes: preflight.estimatedFileSizeBytes,
-				durationSeconds: preflight.range.frameCount / Math.max(1, fps),
+				durationSeconds,
+				totalFrames: livePassProgress.totalFrames,
+				missingFrames: Math.max(0, livePassProgress.totalFrames - livePassProgress.readyFrames),
+				audioReady: livePassProgress.audioReady,
 				width: output.width,
 				height: output.height,
 				fps
+			});
+		}
+		if (kind === 'video' && readiness !== null) {
+			return readiness.estimatedRemainingSeconds;
+		}
+		return (
+			exportSpeedFactor(plan?.kind ?? 'render') *
+			estimateExportSeconds({
+				kind: plan?.kind ?? 'render',
+				estimatedBytes: preflight.estimatedFileSizeBytes,
+				durationSeconds,
+				width: output.width,
+				height: output.height,
+				fps,
+				keptShare: spliceDiagnosis?.keptShare
 			})
-	);
+		);
+	});
 	const reasonContext = $derived<ReasonContext>({
 		fps,
 		item: (id) => timeline?.items.find((item) => item.id === id),
@@ -349,10 +558,12 @@
 	}
 
 	function update(patch: Partial<ExportPresetSelection>): void {
+		preferredOutcome = null;
 		manual = { ...videoSettings, ...patch };
 	}
 
 	function chooseOutcome(id: ExportOutcomeId): void {
+		preferredOutcome = id;
 		manual = outcomeSettings(id, outcomeContext);
 	}
 
@@ -385,19 +596,11 @@
 
 	// The sequence size comes first; a preset of the same size would only repeat it.
 	const resolutionOptions = $derived.by(() => {
-		const sequenceSize = `${canvas.width}x${canvas.height}`;
-		const presets = (
-			canvas.height > canvas.width
-				? ['1080x1920', '720x1280']
-				: ['1920x1080', '1280x720', '854x480']
-		).filter((value) => value !== sequenceSize || resolution === value);
+		const sizes = exportResolutions(canvas.width, canvas.height);
+		if (resolution !== 'source' && !sizes.includes(resolution)) sizes.push(resolution);
 		return [
-			{ value: 'source', label: `${canvas.width} × ${canvas.height}` },
-			...presets.map((value) => ({ value, label: value.replace('x', ' × ') })),
-			...(resolution !== 'source' &&
-			!['1080x1920', '720x1280', '1920x1080', '1280x720', '854x480'].includes(resolution)
-				? [{ value: resolution, label: resolution.replace('x', ' × ') }]
-				: [])
+			{ value: 'source', label: resolutionLabel(`${canvas.width}x${canvas.height}`) },
+			...sizes.map((value) => ({ value, label: resolutionLabel(value) }))
 		];
 	});
 
@@ -417,9 +620,10 @@
 		selectedSequenceId = sequenceStore.activeSequenceId;
 		const sequence = exportableSequences.find(({ id }) => id === selectedSequenceId);
 		fileName = sequence?.name ?? project.name;
-		rangeMode = 'all';
+		rangeMode = inOut ? 'inout' : 'all';
 		submitError = '';
 		busyFix = null;
+		preferredOutcome = null;
 		if (nextIntent === 'post' && kind === 'frames') kind = 'video';
 		open = true;
 	}
@@ -431,8 +635,9 @@
 	function selectSequence(value: string): void {
 		selectedSequenceId = value === '__main__' ? null : value;
 		fileName = selectedSequence?.name ?? fileName;
-		rangeMode = 'all';
+		rangeMode = inOut ? 'inout' : 'all';
 		instantSources = null;
+		preferredOutcome = null;
 	}
 
 	/** Timeline fixes change the project: refresh the frozen copy the dialog plans from. */
@@ -453,6 +658,34 @@
 				refresh();
 			} finally {
 				busyFix = null;
+			}
+			return;
+		}
+		if (reason.kind === 'splice') {
+			const detail = reason.refusal.fix;
+			switch (detail?.kind) {
+				case 'use-standard-quality':
+					setQuality('standard');
+					return;
+				case 'use-high-quality':
+					setQuality('high');
+					return;
+				case 'use-source-size':
+					setResolution('source');
+					return;
+				case 'use-source-codec':
+					setCodec(detail.codec);
+					return;
+				case 'use-container':
+					setVideoFormat(detail.format);
+					return;
+				case 'show-on-timeline': {
+					if (!isActiveSequence) return;
+					editorSelection.selectItems(detail.itemIds);
+					if (reason.refusal.frame !== undefined) setCurrentFrame(reason.refusal.frame);
+					open = false;
+					return;
+				}
 			}
 			return;
 		}
@@ -555,6 +788,20 @@
 			if (!directory) return;
 		}
 		try {
+			if (kind === 'video') {
+				recordLastExportSettings(exportProject.id, {
+					format: videoFormat,
+					codec,
+					quality,
+					width: output.width,
+					height: output.height,
+					canvasWidth: canvas.width,
+					canvasHeight: canvas.height,
+					subtitleMode: effectiveSubtitles
+				});
+				// Keep in-flight dialog boost workers alive across dialog close so export claims them.
+				renderAheadController.prepareHandoffToExport();
+			}
 			const jobs = withDestination([buildRenderQueueJob(jobOptions(exportProject))], destination);
 			if (directory) sequenceDirectoryHandles.set(jobs[0]!.id, directory);
 			renderQueueStore.enqueue(jobs);
@@ -587,6 +834,7 @@
 	onDestroy(() => {
 		destroyed = true;
 		codecProbeVersion += 1;
+		releaseWarmExportResources();
 	});
 </script>
 
@@ -652,16 +900,16 @@
 					</section>
 					<ExportRangeCard
 						mode={rangeMode}
-						{hasInOut}
+						hasInOut={inOut !== null}
 						hasSelection={selectedItems.length > 0}
 						{range}
 						{fps}
 						onchange={(mode) => (rangeMode = mode)}
 					/>
 					<label class="block">
-						<span class="text-xs font-medium text-[var(--video-editor-text)]"
-							>{m.video_editor_export_file_name()}</span
-						>
+						<span class="text-xs font-medium text-[var(--video-editor-text)]">
+							{m.video_editor_export_file_name()}
+						</span>
 						<span class="mt-2 flex items-center gap-1.5">
 							<Input
 								class="h-8 min-w-0 flex-1 text-sm"
@@ -669,9 +917,11 @@
 								maxlength={120}
 								data-export-file-name
 							/>
-							<span class="shrink-0 font-mono text-xs text-[var(--video-editor-muted)] tabular-nums"
-								>.{outputExtension}</span
+							<span
+								class="shrink-0 font-mono text-xs text-[var(--video-editor-muted)] tabular-nums"
 							>
+								.{outputExtension}
+							</span>
 						</span>
 					</label>
 				</div>
@@ -704,7 +954,14 @@
 										]}
 										onclick={() => chooseOutcome(outcome)}
 									>
-										<span class="truncate">{outcomeLabel(outcome)}</span>
+										<span class="min-w-0 flex-1">
+											<span class="block truncate">{outcomeLabel(outcome)}</span>
+											<span
+												class="block truncate text-xs font-normal text-[var(--video-editor-muted)]"
+											>
+												{outcomeHint(outcome)}
+											</span>
+										</span>
 										{#if activeOutcome === outcome}
 											<ThemeIcon
 												role="check"

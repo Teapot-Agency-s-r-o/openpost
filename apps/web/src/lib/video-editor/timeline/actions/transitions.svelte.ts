@@ -19,6 +19,8 @@ import type {
 } from '../../project/types';
 import { timelineStore } from '../stores/timeline-store.svelte';
 import { execute } from '../commands/command-store.svelte';
+import { mediaPool } from '../../media/pool.svelte';
+import { insertMediaAtFrame } from './insert-media';
 import { transitionsStore } from './transitions-store.svelte';
 import {
 	canPreserveTransition,
@@ -90,6 +92,19 @@ function findEdgePair(
 	return Math.abs(from.from + from.durationInFrames - to.from) <= 1 ? { from, to } : null;
 }
 
+/**
+ * A transition made in the project may bring a sound. It lands as an ordinary
+ * audio clip, so it can be heard, moved, mixed and deleted like any other.
+ */
+function addTransitionSound(presentation: string, cutFrame: number): void {
+	const sound = transitionRegistry.getSound(presentation);
+	const media = sound && mediaPool.get(sound.mediaId);
+	if (!sound || !media) return;
+	const from = Math.round(cutFrame - sound.leadSeconds * timelineStore.fps);
+	const id = insertMediaAtFrame(media, from);
+	if (sound.volume !== 1) timelineStore._updateItems([{ id, patch: { volume: sound.volume } }]);
+}
+
 export function addTransition(
 	fromItemId: string,
 	toItemId: string,
@@ -117,10 +132,10 @@ export function addTransition(
 		const definition = transitionRegistry.getDefinition(presentation);
 		const normalizedType = transitionTypeForPresentation(presentation);
 		const alignment = options.alignment ?? 0.5;
-		const availableMax = getMaxTransitionDuration(pair.from, pair.to, alignment, timelineStore.fps);
+		const availableMax = getMaxTransitionDuration(pair.from, pair.to);
 		const minimum = definition?.minDuration ?? 2;
 		if (availableMax < minimum) {
-			throw new UserFacingError(m.video_editor_transition_needs_handles());
+			throw new UserFacingError(m.video_editor_transition_clips_too_short());
 		}
 		const frames = Math.min(
 			availableMax,
@@ -146,13 +161,14 @@ export function addTransition(
 			fromItemId,
 			toItemId
 		};
-		if (!canPreserveTransition(transition, pair.from, pair.to, timelineStore.fps)) {
-			throw new UserFacingError(m.video_editor_transition_needs_handles());
+		if (!canPreserveTransition(transition, pair.from, pair.to)) {
+			throw new UserFacingError(m.video_editor_transition_clips_too_short());
 		}
 		if (hasTransitionOverlap(transition, transitionsStore.list, timelineStore.itemById)) {
 			throw new UserFacingError(m.video_editor_transition_overlap());
 		}
 		transitionsStore.setAll([...transitionsStore.list, transition]);
+		addTransitionSound(presentation, pair.to.from);
 		return transition.id;
 	}) as string;
 }
@@ -172,7 +188,7 @@ export function updateTransition(id: string, updates: TransitionUpdates): boolea
 			alignment: Math.min(1, Math.max(0, updates.alignment ?? current.alignment ?? 0.5))
 		};
 		const pair = findEdgePair(current.fromItemId, current.toItemId);
-		if (!pair || !canPreserveTransition(next, pair.from, pair.to, timelineStore.fps)) return false;
+		if (!pair || !canPreserveTransition(next, pair.from, pair.to)) return false;
 		if (hasTransitionOverlap(next, transitionsStore.list, timelineStore.itemById)) return false;
 		if (transitionValuesEqual(current, next)) return false;
 		transitionsStore.setAll(
@@ -195,12 +211,7 @@ export function updateTransitionPresentation(
 	if (!current || !definition) return false;
 	const pair = findEdgePair(current.fromItemId, current.toItemId);
 	if (!pair) return false;
-	const available = getMaxTransitionDuration(
-		pair.from,
-		pair.to,
-		current.alignment ?? 0.5,
-		timelineStore.fps
-	);
+	const available = getMaxTransitionDuration(pair.from, pair.to);
 	if (available < definition.minDuration) return false;
 	const durationInFrames = Math.min(
 		available,
@@ -230,7 +241,11 @@ export function updateTransitionPresentation(
 		properties: { ...updates.properties }
 	};
 	if (transitionValuesEqual(current, next)) return true;
-	return updateTransition(id, updates);
+	return execute('UPDATE_TRANSITION', () => {
+		if (!updateTransition(id, updates)) return false;
+		if (presentation !== current.presentation) addTransitionSound(presentation, pair.to.from);
+		return true;
+	});
 }
 
 export function removeTransition(id: string): void {
@@ -251,7 +266,7 @@ export function pruneInvalidTransitions(): void {
 	const next = nonOverlappingTransitions(
 		transitionsStore.list.filter((transition) => {
 			const pair = findEdgePair(transition.fromItemId, transition.toItemId);
-			return !!pair && canPreserveTransition(transition, pair.from, pair.to, timelineStore.fps);
+			return !!pair && canPreserveTransition(transition, pair.from, pair.to);
 		}),
 		timelineStore.itemById
 	);

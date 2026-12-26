@@ -38,6 +38,22 @@ function smallResolution(width: number, height: number): string {
 	return `${even(width * scale)}x${even(height * scale)}`;
 }
 
+/** The sizes to offer below the sequence's own, largest first. 4K keeps the sequence's shape. */
+export function exportResolutions(width: number, height: number): string[] {
+	const scale = 2160 / Math.min(width, height);
+	return [
+		...(scale > 1 ? [`${even(width * scale)}x${even(height * scale)}`] : []),
+		...(height > width ? ['1080x1920', '720x1280'] : ['1920x1080', '1280x720', '854x480'])
+	].filter((size) => size !== `${width}x${height}`);
+}
+
+/** A size as people read it, naming the one they ask for by name. */
+export function resolutionLabel(size: string): string {
+	const [width, height] = size.split('x').map(Number);
+	const label = `${width} × ${height}`;
+	return Math.min(width!, height!) === 2160 ? `4K · ${label}` : label;
+}
+
 /** The outcomes to offer: "Same as source" replaces the rest of the list only when instant applies. */
 export function exportOutcomes(context: ExportOutcomeContext): ExportOutcomeId[] {
 	const outcomes: ExportOutcomeId[] = context.source ? ['source'] : [];
@@ -89,20 +105,27 @@ export function outcomeSettings(
 	}
 }
 
-/** The outcome whose settings equal `selection`, preferring "Same as source". */
+function matchesSelection(
+	preset: ExportPresetSelection,
+	selection: ExportPresetSelection
+): boolean {
+	return (
+		preset.format === selection.format &&
+		preset.codec === selection.codec &&
+		preset.quality === selection.quality &&
+		preset.resolution === selection.resolution
+	);
+}
+
+/** The outcome whose settings equal `selection`, keeping `preferred` while its settings still match. */
 export function matchOutcome(
 	selection: ExportPresetSelection,
-	context: ExportOutcomeContext
+	context: ExportOutcomeContext,
+	preferred?: ExportOutcomeId | null
 ): ExportOutcomeId | null {
-	return (
-		exportOutcomes(context).find((id) => {
-			const preset = outcomeSettings(id, context);
-			return (
-				preset.format === selection.format &&
-				preset.codec === selection.codec &&
-				preset.quality === selection.quality &&
-				preset.resolution === selection.resolution
-			);
-		}) ?? null
-	);
+	const available = exportOutcomes(context);
+	if (preferred && available.includes(preferred)) {
+		if (matchesSelection(outcomeSettings(preferred, context), selection)) return preferred;
+	}
+	return available.find((id) => matchesSelection(outcomeSettings(id, context), selection)) ?? null;
 }

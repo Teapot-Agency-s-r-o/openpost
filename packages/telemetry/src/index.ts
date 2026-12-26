@@ -5,7 +5,7 @@ export type TelemetryPreferenceStatus = TelemetryPreference | "undecided" | "una
 export const telemetryConsentCopy = {
   title: "Cookies",
   description:
-    "We use our own analytics cookies to understand how OpenPost is used and make it better. No ads or session recordings.",
+    "Our own analytics cookies show us how OpenPost is used. If you accept, we also record how you use the sign-up and checkout pages, with what you type hidden. No ads.",
   allowLabel: "Accept",
   offLabel: "Decline",
   optionsLabel: "More options",
@@ -41,6 +41,7 @@ import {
   type TelemetryEventMap,
   type TelemetryEventName,
 } from "./events";
+import { isRecordedPath, replayOptions } from "./replay";
 
 interface BrowserSDK {
   init(token: string, options: Record<string, unknown>): unknown;
@@ -53,11 +54,15 @@ interface BrowserSDK {
   get_distinct_id?(): string;
   get_session_id?(): string;
   get_property?(name: string): unknown;
+  startSessionRecording?(): void;
+  stopSessionRecording?(): void;
 }
 
 export interface TelemetryPreferenceStore {
   read(): TelemetryPreference | null;
   write(preference: TelemetryPreference): void;
+  /** Whether this person accepted the wording that says some pages are recorded. */
+  acceptedRecording(): boolean;
   privacySignalEnabled(): boolean;
   clearSDKState(projectToken: string): void;
   reload(): void;
@@ -99,19 +104,29 @@ function isResizeObserverWarning(value: unknown): boolean {
   return typeof message === "string" && resizeObserverDeliveryWarnings.has(message.trim());
 }
 
+// PostHog gives up on its own slow requests. That says nothing about our app.
+function isAnalyticsTimeout(value: unknown): boolean {
+  return isErrorObject(value) && value.message.startsWith("PostHog request timed out");
+}
+
 function isBenignBrowserWarning(value: unknown): boolean {
   return (
     isResizeObserverWarning(value) ||
+    isAnalyticsTimeout(value) ||
     (typeof value === "string" && contentlessScriptErrors.has(value.trim().toLowerCase()))
   );
 }
 
-const telemetryPreferenceVersion = "v1";
+// v1 choices were made when nothing was recorded. They still hold for analytics,
+// but only a choice made since v2 lets a page be recorded.
+const telemetryPreferenceVersion = "v2";
+const telemetryPreferenceVersions = new Set(["v1", telemetryPreferenceVersion]);
 const telemetryPreferenceMaxAgeSeconds = 365 * 24 * 60 * 60;
 
 const browserPreferenceStore: TelemetryPreferenceStore = {
   read: readBrowserTelemetryPreference,
   write: writeBrowserTelemetryPreference,
+  acceptedRecording: () => readBrowserTelemetryChoice()?.version === telemetryPreferenceVersion,
   privacySignalEnabled: browserPrivacySignalEnabled,
   clearSDKState: clearBrowserSDKState,
   reload: () => window.location.reload(),
@@ -138,11 +153,13 @@ export class BrowserTelemetry {
   private requestedPagePath: string | null = null;
   private previousPagePath: string | null = null;
   private routeTemplates = new Map<string, string>();
+  private recording = false;
 
   constructor(
     private readonly sdkSource: BrowserSDK | (() => Promise<BrowserSDK>),
     private readonly runtimeAvailable: () => boolean = () => typeof window !== "undefined",
     private readonly preferenceStore: TelemetryPreferenceStore = browserPreferenceStore,
+    private readonly loadRecorder: () => Promise<unknown> = async () => {},
   ) {
     this.loadedSDK = typeof sdkSource === "function" ? null : sdkSource;
   }
@@ -262,7 +279,9 @@ export class BrowserTelemetry {
       },
       before_send: (event: BrowserCaptureEvent | null) => this.sanitizeBrowserEvent(event),
       capture_exceptions: false,
+      // updateRecording() turns this on for the few pages that may be recorded.
       disable_session_recording: true,
+      session_recording: replayOptions(),
       disable_surveys: true,
       enable_recording_console_log: false,
       logs: { captureConsoleLogs: false },
@@ -340,6 +359,40 @@ export class BrowserTelemetry {
     this.trySDK((sdk) =>
       sdk.capture("$pageview", { $current_url: `${window.location.origin}${path}`, path }),
     );
+    this.updateRecording();
+  }
+
+  private mayRecord(): boolean {
+    return (
+      this.configured &&
+      !this.disabled &&
+      this.preference === "persistent" &&
+      // A self-hosted server never records anyone.
+      this.config?.edition === "cloud" &&
+      this.preferenceStore.acceptedRecording()
+    );
+  }
+
+  private updateRecording(): void {
+    const wanted =
+      this.mayRecord() &&
+      this.currentPagePath !== null &&
+      isRecordedPath(this.config!.surface, this.currentPagePath);
+    if (wanted === this.recording) return;
+    this.recording = wanted;
+    if (!wanted) {
+      this.trySDK((sdk) => sdk.stopSessionRecording?.());
+      return;
+    }
+    this.loadRecorder().then(
+      () => {
+        // The person may have moved on while the recorder downloaded.
+        if (this.recording && this.mayRecord()) this.trySDK((sdk) => sdk.startSessionRecording?.());
+      },
+      () => {
+        this.recording = false;
+      },
+    );
   }
 
   private sanitizeBrowserEvent(event: BrowserCaptureEvent | null): BrowserCaptureEvent | null {
@@ -350,10 +403,16 @@ export class BrowserTelemetry {
     const previousPath = event.event === "$pageview" ? this.previousPagePath : this.currentPagePath;
     const sanitize = (properties: Record<string, unknown>) =>
       sanitizeSDKProperties(properties, currentPath, previousPath, this.routeTemplates);
-    return {
-      ...event,
+    const personProperties = {
       ...(event.$set ? { $set: sanitize(event.$set) } : {}),
       ...(event.$set_once ? { $set_once: sanitize(event.$set_once) } : {}),
+    };
+    // A recording is masked while it is made, by replayOptions(). Changing it here would break it.
+    if (event.event === "$snapshot")
+      return this.mayRecord() ? { ...event, ...personProperties } : null;
+    return {
+      ...event,
+      ...personProperties,
       properties: {
         ...sanitize(event.properties),
         client: "web",
@@ -501,7 +560,10 @@ export class BrowserTelemetry {
     if (!this.runtimeAvailable() || this.preference === "unavailable") return;
     const nextPreference = this.preferenceStore.privacySignalEnabled() ? "off" : preference;
     this.preferenceStore.write(nextPreference);
-    if (nextPreference === this.preference) return;
+    if (nextPreference === this.preference) {
+      this.updateRecording();
+      return;
+    }
 
     if (this.configured) {
       this.disabled = true;
@@ -551,10 +613,16 @@ export class BrowserTelemetry {
   }
 }
 
-const telemetry = new BrowserTelemetry(async () => {
-  const { default: posthog } = await import("posthog-js");
-  return posthog as unknown as BrowserSDK;
-});
+const telemetry = new BrowserTelemetry(
+  async () => {
+    const { default: posthog } = await import("posthog-js");
+    return posthog as unknown as BrowserSDK;
+  },
+  undefined,
+  undefined,
+  // Bundled, so the page never runs a script from another address.
+  () => import("posthog-js/dist/posthog-recorder"),
+);
 
 export function configureTelemetry(config: BrowserTelemetryConfig): void {
   telemetry.configure(config);
@@ -709,6 +777,13 @@ export function installGlobalErrorCapture(): () => void {
 }
 
 function readBrowserTelemetryPreference(): TelemetryPreference | null {
+  return readBrowserTelemetryChoice()?.preference ?? null;
+}
+
+function readBrowserTelemetryChoice(): {
+  version: string;
+  preference: TelemetryPreference;
+} | null {
   if (typeof document === "undefined") return null;
   const encoded = document.cookie
     .split(";")
@@ -719,13 +794,14 @@ function readBrowserTelemetryPreference(): TelemetryPreference | null {
   const value = decodeURIComponent(encoded);
   const [version, preference, ...extra] = value.split(":");
   if (
-    version !== telemetryPreferenceVersion ||
+    version === undefined ||
+    !telemetryPreferenceVersions.has(version) ||
     extra.length > 0 ||
     !isTelemetryPreference(preference)
   ) {
     return null;
   }
-  return preference;
+  return { version, preference };
 }
 
 function writeBrowserTelemetryPreference(preference: TelemetryPreference): void {

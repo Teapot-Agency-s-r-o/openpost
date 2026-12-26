@@ -43,17 +43,18 @@ const MAX_SPARE_BLOCKS = 128;
 
 /** Bounds of the pixels that show, grown to whole chroma samples. */
 function visibleBounds(pixels: Uint8ClampedArray, width: number, height: number): PixelRect | null {
+	const words = new Uint32Array(pixels.buffer, pixels.byteOffset, width * height);
 	let left = width;
 	let right = -1;
 	let top = -1;
 	let bottom = -1;
 	for (let y = 0; y < height; y++) {
-		const row = y * width * 4 + 3;
+		const row = y * width;
 		let first = 0;
-		while (first < width && pixels[row + first * 4] === 0) first++;
+		while (first < width && words[row + first]! >>> 24 === 0) first++;
 		if (first === width) continue;
 		let last = width - 1;
-		while (pixels[row + last * 4] === 0) last--;
+		while (words[row + last]! >>> 24 === 0) last--;
 		if (first < left) left = first;
 		if (last > right) right = last;
 		if (top < 0) top = y;
@@ -242,6 +243,25 @@ export function repaintPicturePatch(
 ): PicturePatch {
 	const next = copyPatch(patch, memory);
 	convertPixels(pixels, area, { ...area, x: 0, y: 0 }, next);
+	return next;
+}
+
+/** A copy of `patch` moved by even pixel offsets `(dx, dy)`, reusing its converted planes. */
+export function translatePicturePatch(
+	patch: PicturePatch,
+	dx: number,
+	dy: number,
+	memory?: PatchMemory
+): PicturePatch {
+	const next = emptyPatch(
+		{ x: patch.x + dx, y: patch.y + dy, width: patch.width, height: patch.height },
+		memory
+	);
+	next.luma.set(patch.luma);
+	next.lumaAlpha.set(patch.lumaAlpha);
+	next.u.set(patch.u);
+	next.v.set(patch.v);
+	next.chromaAlpha.set(patch.chromaAlpha);
 	return next;
 }
 

@@ -29,6 +29,7 @@ import {
 	type CaptionStylePresetId
 } from '../typography/caption-style-presets';
 import { buildCuesFromWords } from './cues';
+import { keepPiecesSelected } from './keep-pieces-selected';
 import { formatSrt, formatVtt, type CaptionFileFormat } from './srt';
 import { recordingAnalysisItemIds } from './recording-review';
 import {
@@ -74,23 +75,49 @@ function isMediaClip(item: TimelineItem): boolean {
 	return (item.type === 'video' || item.type === 'audio') && Boolean(item.mediaId);
 }
 
+/** Clips whose own sound plays. A camera shot or a detached video is only a picture. */
+function isHeardClip(item: TimelineItem): boolean {
+	return isMediaClip(item) && !(item.type === 'video' && item.audioDetached);
+}
+
+/** The clips that carry the sound of a clip: itself, or the audio that plays under its picture. */
+function heardClipIds(clip: TimelineItem, items: readonly TimelineItem[]): string[] {
+	if (isHeardClip(clip)) return [clip.id];
+	const group = clip.multicam?.groupId;
+	return items
+		.filter(
+			(item) =>
+				item.type === 'audio' &&
+				isHeardClip(item) &&
+				((clip.linkedGroupId !== undefined && item.linkedGroupId === clip.linkedGroupId) ||
+					(group !== undefined &&
+						item.multicam?.groupId === group &&
+						item.from < clip.from + clip.durationInFrames &&
+						item.from + item.durationInFrames > clip.from))
+		)
+		.map((item) => item.id);
+}
+
 /**
  * Media clips a scope covers. "This clip" is the selected clips (a selected caption layer
- * stands for its clip); "Whole timeline" is every audio and video clip.
+ * stands for its clip, a silent picture for its sound); "Whole timeline" is every clip that is
+ * heard, so a talk filmed by several cameras has its words once.
  */
 export function speechScopeClipIds(
 	target: SpeechScope,
 	selectedIds: readonly string[] = editorSelection.ids,
 	items: readonly TimelineItem[] = timelineStore.items
 ): string[] {
-	if (target === 'timeline') return items.filter(isMediaClip).map((item) => item.id);
+	if (target === 'timeline') return items.filter(isHeardClip).map((item) => item.id);
 	const selected = new Set(selectedIds);
 	const ids = new Set<string>();
 	for (const item of items) {
 		if (!selected.has(item.id)) continue;
-		if (isMediaClip(item)) ids.add(item.id);
-		else if (item.type === 'subtitle' && item.captionSource?.type === 'transcript')
-			ids.add(item.captionSource.clipId);
+		const clip =
+			item.type === 'subtitle' && item.captionSource?.type === 'transcript'
+				? items.find(({ id }) => id === item.captionSource?.clipId)
+				: item;
+		if (clip && isMediaClip(clip)) for (const id of heardClipIds(clip, items)) ids.add(id);
 	}
 	return [...ids];
 }
@@ -217,8 +244,9 @@ export async function transcribeSpeech(options: {
 // Pauses -------------------------------------------------------------------------------------
 
 /** Quiet audio per media file and pause method, from a decode the panel or a command asked for. */
-let analyzedQuiet = $state<Record<string, SourceRange[] | 'failed'>>({});
+let analyzedQuiet = $state.raw<Record<string, SourceRange[] | 'failed'>>({});
 const quietAnalyses = new Map<string, Promise<void>>();
+const signalQuietCache = new WeakMap<object, { duration: number; ranges: SourceRange[] }>();
 
 const quietKey = (mediaId: string, method: CleanupPauseMethod) => `${method}:${mediaId}`;
 
@@ -234,10 +262,13 @@ export function quietRangesFor(
 		const stored = transcriptionService.storedTranscript(mediaId);
 		if (stored?.speechRanges) {
 			const media = mediaPool.get(mediaId);
-			const covered = stored.coveredRanges ?? [
-				{ start: 0, end: Math.max(0, media?.duration ?? 0) }
-			];
-			return subtractSourceRanges(covered, stored.speechRanges);
+			const duration = Math.max(0, media?.duration ?? 0);
+			const cached = signalQuietCache.get(stored);
+			if (cached && cached.duration === duration) return cached.ranges;
+			const covered = stored.coveredRanges ?? [{ start: 0, end: duration }];
+			const ranges = subtractSourceRanges(covered, stored.speechRanges);
+			signalQuietCache.set(stored, { duration, ranges });
+			return ranges;
 		}
 	}
 	const analyzed = analyzedQuiet[quietKey(mediaId, method)];
@@ -304,20 +335,100 @@ function audioView(items: readonly TimelineItem[]): TimelineItem[] {
 	);
 }
 
+function sameAudioCleanupItems(
+	left: readonly TimelineItem[],
+	right: readonly TimelineItem[]
+): boolean {
+	if (left === right) return true;
+	if (left.length !== right.length) return false;
+	for (let i = 0; i < left.length; i += 1) {
+		const a = left[i]!;
+		const b = right[i]!;
+		if (a === b) continue;
+		if (
+			a.id !== b.id ||
+			a.type !== b.type ||
+			a.mediaId !== b.mediaId ||
+			a.trackId !== b.trackId ||
+			a.from !== b.from ||
+			a.durationInFrames !== b.durationInFrames ||
+			a.sourceStart !== b.sourceStart ||
+			a.sourceEnd !== b.sourceEnd ||
+			a.sourceFps !== b.sourceFps ||
+			a.speed !== b.speed ||
+			a.speedRamp !== b.speedRamp ||
+			a.isReversed !== b.isReversed ||
+			a.linkedGroupId !== b.linkedGroupId ||
+			a.audioDetached !== b.audioDetached ||
+			a.disabled !== b.disabled
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
+let speechCleanupCache: {
+	items: readonly TimelineItem[];
+	tracks: readonly import('../project/types').TimelineTrack[];
+	fps: number;
+	words: readonly TranscriptSourceWord[];
+	sensitivity: CleanupSensitivity;
+	method: CleanupPauseMethod;
+	quietSnapshot: ReadonlyArray<readonly [string, readonly SourceRange[] | undefined]>;
+	result: SpeechCleanupCandidates;
+} | null = null;
+
 /** Cleanup suggestions for timeline words. Reactive over the timeline and quiet audio. */
 export function speechCleanup(
 	words: readonly TranscriptSourceWord[],
 	sensitivity: CleanupSensitivity,
 	method: CleanupPauseMethod
 ): SpeechCleanupCandidates {
-	return speechCleanupCandidates({
-		items: audioView(timelineStore.items),
-		tracks: timelineStore.tracks,
-		fps: timelineStore.fps,
+	const items = timelineStore.items;
+	const tracks = timelineStore.tracks;
+	const fps = timelineStore.fps;
+	const mediaIds = new Set<string>();
+	for (let i = 0; i < words.length; i += 1) mediaIds.add(words[i]!.mediaId);
+	const quietSnapshot = [...mediaIds].map(
+		(mediaId) => [mediaId, quietRangesFor(mediaId, method)] as const
+	);
+	const itemsView = audioView(items);
+	if (
+		speechCleanupCache &&
+		speechCleanupCache.words === words &&
+		speechCleanupCache.tracks === tracks &&
+		speechCleanupCache.fps === fps &&
+		speechCleanupCache.sensitivity === sensitivity &&
+		speechCleanupCache.method === method &&
+		speechCleanupCache.quietSnapshot.length === quietSnapshot.length &&
+		speechCleanupCache.quietSnapshot.every(
+			([id, ranges], index) =>
+				id === quietSnapshot[index]![0] && ranges === quietSnapshot[index]![1]
+		) &&
+		sameAudioCleanupItems(speechCleanupCache.items, itemsView)
+	) {
+		return speechCleanupCache.result;
+	}
+	const result = speechCleanupCandidates({
+		items: itemsView,
+		tracks,
+		fps,
 		words,
 		quietRanges: (mediaId) => quietRangesFor(mediaId, method),
 		sensitivity
 	});
+	speechCleanupCache = {
+		items: itemsView,
+		tracks,
+		fps,
+		words,
+		sensitivity,
+		method,
+		quietSnapshot,
+		result
+	};
+	return result;
 }
 
 export interface SpeechCutResult {
@@ -339,7 +450,9 @@ export function applySpeechCleanup(
 	const ranges: Record<string, SourceRange[]> = {};
 	for (const cut of cuts)
 		(ranges[cut.sourceItemId] ??= []).push({ start: cut.start, end: cut.end });
-	const result = execute('CLEAN_UP_SPEECH', () => removeTranscriptItemRanges(ranges));
+	const result = keepPiecesSelected(() =>
+		execute('CLEAN_UP_SPEECH', () => removeTranscriptItemRanges(ranges))
+	);
 	return result.removedItemCount > 0
 		? { removedSeconds, removedCount: result.removedRangeCount }
 		: { removedSeconds: 0, removedCount: 0 };
@@ -552,7 +665,24 @@ export function styleSpeechCaptions(
 
 // Text out -----------------------------------------------------------------------------------
 
-/** The words as plain text, one paragraph per recording change or pause of a second or more. */
+/**
+ * A new paragraph starts at another recording, after a second of silence, or after a finished
+ * sentence and half a second: where a question ends and the answer begins.
+ */
+export function startsParagraph(
+	previous: TranscriptSourceWord,
+	word: TranscriptSourceWord,
+	fps: number
+): boolean {
+	const pause = word.timelineStartFrame - previous.timelineEndFrame;
+	return (
+		previous.mediaId !== word.mediaId ||
+		pause >= fps ||
+		(pause >= fps / 2 && /[.!?]$/.test(previous.text))
+	);
+}
+
+/** The words as plain text, in the same paragraphs the Speech panel shows. */
 export function speechPlainText(
 	words: readonly TranscriptSourceWord[],
 	fps = timelineStore.fps
@@ -560,12 +690,7 @@ export function speechPlainText(
 	let text = '';
 	words.forEach((word, index) => {
 		const previous = words[index - 1];
-		if (previous)
-			text +=
-				previous.mediaId !== word.mediaId ||
-				word.timelineStartFrame - previous.timelineEndFrame >= fps
-					? '\n\n'
-					: ' ';
+		if (previous) text += startsParagraph(previous, word, fps) ? '\n\n' : ' ';
 		text += word.text;
 	});
 	return text;

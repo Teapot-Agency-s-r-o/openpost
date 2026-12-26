@@ -1,4 +1,5 @@
 import type { components } from '#lib/api/types.js';
+import type { ComposerSettingValue } from '#lib/components/compose/settings-types.ts';
 import { m } from '#lib/paraglide/messages.js';
 
 type SettingDefinition = components['schemas']['SettingDefinition'];
@@ -32,6 +33,17 @@ export function settingLabel(setting: SettingDefinition): string {
 		default:
 			return setting.label;
 	}
+}
+
+/** Whether a value says something its default does not. */
+export function settingDiffers(
+	setting: SettingDefinition,
+	value: ComposerSettingValue | Array<string | number | boolean> | undefined
+): boolean {
+	if (value === undefined || value === null || value === '') return false;
+	if (value === false) return setting.default === true;
+	if (Array.isArray(value) && value.length === 0) return false;
+	return value !== setting.default;
 }
 
 function staticAudienceLabel(setting: SettingDefinition, option: string): string | undefined {

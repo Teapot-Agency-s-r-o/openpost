@@ -1,13 +1,18 @@
 /* Transition edits shared by editor commands, galleries and the agent. */
-import type { TransitionDirection } from '../../project/types';
+import type { TransitionDirection, TransitionPropertyValue } from '../../project/types';
+import { execute } from '../commands/command-store.svelte';
 import { timelineStore } from '../stores/timeline-store.svelte';
 import { resolveTransitionTargetFromSelection, touchingTransitionPair } from '../transition-drop';
 import { effectiveMediaTracks, isTrackEffectivelyLocked } from '../utils/track-groups';
 import type { TimelineActionResult } from './clip-edits';
-import { addTransition, updateTransitionPresentation } from './transitions.svelte';
+import {
+	addTransition,
+	updateTransition,
+	updateTransitionPresentation
+} from './transitions.svelte';
 import { transitionsStore } from './transitions-store.svelte';
 
-type TransitionFailure = 'missing' | 'locked' | 'no-neighbor' | 'no-handles' | 'rejected';
+type TransitionFailure = 'missing' | 'locked' | 'no-neighbor' | 'too-short' | 'rejected';
 
 /** Adds a crossfade between a clip and the next clip that touches it on its track. */
 export function addCrossfadeAfter(input: {
@@ -72,7 +77,7 @@ export function applyTransitionAtClip(input: {
 			(['right', 'left'] as const).some((edge) =>
 				touchingTransitionPair(item, edge, timelineStore.items)
 			);
-		return { ok: false, code: touches ? 'no-handles' : 'no-neighbor' };
+		return { ok: false, code: touches ? 'too-short' : 'no-neighbor' };
 	}
 	if (target.existingTransitionId) {
 		return updateTransitionPresentation(
@@ -99,4 +104,51 @@ export function applyTransitionAtClip(input: {
 	} catch {
 		return { ok: false, code: 'rejected' };
 	}
+}
+
+/** The clip before the cut closest to a frame, for a transition added with nothing selected. */
+export function clipBeforeNearestCut(frame: number): string | null {
+	let nearest: { itemId: string; distance: number } | null = null;
+	for (const item of timelineStore.items) {
+		if (isTrackEffectivelyLocked(item.trackId, timelineStore.tracks)) continue;
+		if (!touchingTransitionPair(item, 'right', timelineStore.items)) continue;
+		const distance = Math.abs(item.from + item.durationInFrames - frame);
+		if (!nearest || distance < nearest.distance) nearest = { itemId: item.id, distance };
+	}
+	return nearest?.itemId ?? null;
+}
+
+/** Sets controls of a transition; the others keep their values. */
+export function setTransitionProperties(
+	transitionId: string,
+	properties: Record<string, TransitionPropertyValue>
+): boolean {
+	const current = transitionsStore.list.find((entry) => entry.id === transitionId);
+	return (
+		current !== undefined &&
+		updateTransition(transitionId, { properties: { ...current.properties, ...properties } })
+	);
+}
+
+/** One transition for many clips, as one undo step. Clips without a fitting cut are named. */
+export function applyTransitionAtClips(input: {
+	itemIds: readonly string[];
+	presentation: string;
+	direction?: TransitionDirection;
+	properties?: Record<string, TransitionPropertyValue>;
+}): { transitionIds: string[]; skipped: { itemId: string; code: TransitionFailure }[] } {
+	return execute('APPLY_TRANSITIONS', () => {
+		const transitionIds: string[] = [];
+		const skipped: { itemId: string; code: TransitionFailure }[] = [];
+		for (const itemId of new Set(input.itemIds)) {
+			const result = applyTransitionAtClip({ ...input, itemId });
+			if (!result.ok) {
+				skipped.push({ itemId, code: result.code });
+				continue;
+			}
+			if (input.properties) setTransitionProperties(result.transitionId, input.properties);
+			transitionIds.push(result.transitionId);
+		}
+		return { transitionIds, skipped };
+	});
 }

@@ -201,7 +201,7 @@
 	{/each}
 {/snippet}
 
-<Sidebar.Root collapsible="icon" class="pt-[env(safe-area-inset-top)]">
+<Sidebar.Root collapsible="icon" class="pt-[env(safe-area-inset-top)]" data-start-frame="sidebar">
 	<Sidebar.Header class="gap-2 p-2" data-testid="app-sidebar">
 		<!-- Teapot Social: brand mark and name on their own row, workspace below (approved 18. 12. 2026). -->
 		<a

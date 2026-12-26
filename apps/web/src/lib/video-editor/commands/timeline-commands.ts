@@ -4,24 +4,27 @@
  * their arguments to the selection and playhead; agents pass explicit ids.
  */
 import { z } from 'zod';
-import { formatNumber } from '#lib/components/editor-density/scrub-math.ts';
-import { getLocaleTag } from '#lib/i18n.ts';
 import { m } from '#lib/paraglide/messages.js';
 import { editorSession } from '../editor.svelte';
 import { editorSelection } from '../editor-selection.svelte';
+import { ANY_DELETE_KEY, removeSelectedPartCommand } from './demo-commands';
 import { previewDiagnostics } from '../preview/diagnostics.svelte';
 import { shuttleScrubResume } from '../preview/shuttle-scrub-resume.svelte';
 import { editorSettings } from '../settings/editor-settings.svelte';
+import { inspectorView } from '../inspector/inspector-view.svelte';
 import { sequenceStore } from '../sequences/sequence-store.svelte';
 import { sourceHoverStore } from '../source-monitor/source-hover.svelte';
 import { commandHistory } from '../timeline/commands/command-store.svelte';
 import { markerAfter, markerBefore } from '../timeline/markers';
 import { itemClipboardStore } from '../timeline/stores/item-clipboard-store.svelte';
 import { timelineStore } from '../timeline/stores/timeline-store.svelte';
+import { resolveTransitionWindow } from '../timeline/transition-planner';
+import { transitionsStore } from '../timeline/actions/transitions-store.svelte';
 import {
 	addAdjustmentLayer,
 	addTransformController,
 	addTextItemAtFrame,
+	addTitleAtFrame,
 	removeMarker,
 	setCurrentFrame,
 	setInPoint,
@@ -46,6 +49,7 @@ import {
 	setClipFades,
 	setClipGain,
 	setClipSpeed,
+	setClipSpeedRamp,
 	splitClips,
 	transformItem,
 	trimClip
@@ -54,18 +58,21 @@ import { createCompound, dissolveCompound } from '../timeline/actions/compound';
 import { normalizeTransitionPresentation } from '../transitions';
 import { copyTimelineItems, pasteTimelineItems } from '../timeline/actions/item-clipboard';
 import { removeTransition } from '../timeline/actions/transitions.svelte';
-import type { SyncLockCut } from '../timeline/actions/sync-lock-ripple';
 import type { TimelineItem } from '../project/types';
 import {
 	addCrossfadeAfter,
 	applyTransitionAtClip,
-	setTransitionPresentation
+	applyTransitionAtClips,
+	clipBeforeNearestCut,
+	setTransitionPresentation,
+	setTransitionProperties
 } from '../timeline/actions/transition-edits';
 import { copyColorGradeFromItem, pasteColorGradeToItems } from '../effects/color-grade-clipboard';
 import { conformReversePreview } from '../media/reverse-conform-service';
 import { mediaPool } from '../media/pool.svelte';
 import { videoLibrary } from '../library/library-store.svelte';
 import { shortcutCommandLabels as labels } from './shortcut-labels';
+import { syncLockCutNotice } from './sync-lock-notice';
 import { timerCommands } from './timer-commands';
 import { timelineToolCommands } from './track-commands';
 import { commandFailure, defineEditorCommand, type EditorCommandContext } from './types';
@@ -395,12 +402,23 @@ export const splitCommand = defineEditorCommand({
 	id: 'clip.split',
 	label: labels.SPLIT_AT_PLAYHEAD,
 	scope: 'timeline',
+	description:
+		'Split clips in itemIds (or every unlocked clip under frame if omitted) at sequence frame (default playhead). includeLinked defaults to the timeline setting; set exact true to require every target to split. Returns left and right ids; later clips do not move.',
+	keywords: ['cut', 'slice', 'razor', 'blade', 'divide', 'chop'],
 	shortcuts: ['SPLIT_AT_PLAYHEAD', 'SPLIT_AT_PLAYHEAD_ALT'],
 	args: z.object({
-		itemIds: ids.optional(),
-		frame: frame.optional(),
-		includeLinked: z.boolean().optional(),
-		exact: z.boolean().optional()
+		itemIds: ids
+			.optional()
+			.describe('Clip ids to split; omit to split all unlocked clips under frame'),
+		frame: frame.optional().describe('Split point in sequence frames; defaults to playhead'),
+		includeLinked: z
+			.boolean()
+			.optional()
+			.describe('Also split linked companions; defaults to linked-selection setting'),
+		exact: z
+			.boolean()
+			.optional()
+			.describe('Fail if any listed clip or linked companion does not span frame')
 	}),
 	run: (_ctx, args) => {
 		const result = splitClips({
@@ -421,17 +439,43 @@ export const splitCommand = defineEditorCommand({
 	}
 });
 
+const clearSelectionCommand = defineEditorCommand({
+	id: 'selection.clear',
+	agent: false,
+	label: m.video_editor_media_clear_selection,
+	scope: 'timeline',
+	keys: ['escape'],
+	args: noArgs,
+	enabled: () =>
+		editorSelection.ids.length > 0 ||
+		editorSelection.transitionId !== null ||
+		m.video_editor_command_reason_unavailable(),
+	run: () => {
+		editorSelection.clear();
+		return { ok: true as const, changed: false };
+	}
+});
+
 function deleteCommand(id: string, ripple: boolean) {
 	return defineEditorCommand({
 		id,
 		label: ripple ? labels.RIPPLE_DELETE : labels.DELETE_SELECTED,
 		scope: 'timeline',
+		description: ripple
+			? 'Delete itemIds (and linked companions when includeLinked is true, default timeline setting) and shift later clips on edited and sync-locked tracks left to close the gap. Returns removed, shifted and syncLockCuts.'
+			: 'Lift-delete itemIds (and linked companions when includeLinked is true, default timeline setting), leaving an empty gap without moving later clips. Returns removed ids; use clip.rippleDelete to close the gap.',
+		keywords: ripple
+			? ['remove', 'cut', 'close gap', 'ripple', 'delete']
+			: ['remove', 'lift', 'cut', 'erase', 'clear'],
 		shortcuts: ripple
 			? ['RIPPLE_DELETE', 'RIPPLE_DELETE_ALT']
 			: ['DELETE_SELECTED', 'DELETE_SELECTED_ALT'],
 		args: z.object({
-			itemIds: ids.optional(),
-			includeLinked: z.boolean().optional()
+			itemIds: ids.optional().describe('Clip ids to delete'),
+			includeLinked: z
+				.boolean()
+				.optional()
+				.describe('Also delete linked companions; defaults to linked-selection setting')
 		}),
 		enabled: (_ctx, args) => needsSelection(args.itemIds),
 		run: (ctx, args) => {
@@ -450,26 +494,20 @@ function deleteCommand(id: string, ripple: boolean) {
 	});
 }
 
-/** Names what a ripple cut from clips on other, sync-locked tracks (TL-09). */
-function syncLockCutNotice(cuts: readonly SyncLockCut[]): string | undefined {
-	if (cuts.length === 0) return undefined;
-	const frames = cuts.reduce((sum, cut) => sum + cut.frames, 0);
-	const seconds = formatNumber(frames / Math.max(1, timelineStore.fps), 1, getLocaleTag());
-	return cuts.length === 1
-		? m.video_editor_sync_lock_ripple_cut({ seconds, name: cuts[0]!.label })
-		: m.video_editor_sync_lock_ripple_cut_many({ seconds, count: cuts.length });
-}
-
 export const deleteClipsCommand = deleteCommand('clip.delete', false);
 export const rippleDeleteClipsCommand = deleteCommand('clip.rippleDelete', true);
 
-/** Delete lifts a selected transition before markers and clips. */
+/** Both delete keys take a selected transition before markers and clips. */
 const removeSelectedTransitionCommand = defineEditorCommand({
 	id: 'transition.remove',
 	label: m.video_editor_break_transition,
 	scope: 'timeline',
-	shortcuts: ['DELETE_SELECTED', 'DELETE_SELECTED_ALT'],
-	args: z.object({ transitionId: z.string().min(1).optional() }),
+	description: 'Remove a transition by transitionId without moving clips.',
+	keywords: ['delete', 'break', 'clear', 'unfade', 'crossfade'],
+	shortcuts: ANY_DELETE_KEY,
+	args: z.object({
+		transitionId: z.string().min(1).optional().describe('Transition id to remove')
+	}),
 	enabled: (_ctx, args) =>
 		(args.transitionId ?? editorSelection.transitionId) !== null ||
 		m.video_editor_command_reason_select_transition(),
@@ -487,11 +525,12 @@ const removeSelectedTransitionCommand = defineEditorCommand({
 	}
 });
 
-/** Lifts the selected marker with Delete when no transition is selected. */
+/** Both delete keys take the selected marker when no transition or clip part is selected. */
 const deleteSelectedMarkerCommand = defineEditorCommand({
 	...removeMarkerCommand,
 	id: 'marker.removeSelected',
-	shortcuts: ['DELETE_SELECTED', 'DELETE_SELECTED_ALT']
+	palette: false,
+	shortcuts: ANY_DELETE_KEY
 });
 
 const copyClipsCommand = defineEditorCommand({
@@ -599,7 +638,18 @@ const createCompoundCommand = defineEditorCommand({
 	id: 'clip.createCompound',
 	label: m.video_editor_create_compound,
 	scope: 'timeline',
-	args: selectionArgs.extend({ name: z.string().trim().min(1).max(120).optional() }),
+	description:
+		'Nest itemIds (and linked companions) into a new compound sequence with optional name and replace them with one wrapper clip. Returns compositionId and wrapperIds; open with sequence.open or unnest with clip.dissolveCompound.',
+	keywords: ['nest', 'group clips', 'precomp', 'subsequence', 'bundle'],
+	args: selectionArgs.extend({
+		name: z
+			.string()
+			.trim()
+			.min(1)
+			.max(120)
+			.optional()
+			.describe('Compound sequence name; defaults to first clip label')
+	}),
 	enabled: (_ctx, args) => needsSelection(args.itemIds),
 	run: (ctx, args) => {
 		const ids = args.itemIds ?? editorSelection.ids;
@@ -622,7 +672,12 @@ const dissolveCompoundCommand = defineEditorCommand({
 	id: 'clip.dissolveCompound',
 	label: m.video_editor_dissolve_compound,
 	scope: 'timeline',
-	args: z.object({ itemId: z.string().min(1).optional() }),
+	description:
+		'Unnest a compound clip (itemId), replacing it on the timeline with the original clips inside it. Returns restored item ids.',
+	keywords: ['unnest', 'ungroup', 'flatten', 'expand', 'decompose'],
+	args: z.object({
+		itemId: z.string().min(1).optional().describe('Compound clip item id to unnest')
+	}),
 	enabled: (_ctx, args) => needsSelection(args.itemId ? [args.itemId] : undefined),
 	run: (ctx, args) => {
 		const itemId = args.itemId ?? editorSelection.itemId;
@@ -638,7 +693,13 @@ const reverseClipsCommand = defineEditorCommand({
 	id: 'clip.reverse',
 	label: m.video_editor_clip_reverse,
 	scope: 'timeline',
-	args: z.object({ itemIds: ids.optional(), reversed: z.boolean() }),
+	description:
+		'Set reversed playback (reversed: true or false) on itemIds (and synced captions) without changing clip positions or durations. Returns updated item ids.',
+	keywords: ['backwards', 'rewind', 'invert time', 'play backward'],
+	args: z.object({
+		itemIds: ids.optional().describe('Clip ids to reverse or restore'),
+		reversed: z.boolean().describe('true to play backward, false for forward')
+	}),
 	enabled: (_ctx, args) => needsSelection(args.itemIds),
 	run: (_ctx, args) => {
 		const updated = setItemsReversed(args.itemIds ?? editorSelection.ids, args.reversed);
@@ -661,9 +722,14 @@ const reverseClipsCommand = defineEditorCommand({
 
 const addCrossfadeCommand = defineEditorCommand({
 	id: 'transition.addCrossfade',
+	agent: false,
+	agentReplacement: 'transition.apply',
 	label: m.video_editor_crossfade,
 	scope: 'timeline',
-	args: z.object({ itemId: z.string().min(1).optional() }),
+	description:
+		'Add a default crossfade between itemId and the next touching clip on its track. Returns transitionId without moving clips; use transition.apply for other styles, directions, properties or batch clips.',
+	keywords: ['dissolve', 'fade', 'blend', 'transition'],
+	args: z.object({ itemId: z.string().min(1).optional().describe('Left clip id before the cut') }),
 	enabled: (_ctx, args) => needsSelection(args.itemId ? [args.itemId] : undefined),
 	run: (ctx, args) => {
 		const itemId = args.itemId ?? editorSelection.itemId;
@@ -690,13 +756,51 @@ const applyTransitionCommand = defineEditorCommand({
 	id: 'transition.apply',
 	label: m.video_editor_transition,
 	scope: 'timeline',
+	description:
+		'Apply transition presentation (built-in id or transition.define reference) at the cut of itemId, batch itemIds, or restyle transitionId, with optional direction and properties. Later clips do not move; a clip with no footage beyond the cut holds its edge frame. Returns transitionId(s) and skipped.',
+	keywords: [
+		'crossfade',
+		'dissolve',
+		'wipe',
+		'fade',
+		'blend',
+		'slide',
+		'cut transition',
+		'transition'
+	],
 	args: z.object({
-		presentation: z.string().min(1),
+		presentation: z
+			.string()
+			.min(1)
+			.describe('Built-in transition id (e.g. fade, slide, wipe) or transition.define reference'),
 		direction: z.enum(['from-left', 'from-right', 'from-top', 'from-bottom']).optional(),
-		itemId: z.string().min(1).optional(),
-		transitionId: z.string().min(1).optional()
+		itemId: z
+			.string()
+			.min(1)
+			.optional()
+			.describe('Clip whose right (or left) touching cut gets the transition'),
+		itemIds: z
+			.array(z.string().min(1))
+			.min(1)
+			.max(200)
+			.optional()
+			.describe('Batch clip ids to add transitions after'),
+		transitionId: z.string().min(1).optional().describe('Existing transition id to restyle'),
+		properties: z
+			.record(
+				z.string(),
+				z.union([z.number(), z.string(), z.tuple([z.number(), z.number(), z.number()])])
+			)
+			.optional()
+			.describe('Transition control parameter overrides')
 	}),
 	run: (ctx, args) => {
+		if (args.itemIds) {
+			const result = applyTransitionAtClips({ ...args, itemIds: args.itemIds });
+			return result.transitionIds.length > 0
+				? { ok: true, changed: true, ...result }
+				: commandFailure('no-neighbor', m.video_editor_no_neighbor(), { tone: 'info' });
+		}
 		const transitionId = args.transitionId ?? (args.itemId ? null : editorSelection.transitionId);
 		let result;
 		if (transitionId) {
@@ -710,9 +814,10 @@ const applyTransitionCommand = defineEditorCommand({
 				return commandFailure('select-one', m.video_editor_transition_select_one_clip(), {
 					tone: 'info'
 				});
-			const itemId = args.itemId ?? editorSelection.itemId;
+			const itemId =
+				args.itemId ?? editorSelection.itemId ?? clipBeforeNearestCut(timelineStore.currentFrame);
 			if (!itemId)
-				return commandFailure('select-one', m.video_editor_transition_select_one_clip(), {
+				return commandFailure('no-neighbor', m.video_editor_transition_needs_touching_clips(), {
 					tone: 'info'
 				});
 			result = applyTransitionAtClip({
@@ -727,11 +832,11 @@ const applyTransitionCommand = defineEditorCommand({
 					tone: 'error'
 				});
 			if (result.code === 'no-neighbor')
-				return commandFailure('no-neighbor', m.video_editor_no_neighbor(), {
+				return commandFailure('no-neighbor', m.video_editor_transition_needs_touching_clips(), {
 					tone: 'info'
 				});
-			if (result.code === 'no-handles')
-				return commandFailure('no-handles', m.video_editor_transition_needs_handles(), {
+			if (result.code === 'too-short')
+				return commandFailure('too-short', m.video_editor_transition_clips_too_short(), {
 					tone: 'info'
 				});
 			return commandFailure(result.code, m.video_editor_transition_add_failed(), {
@@ -741,10 +846,24 @@ const applyTransitionCommand = defineEditorCommand({
 		const { presentation } = normalizeTransitionPresentation(args.presentation);
 		videoLibrary.recordChoice(`${videoLibrary.scope}:transition:${presentation}`, presentation);
 		const created = result.transitionId;
+		if (args.properties) setTransitionProperties(created, args.properties);
 		if (!transitionId) updateSelection(ctx, () => editorSelection.selectTransition(created));
+		if (ctx.source !== 'agent') showTransition(created);
 		return { ...result, changed: true };
 	}
 });
+
+/** Parks the playhead inside a changed transition, so a choice never lands out of sight. */
+function showTransition(id: string): void {
+	const cut = transitionsStore.list.find((transition) => transition.id === id);
+	const left = cut && timelineStore.itemById.get(cut.fromItemId);
+	const right = cut && timelineStore.itemById.get(cut.toItemId);
+	const span = left && right && resolveTransitionWindow(cut, left, right);
+	if (!span) return;
+	const frame = timelineStore.currentFrame;
+	if (frame < span.startFrame || frame >= span.endFrame)
+		setCurrentFrame(Math.round((span.startFrame + span.endFrame) / 2));
+}
 
 const copyGradeCommand = defineEditorCommand({
 	id: 'grade.copy',
@@ -788,13 +907,23 @@ const pasteGradeCommand = defineEditorCommand({
 
 const addTextCommand = defineEditorCommand({
 	id: 'text.add',
-	agent: false,
 	label: m.video_editor_add_text,
 	scope: 'timeline',
-	args: noArgs,
-	run: (ctx) => {
-		const id = addTextItemAtFrame(m.video_editor_text_default_label());
-		updateSelection(ctx, () => editorSelection.selectItem(id));
+	description:
+		'Add a text title item with text (defaults to placeholder) at sequence frame (default playhead) on optional visual trackId. Returns itemId; later clips do not move. Style with text.style.',
+	keywords: ['title', 'heading', 'label', 'overlay', 'caption', 'typography', 'words'],
+	args: z.object({
+		text: z.string().trim().min(1).optional().describe('Text content; defaults to placeholder'),
+		frame: frame.optional().describe('Start position in sequence frames; defaults to playhead'),
+		trackId: z.string().min(1).optional().describe('Preferred visual track id')
+	}),
+	run: (ctx, args) => {
+		const add = ctx.source === 'agent' ? addTextItemAtFrame : addTitleAtFrame;
+		const id = add(args.text ?? m.video_editor_text_default_label(), args.frame, args.trackId);
+		updateSelection(ctx, () => {
+			editorSelection.selectItem(id);
+			inspectorView.typeOver = id;
+		});
 		return { ok: true, changed: true, itemId: id };
 	}
 });
@@ -803,6 +932,9 @@ const addControllerCommand = defineEditorCommand({
 	id: 'clip.addController',
 	label: m.video_editor_motion_add_controller,
 	scope: 'timeline',
+	description:
+		'Add a transform controller layer spanning frame 0 to the end of the sequence so other visual clips can parent their motion to it. Returns itemId; takes no arguments.',
+	keywords: ['null object', 'parent', 'rig', 'group motion', 'transform'],
 	args: noArgs,
 	run: (ctx) => {
 		const id = addTransformController(m.video_editor_motion_controller_default());
@@ -815,9 +947,23 @@ const addAdjustmentLayerCommand = defineEditorCommand({
 	id: 'adjustment.add',
 	label: m.video_editor_add_adjustment_layer,
 	scope: 'timeline',
-	args: noArgs,
-	run: (ctx) => {
-		const id = addAdjustmentLayer(m.video_editor_adjustment_layer());
+	description:
+		'Add an adjustment layer on a free visual track above at frame (default playhead) with durationInFrames (default 3 seconds) to apply effects across layers below. Returns itemId; later clips do not move.',
+	keywords: ['grade layer', 'filter layer', 'color overlay', 'effects layer'],
+	args: z.object({
+		frame: frame.optional().describe('Start position in sequence frames; defaults to playhead'),
+		durationInFrames: z
+			.number()
+			.int()
+			.min(1)
+			.optional()
+			.describe('Duration in sequence frames; defaults to 3 seconds')
+	}),
+	run: (ctx, args) => {
+		const id = addAdjustmentLayer(m.video_editor_adjustment_layer(), {
+			frame: args.frame,
+			durationInFrames: args.durationInFrames
+		});
 		updateSelection(ctx, () => editorSelection.selectItem(id));
 		return { ok: true, changed: true, itemId: id };
 	}
@@ -837,10 +983,13 @@ export const moveClipCommand = defineEditorCommand({
 	id: 'clip.move',
 	label: m.video_editor_command_move_clip,
 	scope: 'timeline',
+	description:
+		'Move itemId (and linked companions by the same offset) to sequence frame and compatible trackId. Fails on overlap or negative frame; other clips do not move. Returns moved ids.',
+	keywords: ['reposition', 'slide', 'shift', 'place', 'relocate'],
 	args: z.object({
 		itemId: z.string().min(1),
-		frame,
-		trackId: z.string().min(1)
+		frame: frame.describe('New start position in sequence frames'),
+		trackId: z.string().min(1).describe('Destination track id (must match video/audio kind)')
 	}),
 	run: (_ctx, args) => {
 		const result = moveClip(args);
@@ -852,22 +1001,63 @@ export const trimClipCommand = defineEditorCommand({
 	id: 'clip.trim',
 	label: m.video_editor_command_trim_clip,
 	scope: 'timeline',
+	description:
+		'Shorten or extend the start or end edge of itemId to sequence frame up to available source (also trims linked companions). Fails with the furthest reachable frame if blocked; pass ripple: true to shift later clips and sync-locked tracks.',
+	keywords: [
+		'cut',
+		'shorten',
+		'extend',
+		'lengthen',
+		'untrim',
+		'reveal',
+		'in point',
+		'out point',
+		'head',
+		'tail',
+		'crop time',
+		'cut to playhead',
+		'ripple trim'
+	],
 	args: z.object({
 		itemId: z.string().min(1),
-		edge: z.enum(['start', 'end']),
-		frame
+		edge: z.enum(['start', 'end']).describe('Which edge of the clip to trim or extend'),
+		frame: frame.describe('Target edge position in sequence frames'),
+		ripple: z
+			.boolean()
+			.optional()
+			.describe('Move later clips and sync-locked tracks instead of stopping at neighbours')
 	}),
 	run: (_ctx, args) => {
 		const result = trimClip(args);
-		return result.ok ? { ...result, changed: true } : targetFailure(result);
+		if (!result.ok) {
+			return {
+				...commandFailure(result.code, result.message ?? result.code, { silent: true }),
+				...(result.itemId !== undefined && { itemId: result.itemId }),
+				...(result.limitFrame !== undefined && { limitFrame: result.limitFrame })
+			};
+		}
+		const notice = result.syncLockCuts ? syncLockCutNotice(result.syncLockCuts) : undefined;
+		return {
+			...result,
+			changed: true,
+			...(notice && { notice, tone: 'info' as const, undoable: true })
+		};
 	}
 });
 
 const trimToPlayheadCommand = defineEditorCommand({
 	id: 'clip.trimToPlayhead',
+	agent: false,
+	agentReplacement: 'clip.trim',
 	label: m.video_editor_trim_start_playhead,
 	scope: 'timeline',
-	args: z.object({ itemId: z.string().min(1).optional(), edge: z.enum(['start', 'end']) }),
+	description:
+		'Shorten the start or end edge of itemId inward to the current playhead frame without moving later clips. Agents should prefer clip.trim with an explicit frame.',
+	keywords: ['cut to playhead', 'shorten', 'head', 'tail'],
+	args: z.object({
+		itemId: z.string().min(1).optional(),
+		edge: z.enum(['start', 'end']).describe('Which edge of the clip to trim to the playhead')
+	}),
 	enabled: (_ctx, args) => {
 		const id = args.itemId ?? editorSelection.itemId;
 		return (
@@ -887,7 +1077,9 @@ const trimAudioToPictureCommand = defineEditorCommand({
 	id: 'audio.trimToPicture',
 	label: m.video_editor_trim_audio_to_picture_command,
 	scope: 'timeline',
-	description: 'End every audio clip that plays past the last frame of picture at that frame.',
+	description:
+		'Trim the end of every audio clip that extends past the last frame of picture down to that picture end frame. Takes no arguments; later clips do not move.',
+	keywords: ['shorten audio', 'cut music', 'tail', 'match video length', 'outro'],
 	args: noArgs,
 	enabled: () =>
 		findAudioTail(timelineStore.items, timelineStore.tracks, timelineStore.fps) !== null ||
@@ -903,10 +1095,14 @@ const reframeCommand = defineEditorCommand({
 	label: m.video_editor_reframe_command,
 	scope: 'timeline',
 	description:
-		'Centre photos and videos and fit them inside the canvas ("fit"), fill it ("fill"), or fit with a blurred backdrop ("fit-blur"). Use follow-focus to cover the canvas while tracking screen zooms. Acts on itemIds, or every photo and video when omitted.',
+		'Center visual clips (itemIds, or all photos and videos if omitted) to fit inside canvas (fit), fill it (fill), fit with a blurred backdrop (fit-blur), or track screen zooms (follow-focus). Returns count; clips do not move.',
+	keywords: ['aspect ratio', 'vertical', 'crop', 'fill screen', 'blur background', 'resize'],
 	args: z.object({
 		mode: z.enum(['fit', 'fill', 'fit-blur', 'follow-focus']),
-		itemIds: z.array(z.string().min(1)).optional()
+		itemIds: z
+			.array(z.string().min(1))
+			.optional()
+			.describe('Clip ids to reframe; omit for all photos and videos')
 	}),
 	enabled: (_ctx, args) =>
 		reframeTargets(args.itemIds).length > 0 || m.video_editor_command_reason_unavailable(),
@@ -928,6 +1124,9 @@ const joinClipsCommand = defineEditorCommand({
 	id: 'clip.join',
 	label: labels.JOIN_ITEMS,
 	scope: 'timeline',
+	description:
+		'Rejoin 2+ touching split pieces from the same source in itemIds into one continuous clip (including synced linked A/V pairs), without moving later clips. Returns joined ids.',
+	keywords: ['merge', 'heal cut', 'combine', 'unsplit', 'stitch'],
 	shortcuts: ['JOIN_ITEMS'],
 	args: selectionArgs,
 	enabled: (_ctx, args) => needsSelection(args.itemIds),
@@ -946,6 +1145,9 @@ const linkClipsCommand = defineEditorCommand({
 	id: 'clip.link',
 	label: labels.LINK_AUDIO_VIDEO,
 	scope: 'timeline',
+	description:
+		'Link 2+ clips in itemIds into one edit-linked group so moves, trims, splits and deletes act on them together. Does not move clips.',
+	keywords: ['group', 'pair', 'bind', 'sync audio video'],
 	shortcuts: ['LINK_AUDIO_VIDEO'],
 	args: selectionArgs,
 	enabled: (_ctx, args) =>
@@ -967,6 +1169,9 @@ const unlinkClipsCommand = defineEditorCommand({
 	id: 'clip.unlink',
 	label: labels.UNLINK_AUDIO_VIDEO,
 	scope: 'timeline',
+	description:
+		'Remove edit links for all clips in the linked groups of itemIds so video and audio can be edited independently. Does not move clips.',
+	keywords: ['ungroup', 'separate', 'unbind', 'decouple'],
 	shortcuts: ['UNLINK_AUDIO_VIDEO'],
 	args: selectionArgs,
 	enabled: (_ctx, args) => needsSelection(args.itemIds),
@@ -980,7 +1185,12 @@ const detachAudioCommand = defineEditorCommand({
 	id: 'clip.detachAudio',
 	label: m.video_editor_detach_audio,
 	scope: 'timeline',
-	args: z.object({ itemId: z.string().min(1).optional() }),
+	description:
+		'Split embedded audio off video clip itemId onto a new linked audio track below, keeping timing and volume identical. Returns the new audio itemId; later clips do not move.',
+	keywords: ['extract audio', 'separate sound', 'split audio', 'mute video'],
+	args: z.object({
+		itemId: z.string().min(1).optional().describe('Video clip id with embedded audio')
+	}),
 	enabled: (_ctx, args) => {
 		const item = timelineStore.itemById.get(args.itemId ?? editorSelection.itemId ?? '');
 		return (
@@ -1007,11 +1217,18 @@ const repeatClipsCommand = defineEditorCommand({
 	id: 'clip.repeat',
 	label: m.video_editor_repeat,
 	scope: 'timeline',
+	description:
+		'Place copies (1 to 100) of itemIds (with linked clips and internal transitions) back to back after the selection with gapSeconds between copies and optional endSeconds limit. Fails if space is occupied; returns added ids.',
+	keywords: ['loop', 'tile', 'duplicate multiple', 'pattern', 'clone'],
 	args: z.object({
-		itemIds: ids.optional(),
-		copies: z.number().int().min(1).max(100),
-		gapSeconds: z.number().min(0).max(3600),
-		endSeconds: z.number().min(0).optional()
+		itemIds: ids.optional().describe('Clip ids to repeat'),
+		copies: z.number().int().min(1).max(100).describe('Number of additional copies to place'),
+		gapSeconds: z.number().min(0).max(3600).describe('Empty gap between copies in seconds'),
+		endSeconds: z
+			.number()
+			.min(0)
+			.optional()
+			.describe('Optional timeline time in seconds all copies must end by')
 	}),
 	enabled: (_ctx, args) => needsSelection(args.itemIds),
 	run: (ctx, args) => {
@@ -1026,10 +1243,15 @@ export const duplicateClipsCommand = defineEditorCommand({
 	id: 'clip.duplicate',
 	label: m.common_duplicate,
 	scope: 'timeline',
+	description:
+		'Duplicate itemIds (and linked companions if includeLinked is true) either immediately after on the same track (after) or onto new tracks above at the same frame (above). Returns created ids; existing clips do not move.',
+	keywords: ['copy', 'clone', 'overlay copy'],
 	args: z.object({
 		itemIds: ids.min(1),
-		includeLinked: z.boolean(),
-		placement: z.enum(['after', 'above'])
+		includeLinked: z.boolean().describe('Also duplicate linked companions'),
+		placement: z
+			.enum(['after', 'above'])
+			.describe('after places on same track after clip; above creates a new track')
 	}),
 	run: (_ctx, args) => {
 		const result = duplicateClips(args);
@@ -1037,17 +1259,119 @@ export const duplicateClipsCommand = defineEditorCommand({
 	}
 });
 
+const namedEasingArg = z.enum([
+	'linear',
+	'hold',
+	'smooth',
+	'ease-in',
+	'ease-out',
+	'snappy',
+	'anticipate',
+	'overshoot',
+	'gentle-spring',
+	'bouncy-spring',
+	'snappy-spring',
+	'wobbly-spring'
+]);
+
+const speedRampPointArg = z.object({
+	sourceSeconds: z
+		.number()
+		.finite()
+		.nonnegative()
+		.optional()
+		.describe('Point time in source seconds'),
+	clipSeconds: z
+		.number()
+		.finite()
+		.nonnegative()
+		.optional()
+		.describe('Point time in seconds from clip start'),
+	rate: z.number().positive().max(16).describe('Playback speed multiplier (0.1 to 16)'),
+	easing: namedEasingArg.optional().describe('Easing curve to next point')
+});
+
 export const setClipSpeedCommand = defineEditorCommand({
 	id: 'clip.speed',
 	label: m.video_editor_clip_speed,
 	scope: 'timeline',
+	description:
+		'Set constant playback speed (rate 0.1 to 16) on itemId or itemIds in one undo step. ripple defaults to true, shifting later clips, sync-locked tracks, markers and captions; set ripple false to keep them in place. Returns clips with new starts and durations.',
+	keywords: ['faster', 'slower', 'slow motion', 'timelapse', 'speed up', 'rate'],
 	args: z.object({
-		itemId: z.string().min(1),
-		rate: z.number().positive().max(16)
+		itemId: z.string().min(1).optional().describe('Single clip id (or pass itemIds)'),
+		itemIds: ids.min(1).optional().describe('Multiple clip ids'),
+		rate: z.number().positive().max(16).describe('Speed multiplier (0.1 to 16; 1 is normal)'),
+		ripple: z
+			.boolean()
+			.optional()
+			.describe('Shift later clips and sync-locked tracks; default true')
 	}),
 	run: (_ctx, args) => {
 		const result = setClipSpeed(args);
-		return result.ok ? { ...result, changed: true } : targetFailure(result);
+		if (!result.ok) {
+			if (result.code === 'occupied' && result.minFittingRate !== undefined) {
+				return {
+					...commandFailure(
+						'occupied',
+						m.video_editor_clip_speed_blocked_fit({ rate: result.minFittingRate.toFixed(2) }),
+						{ silent: true }
+					),
+					minFittingRate: result.minFittingRate
+				};
+			}
+			return targetFailure(result);
+		}
+		const notice = syncLockCutNotice(result.syncLockCuts);
+		return {
+			ok: true,
+			changed: true,
+			itemIds: result.changed,
+			clips: result.clips,
+			shifted: result.shifted,
+			syncLockCuts: result.syncLockCuts,
+			...(notice && { notice, tone: 'info' as const, undoable: true })
+		};
+	}
+});
+
+export const setClipSpeedRampCommand = defineEditorCommand({
+	id: 'clip.speedRamp',
+	label: m.video_editor_command_speed_ramp,
+	scope: 'timeline',
+	description:
+		'Set a variable-speed ramp on itemId or itemIds from points ({sourceSeconds or clipSeconds, rate 0.1 to 16, optional easing}), or pass [] to clear. ripple defaults to true, moving later clips and markers. Use clip.speed for constant speed.',
+	keywords: ['variable speed', 'ramping', 'slow motion', 'fast forward', 'curve', 'accelerate'],
+	args: z.object({
+		itemId: z.string().min(1).optional().describe('Single clip id (or pass itemIds)'),
+		itemIds: ids.min(1).optional().describe('Multiple clip ids'),
+		points: z
+			.array(speedRampPointArg)
+			.describe('Speed keyframes along clip; empty array clears ramp'),
+		easing: namedEasingArg.optional().describe('Default easing curve between points'),
+		ripple: z
+			.boolean()
+			.optional()
+			.describe('Shift later clips and sync-locked tracks; default true')
+	}),
+	run: (_ctx, args) => {
+		const result = setClipSpeedRamp(args);
+		if (!result.ok) {
+			return {
+				...commandFailure(result.code, result.message ?? result.code, { silent: true }),
+				itemId: result.itemId
+			};
+		}
+		const notice = syncLockCutNotice(result.syncLockCuts);
+		return {
+			ok: true,
+			changed: true,
+			itemIds: result.changed,
+			clips: result.clips,
+			shifted: result.shifted,
+			syncLockCuts: result.syncLockCuts,
+			...(notice && { notice, tone: 'info' as const, undoable: true })
+		};
 	}
 });
 
@@ -1055,16 +1379,19 @@ export const transformItemCommand = defineEditorCommand({
 	id: 'item.transform',
 	label: m.video_editor_property_transform,
 	scope: 'preview',
+	description:
+		'Set x, y, width, height (canvas pixels), rotation (degrees) or opacity (0 to 1) on visual itemId. Keyed properties add a keyframe at sequence frame (default playhead); unkeyed properties change for the whole clip. Later clips do not move.',
+	keywords: ['position', 'move', 'scale', 'resize', 'rotate', 'opacity', 'zoom', 'fade'],
 	args: z.object({
 		itemId: z.string().min(1),
-		frame: frame.optional(),
+		frame: frame.optional().describe('Sequence frame for keyed properties; defaults to playhead'),
 		transform: z.object({
-			x: z.number().finite().optional(),
-			y: z.number().finite().optional(),
-			width: z.number().finite().positive().optional(),
-			height: z.number().finite().positive().optional(),
-			rotation: z.number().finite().optional(),
-			opacity: z.number().min(0).max(1).optional()
+			x: z.number().finite().optional().describe('Horizontal offset in canvas pixels'),
+			y: z.number().finite().optional().describe('Vertical offset in canvas pixels'),
+			width: z.number().finite().positive().optional().describe('Box width in canvas pixels'),
+			height: z.number().finite().positive().optional().describe('Box height in canvas pixels'),
+			rotation: z.number().finite().optional().describe('Clockwise rotation in degrees'),
+			opacity: z.number().min(0).max(1).optional().describe('Opacity from 0 (hidden) to 1 (opaque)')
 		})
 	}),
 	run: (_ctx, args) => {
@@ -1077,7 +1404,13 @@ export const setClipGainCommand = defineEditorCommand({
 	id: 'audio.gain',
 	label: m.video_editor_clip_volume,
 	scope: 'timeline',
-	args: z.object({ itemId: z.string().min(1), gain: z.number().min(0).max(1) }),
+	description:
+		'Set linear volume gain (0 mute to 1 full) on one audio or video clip (itemId). Later clips do not move; use audio.ducking for automatic music ducking.',
+	keywords: ['volume', 'louder', 'quieter', 'mute', 'level', 'loudness', 'sound'],
+	args: z.object({
+		itemId: z.string().min(1),
+		gain: z.number().min(0).max(1).describe('Linear gain from 0 (muted) to 1 (100%)')
+	}),
 	run: (_ctx, args) => {
 		const result = setClipGain(args);
 		return result.ok ? { ...result, changed: true } : targetFailure(result);
@@ -1088,11 +1421,14 @@ export const setClipFadesCommand = defineEditorCommand({
 	id: 'clip.fades',
 	label: m.video_editor_command_clip_fades,
 	scope: 'timeline',
+	description:
+		'Set audio or visual fadeInSeconds and fadeOutSeconds on itemId (fadeInSeconds + fadeOutSeconds cannot exceed clip length). Later clips do not move.',
+	keywords: ['fade in', 'fade out', 'audio fade', 'visual fade', 'opacity', 'ramp'],
 	args: z.object({
 		itemId: z.string().min(1),
-		kind: z.enum(['audio', 'visual']),
-		fadeInSeconds: z.number().finite().nonnegative(),
-		fadeOutSeconds: z.number().finite().nonnegative()
+		kind: z.enum(['audio', 'visual']).describe('Fade audio gain or visual opacity'),
+		fadeInSeconds: z.number().finite().nonnegative().describe('Fade-in duration in seconds'),
+		fadeOutSeconds: z.number().finite().nonnegative().describe('Fade-out duration in seconds')
 	}),
 	run: (_ctx, args) => {
 		const result = setClipFades(args);
@@ -1112,9 +1448,11 @@ export const timelineCommands = [
 	undoCommand,
 	redoCommand,
 	splitCommand,
-	rippleDeleteClipsCommand,
+	clearSelectionCommand,
 	removeSelectedTransitionCommand,
+	removeSelectedPartCommand,
 	deleteSelectedMarkerCommand,
+	rippleDeleteClipsCommand,
 	deleteClipsCommand,
 	copyClipsCommand,
 	cutClipsCommand,
@@ -1141,6 +1479,7 @@ export const timelineCommands = [
 	unlinkClipsCommand,
 	detachAudioCommand,
 	setClipSpeedCommand,
+	setClipSpeedRampCommand,
 	transformItemCommand,
 	setClipGainCommand,
 	setClipFadesCommand,

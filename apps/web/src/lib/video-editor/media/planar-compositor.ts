@@ -14,7 +14,9 @@ import {
 } from './planar-kernel/resample-filters';
 import { colourChange, frameColours, PICTURE_COLOURS, type FrameColours } from './planar-colours';
 import type { Look, PlanarEffects } from './planar-effects';
-import { applyLook, bakeLook } from './planar-look';
+import { applyLook, bakeCpuLook, bakeDirectLut, bakeLook } from './planar-look';
+import { applyHideAreasToPlanes } from '../motion/hide-render';
+import type { ResolvedHideArea, StabilizationPose } from '../motion/types';
 import type { GpuRenderEffect } from '../effects/gpu/compositor';
 import {
 	canReadFrame,
@@ -27,6 +29,12 @@ import {
 	type Planes
 } from './planar-frame-reader';
 import { planarByteLength, type PicturePatch, type PixelRect } from './planar-picture';
+import {
+	opaqueInnerBand,
+	subtractVerticalBand,
+	type PlanarRegion,
+	type VerticalBand
+} from './planar-fast-paths';
 
 /** Where a source goes, in canvas pixels with fractions. */
 export interface PlanarPlacement extends PlanarEffects {
@@ -39,6 +47,10 @@ export interface PlanarPlacement extends PlanarEffects {
 	radius: number;
 	/** 0 to 1. */
 	alpha: number;
+	/** Active rotated stabilization pose evaluated inside the clip viewport. */
+	stabilization?: StabilizationPose;
+	/** Active hidden areas applied in source coordinates before resampling. */
+	hideAreas?: readonly ResolvedHideArea[];
 }
 
 /** Runs effects over opaque pixels. Null when the GPU cannot. */
@@ -97,11 +109,25 @@ interface PlacedFilter {
 type FilterKind = { soft: boolean } | { blur: Blur; cell: number };
 
 /** Whole region of the picture, on even borders. */
-interface Region {
+export interface Region {
 	left: number;
 	top: number;
 	right: number;
 	bottom: number;
+}
+
+function intersectRegion(a: Region, b: Region): Region | null {
+	const left = Math.max(a.left, b.left);
+	const top = Math.max(a.top, b.top);
+	const right = Math.min(a.right, b.right);
+	const bottom = Math.min(a.bottom, b.bottom);
+	return right > left && bottom > top ? { left, top, right, bottom } : null;
+}
+
+/** Result of comparing a new video frame against the last drawn source planes. */
+export interface VideoDiffResult {
+	dirtyCount: number;
+	fullRedraw: boolean;
 }
 
 /** What a placement shows inside the picture. */
@@ -120,8 +146,8 @@ const ROW_UNIT = (1 << 15) - 1;
 const MAX_FILTERS = 48;
 /** Of 8 MB each. */
 const MAX_TABLES = 4;
-/** The filters cover steps up to 2; a little more only softens. */
-const MAX_STEP = 2.05;
+/** The filters cover steps up to 4 (including anisotropic shrinks without halving); a little more only softens. */
+const MAX_STEP = 4.1;
 const EDGE_TOLERANCE = 1e-3;
 /** How far from its place a sample may be copied, in samples. */
 const COPY_TOLERANCE = 1 / 64;
@@ -172,6 +198,9 @@ export class PlanarCompositor {
 	private layer: Planes | null = null;
 	private spare: Planes | null = null;
 	private result: Planes | null = null;
+	private diffBuf: Planes | null = null;
+	private diffMaskAddr = 0;
+	private diffMaskBytes = 0;
 	private readonly sources = new Map<string, Source>();
 	private readonly masks = new Map<string, Mask>();
 	private readonly filters = new Map<string, PlacedFilter>();
@@ -194,20 +223,76 @@ export class PlanarCompositor {
 		this.rows = this.memory.take((width + 32) * 2 * 16 + 256);
 	}
 
-	/** Start a picture. False when the colour is not a plain one. */
-	begin(background: string | null): boolean {
+	/** Start a picture (or clear one even-aligned region of it). False when the colour is not plain. */
+	begin(background: string | null, clip: Region = this.whole): boolean {
 		const colour = background === null ? [16, 128, 128] : planarColour(background);
 		if (!colour) return false;
-		for (const [index, [address, width, height]] of planesOf(this.target).entries())
-			this.kernel.fillPlane(address, width, width, height, colour[index]!);
+		const region = clip === this.whole ? this.whole : intersectRegion(this.whole, clip);
+		if (!region) return true;
+		for (const [index, [address, stride]] of planesOf(this.target).entries()) {
+			const shrink = index === 0 ? 1 : 2;
+			const left = region.left / shrink;
+			const top = region.top / shrink;
+			const w = (region.right - region.left) / shrink;
+			const h = (region.bottom - region.top) / shrink;
+			this.kernel.fillPlane(address + top * stride + left, stride, w, h, colour[index]!);
+		}
 		return true;
 	}
 
+	/** Even-aligned visible output region of a placement, or null when nothing shows. */
+	shownRegion(placement: PlanarPlacement): Region | null {
+		return this.shown(placement)?.region ?? null;
+	}
+
+	/** Keep cached source, mask, and patch entries alive across frames that did not touch them. */
+	keep(slot: string | null, patch?: PicturePatch | null): void {
+		if (slot !== null) {
+			const src = this.sources.get(slot);
+			if (src) src.used = true;
+			const m = this.masks.get(slot);
+			if (m) m.used = true;
+		}
+		if (patch) {
+			const held = this.patches.get(patch);
+			if (held) held.used = true;
+		}
+	}
+
+	/** View of the current target I420 planes without evicting caches (for 0-change frames). */
+	targetBytes(): Uint8Array<ArrayBuffer> {
+		const { address } = this.target;
+		return this.memory.bytes.subarray(address, address + planarByteLength(this.width, this.height));
+	}
+
 	/**
-	 * Draw a decoded frame. `turns` are quarters clockwise. False when its format, colours, shape or
-	 * effects need the canvas.
+	 * Sample an 8x8 grid of 16-byte luma strips (1,024 bytes) from the current target picture for
+	 * fast full-motion probe bailout without allocating diff buffers or copying full frames.
 	 */
-	async drawFrame(
+	sampleLumaGrid(): Uint8Array | null {
+		const { width, height } = this;
+		if (width < 16 || height < 8) return null;
+		const { bytes } = this.memory;
+		const base = this.target.address;
+		const out = new Uint8Array(64 * 16);
+		let dst = 0;
+		for (let r = 0; r < 8; r++) {
+			const y = Math.min(height - 1, Math.floor(((r + 0.5) * height) / 8));
+			const row = base + y * width;
+			for (let c = 0; c < 8; c++) {
+				const x = Math.min(width - 16, Math.floor(((c + 0.5) * width) / 8) & ~15);
+				out.set(bytes.subarray(row + x, row + x + 16), dst);
+				dst += 16;
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * Load a video frame into its persistent source buffer so subsequent frames can diff against it
+	 * without bypassing `this.sources` via the 1:1 full-frame fast path.
+	 */
+	async primeDiffSource(
 		slot: string,
 		frame: VideoFrame,
 		turns: number,
@@ -218,7 +303,7 @@ export class PlanarCompositor {
 		if (!shown) return true;
 		const { width, height } = uprightSize(frame, turns);
 		const { region } = shown;
-		const { media, first, blur, look } = placement;
+		const { media, first, blur } = placement;
 		const visible = {
 			x: region.left,
 			y: region.top,
@@ -227,7 +312,6 @@ export class PlanarCompositor {
 		};
 		const part = neededPart(width, height, media, visible, blur);
 		const { area, halvings } = part;
-		/** Where the part alone goes. */
 		const place = {
 			x: media.x + (area.x / width) * media.width,
 			y: media.y + (area.y / height) * media.height,
@@ -238,8 +322,252 @@ export class PlanarCompositor {
 		const partHeight = area.height >> halvings;
 		if (!canResample(partWidth, partHeight, 2 ** halvings, place, blur)) return false;
 		const colours = frameColours(frame.colorSpace)!;
+		const source = this.source(slot, partWidth, partHeight);
+		await readFramePart(this.kernel, this.memory, frame, turns, part, source.planes);
+		source.key = frame;
+		source.part = part;
+		source.cell = 2 ** halvings;
+		source.colours = colours;
+		return this.applyFirst(source, first);
+	}
+
+	/**
+	 * Compare a decoded frame against the last drawn source planes for `slot` using SIMD 16x16 tiles.
+	 * Updates the stored source planes only on dirty tiles (eliminating cumulative drift) and marks
+	 * the affected output macroblocks in `outDirtyMbs`. Returns null when the frame needs the canvas.
+	 */
+	async diffVideoFrame(
+		slot: string,
+		frame: VideoFrame,
+		turns: number,
+		placement: PlanarPlacement,
+		threshold: number,
+		outDirtyMbs: Uint8Array
+	): Promise<VideoDiffResult | null> {
+		if (!canReadFrame(frame)) return null;
+		const shown = this.shown(placement);
+		if (!shown) return { dirtyCount: 0, fullRedraw: false };
+		const { width, height } = uprightSize(frame, turns);
+		const { region } = shown;
+		const { media, first, blur } = placement;
+		const visible = {
+			x: region.left,
+			y: region.top,
+			width: region.right - region.left,
+			height: region.bottom - region.top
+		};
+		const part = neededPart(width, height, media, visible, blur);
+		const { area, halvings } = part;
+		const place = {
+			x: media.x + (area.x / width) * media.width,
+			y: media.y + (area.y / height) * media.height,
+			width: (area.width / width) * media.width,
+			height: (area.height / height) * media.height
+		};
+		const partWidth = area.width >> halvings;
+		const partHeight = area.height >> halvings;
+		if (!canResample(partWidth, partHeight, 2 ** halvings, place, blur)) return null;
+		const colours = frameColours(frame.colorSpace)!;
+		const outMbW = Math.ceil(this.width / 16);
+		const outMbH = Math.ceil(this.height / 16);
+		const known = this.sources.get(slot);
 		if (
+			first !== null ||
+			!known ||
+			!samePart(known.part, part) ||
+			known.planes.width !== partWidth ||
+			known.planes.height !== partHeight ||
+			known.first !== null ||
+			known.colours.matrix !== colours.matrix ||
+			known.colours.fullRange !== colours.fullRange
+		) {
+			if (!(await this.primeDiffSource(slot, frame, turns, placement))) return null;
+			return { dirtyCount: outMbW * outMbH, fullRedraw: true };
+		}
+
+		// Read new frame into reusable scratch planes of the same dimensions as `known.planes`.
+		if (!this.diffBuf || this.diffBuf.width !== partWidth || this.diffBuf.height !== partHeight) {
+			if (this.diffBuf) this.memory.give(this.diffBuf.address);
+			this.diffBuf = takePlanes(this.memory, partWidth, partHeight);
+		}
+		const srcMbW = Math.ceil(partWidth / 16);
+		const srcMbH = Math.ceil(partHeight / 16);
+		const srcMbCount = srcMbW * srcMbH;
+		if (this.diffMaskBytes < srcMbCount) {
+			if (this.diffMaskAddr !== 0) this.memory.give(this.diffMaskAddr);
+			this.diffMaskAddr = this.memory.take(srcMbCount);
+			this.diffMaskBytes = srcMbCount;
+		}
+		await readFramePart(this.kernel, this.memory, frame, turns, part, this.diffBuf);
+
+		const [curY, curU, curV] = planesOf(this.diffBuf);
+		const [refY, refU, refV] = planesOf(known.planes);
+		const srcDirtyCount = this.kernel.diffPlanes(
+			curY[0],
+			curU[0],
+			curV[0],
+			refY[0],
+			refU[0],
+			refV[0],
+			partWidth,
+			partHeight,
+			threshold,
+			this.diffMaskAddr
+		);
+		known.key = frame;
+		known.used = true;
+
+		if (srcDirtyCount === 0) return { dirtyCount: 0, fullRedraw: false };
+
+		if (srcDirtyCount > srcMbCount * 0.55) {
+			// Large change (e.g. page scroll): sync full reference and signal full redraw.
+			const byteLen = planarByteLength(partWidth, partHeight);
+			this.memory.bytes.copyWithin(
+				known.planes.address,
+				this.diffBuf.address,
+				this.diffBuf.address + byteLen
+			);
+			const x0 = Math.max(0, Math.floor(region.left / 16));
+			const y0 = Math.max(0, Math.floor(region.top / 16));
+			const x1 = Math.min(outMbW, Math.ceil(region.right / 16));
+			const y1 = Math.min(outMbH, Math.ceil(region.bottom / 16));
+			for (let my = y0; my < y1; my++) {
+				const row = my * outMbW;
+				for (let mx = x0; mx < x1; mx++) outDirtyMbs[row + mx] = 1;
+			}
+			return { dirtyCount: (x1 - x0) * (y1 - y0), fullRedraw: true };
+		}
+
+		// Map dirty source tiles to output macroblocks, padded by resampling filter reach.
+		const stepX = partWidth / place.width;
+		const stepY = partHeight / place.height;
+		const countX = region.right - region.left;
+		const countY = region.bottom - region.top;
+		const originX = (region.left - place.x) * stepX;
+		const originY = (region.top - place.y) * stepY;
+		const firstCol = Math.round(originX);
+		const firstRow = Math.round(originY);
+		const exactCopy =
 			!blur &&
+			near(stepX, 1) &&
+			near(stepY, 1) &&
+			near(originX, firstCol) &&
+			near(originY, firstRow) &&
+			Math.abs(stepX - 1) * countX < COPY_TOLERANCE &&
+			Math.abs(stepY - 1) * countY < COPY_TOLERANCE &&
+			firstCol >= 0 &&
+			firstRow >= 0 &&
+			firstCol + countX <= partWidth &&
+			firstRow + countY <= partHeight;
+		const cell = 2 ** halvings;
+		const reachFor = (absStep: number): number =>
+			exactCopy ? 0 : blur ? Math.ceil(blur.reach / cell) * 2 + 2 : absStep > 2.05 ? 9 : 5;
+		const reachX = reachFor(Math.abs(stepX));
+		const reachY = reachFor(Math.abs(stepY));
+		const invStepX = 1 / stepX;
+		const invStepY = 1 / stepY;
+
+		const mask = this.memory.bytes.subarray(this.diffMaskAddr, this.diffMaskAddr + srcMbCount);
+		let added = 0;
+		for (let sy = 0; sy < srcMbH; sy++) {
+			const sRow = sy * srcMbW;
+			const py0 = sy * 16 - reachY;
+			const py1 = Math.min(partHeight, (sy + 1) * 16) + reachY;
+			const rawOy0 = place.y + py0 * invStepY;
+			const rawOy1 = place.y + py1 * invStepY;
+			const oy0 = Math.max(region.top, Math.min(rawOy0, rawOy1));
+			const oy1 = Math.min(region.bottom, Math.max(rawOy0, rawOy1));
+			if (oy1 <= oy0) continue;
+			const my0 = Math.max(0, Math.floor(oy0 / 16));
+			const my1 = Math.min(outMbH, Math.ceil(oy1 / 16));
+
+			for (let sx = 0; sx < srcMbW; sx++) {
+				if (mask[sRow + sx] === 0) continue;
+				const firstSx = sx;
+				while (sx + 1 < srcMbW && mask[sRow + sx + 1] !== 0) sx++;
+				const px0 = firstSx * 16 - reachX;
+				const px1 = Math.min(partWidth, (sx + 1) * 16) + reachX;
+				const rawOx0 = place.x + px0 * invStepX;
+				const rawOx1 = place.x + px1 * invStepX;
+				const ox0 = Math.max(region.left, Math.min(rawOx0, rawOx1));
+				const ox1 = Math.min(region.right, Math.max(rawOx0, rawOx1));
+				if (ox1 <= ox0) continue;
+				const mx0 = Math.max(0, Math.floor(ox0 / 16));
+				const mx1 = Math.min(outMbW, Math.ceil(ox1 / 16));
+				for (let my = my0; my < my1; my++) {
+					const oRow = my * outMbW;
+					for (let mx = mx0; mx < mx1; mx++) {
+						if (outDirtyMbs[oRow + mx] === 0) {
+							outDirtyMbs[oRow + mx] = 1;
+							added++;
+						}
+					}
+				}
+			}
+		}
+		return { dirtyCount: added, fullRedraw: false };
+	}
+
+	/**
+	 * Draw a decoded frame, optionally clipped to `clip`. `turns` are quarters clockwise. False when
+	 * its format, colours, shape or effects need the canvas.
+	 */
+	async drawFrame(
+		slot: string,
+		frame: VideoFrame,
+		turns: number,
+		placement: PlanarPlacement,
+		occludedBand: VerticalBand | null = null,
+		clip: Region = this.whole
+	): Promise<boolean> {
+		if (!canReadFrame(frame)) return false;
+		const shown = this.shown(placement);
+		if (!shown) return true;
+		const sub = clip === this.whole ? shown.region : intersectRegion(shown.region, clip);
+		if (!sub) return true;
+		const { width, height } = uprightSize(frame, turns);
+		const { region } = shown;
+		const { media, first, blur, look, stabilization, hideAreas } = placement;
+		const hasHide = Boolean(hideAreas?.length);
+		const hasRotatedStab = Boolean(stabilization && Math.abs(stabilization.rotationDeg) >= 1e-5);
+		const visible = {
+			x: region.left,
+			y: region.top,
+			width: region.right - region.left,
+			height: region.bottom - region.top
+		};
+		// Rotated stabilization and source-coordinate hide areas halve large sources
+		// like the upright path so 4K-to-1080p stays sharp and fast without aliasing.
+		const part =
+			hasHide || hasRotatedStab
+				? this.fullFramePart(width, height, media, hasRotatedStab ? stabilization! : undefined)
+				: neededPart(width, height, media, visible, blur);
+		const { area, halvings } = part;
+		/** Where the part alone goes. */
+		const place = {
+			x: media.x + (area.x / width) * media.width,
+			y: media.y + (area.y / height) * media.height,
+			width: (area.width / width) * media.width,
+			height: (area.height / height) * media.height
+		};
+		const partWidth = area.width >> halvings;
+		const partHeight = area.height >> halvings;
+		if (!hasRotatedStab && !canResample(partWidth, partHeight, 2 ** halvings, place, blur))
+			return false;
+		if (hasRotatedStab && blur) return false;
+		const colours = frameColours(frame.colorSpace)!;
+		const known = this.sources.get(slot);
+		const cached =
+			!hasHide &&
+			known?.key === frame &&
+			samePart(known.part, part) &&
+			known.first?.key === first?.key;
+		if (
+			clip === this.whole &&
+			!cached &&
+			!blur &&
+			!hasHide &&
+			!hasRotatedStab &&
 			!shown.cut &&
 			shown.alpha === 256 &&
 			visible.width === this.width &&
@@ -254,19 +582,73 @@ export class PlanarCompositor {
 			await readFramePart(this.kernel, this.memory, frame, turns, part, this.target);
 			return this.colour(this.target, this.whole, look, colours);
 		}
-		const known = this.sources.get(slot);
-		if (known?.key === frame && samePart(known.part, part) && known.first?.key === first?.key)
-			known.used = true;
+		if (cached) known.used = true;
 		else {
 			const source = this.source(slot, partWidth, partHeight);
 			await readFramePart(this.kernel, this.memory, frame, turns, part, source.planes);
-			source.key = frame;
+			source.key = hasHide ? undefined : frame;
 			source.part = part;
 			source.cell = 2 ** halvings;
 			source.colours = colours;
+			if (hasHide && hideAreas) {
+				const all = { left: 0, top: 0, right: partWidth, bottom: partHeight };
+				const change = colourChange(source.colours);
+				if (change) this.recolour(source.planes, all, change);
+				source.colours = PICTURE_COLOURS;
+				applyHideAreasToPlanes(this.memory.bytes, source.planes, hideAreas, {
+					kernel: this.kernel,
+					memory: this.memory
+				});
+			}
 			if (!this.applyFirst(source, first)) return false;
 		}
-		return this.drawPlanes(this.sources.get(slot)!, place, shown, placement, slot);
+		return this.drawPlanes(
+			this.sources.get(slot)!,
+			place,
+			shown,
+			placement,
+			slot,
+			occludedBand,
+			sub
+		);
+	}
+
+	/** Draw an opaque solid `#rrggbb` rectangle directly with `fillPlane` (no canvas or patch). */
+	drawSolid(
+		slot: string,
+		colour: string,
+		placement: PlanarPlacement,
+		clip: Region = this.whole
+	): boolean {
+		const yuv = planarColour(colour);
+		if (!yuv || placement.first || placement.blur || placement.look) return false;
+		const shown = this.shown(placement);
+		if (!shown) return true;
+		const { edges, region, cut, alpha } = shown;
+		const sub = clip === this.whole ? region : intersectRegion(region, clip);
+		if (!sub) return true;
+		const fill = (planes: Planes, targetRegion: PlanarRegion): void => {
+			for (const [index, [address, stride]] of planesOf(planes).entries()) {
+				const shrink = index === 0 ? 1 : 2;
+				const place = address + (targetRegion.top / shrink) * stride + targetRegion.left / shrink;
+				this.kernel.fillPlane(
+					place,
+					stride,
+					(targetRegion.right - targetRegion.left) / shrink,
+					(targetRegion.bottom - targetRegion.top) / shrink,
+					yuv[index]!
+				);
+			}
+		};
+		if (!cut && alpha === 256) {
+			fill(this.target, sub);
+			return true;
+		}
+		const mask = cut ? this.mask(slot, edges, region, placement.box, placement.radius) : null;
+		const layer = (this.layer ??= takePlanes(this.memory, this.width, this.height));
+		fill(layer, sub);
+		this.blendStrip(layer, this.target, sub, mask, region, alpha);
+		return true;
 	}
 
 	/** Effects that come before a blur. */
@@ -300,9 +682,10 @@ export class PlanarCompositor {
 		let table = this.tables.get(id);
 		if (!table) {
 			if (this.tables.size >= MAX_TABLES) this.dropOldest(this.tables, ({ address }) => [address]);
-			const address = bakeLook(this.kernel, this.memory, from, (pixels) =>
-				this.runEffects(effects, pixels)
-			);
+			const address =
+				bakeDirectLut(this.kernel, this.memory, from, effects) ??
+				bakeCpuLook(this.kernel, this.memory, from, effects) ??
+				bakeLook(this.kernel, this.memory, from, (pixels) => this.runEffects(effects, pixels));
 			if (address === null) return null;
 			table = { address, used: 0 };
 			this.tables.set(id, table);
@@ -322,9 +705,10 @@ export class PlanarCompositor {
 		all.delete(oldest);
 	}
 
-	/** Colour effects on the picture so far. False when they need the canvas. */
-	grade(look: Look): boolean {
-		return this.colour(this.target, this.whole, look, PICTURE_COLOURS);
+	/** Colour effects on the picture so far (or one region of it). False when they need the canvas. */
+	grade(look: Look, clip: Region = this.whole): boolean {
+		const region = clip === this.whole ? this.whole : intersectRegion(this.whole, clip);
+		return !region || this.colour(this.target, region, look, PICTURE_COLOURS);
 	}
 
 	/**
@@ -380,15 +764,17 @@ export class PlanarCompositor {
 		return source;
 	}
 
-	/** Draw loaded pixels. False when their shape or effects need the canvas. */
-	drawPixels(slot: string, placement: PlanarPlacement): boolean {
+	/** Draw loaded pixels, optionally clipped to `clip`. False when they need the canvas. */
+	drawPixels(slot: string, placement: PlanarPlacement, clip: Region = this.whole): boolean {
 		const source = this.sources.get(slot);
 		// What is loaded stays for the next frame, so effects before a blur cannot go into it.
 		if (!source || placement.first) return false;
 		const { width, height } = source.planes;
 		if (!canResample(width, height, source.cell, placement.media, placement.blur)) return false;
 		const shown = this.shown(placement);
-		return !shown || this.drawPlanes(source, placement.media, shown, placement, slot);
+		if (!shown) return true;
+		const sub = clip === this.whole ? shown.region : intersectRegion(shown.region, clip);
+		return !sub || this.drawPlanes(source, placement.media, shown, placement, slot, null, sub);
 	}
 
 	/** Null when it shows nothing. */
@@ -430,20 +816,193 @@ export class PlanarCompositor {
 		source: Source,
 		media: PixelRect,
 		{ edges, region, cut, alpha }: Shown,
-		{ box, radius, blur, look }: PlanarPlacement,
-		slot: string
+		{ box, radius, blur, look, stabilization }: PlanarPlacement,
+		slot: string,
+		occludedBand: VerticalBand | null = null,
+		sub: Region = region
 	): boolean {
 		const mask = cut ? this.mask(slot, edges, region, box, radius) : null;
 		const direct = !mask && alpha === 256;
+		const isWhole =
+			sub.left === region.left &&
+			sub.top === region.top &&
+			sub.right === region.right &&
+			sub.bottom === region.bottom;
+		if (isWhole && direct && occludedBand) {
+			const strips = subtractVerticalBand(region, occludedBand);
+			for (const strip of strips) {
+				const finish = startProfileSpan('Video compose', 'Resample');
+				this.resample(source, media, this.target, strip, blur);
+				finish?.();
+				if (!this.colour(this.target, strip, look, source.colours)) return false;
+			}
+			return true;
+		}
+		if (isWhole && mask && alpha === 256) {
+			const inner = opaqueInnerBand(edges, region, box, radius);
+			if (inner) {
+				const layer = (this.layer ??= takePlanes(this.memory, this.width, this.height));
+				if (inner.midTop > region.top) {
+					const topStrip = { ...region, bottom: inner.midTop };
+					const finish = startProfileSpan('Video compose', 'Resample');
+					this.resample(source, media, layer, topStrip, blur);
+					finish?.();
+					if (!this.colour(layer, topStrip, look, source.colours)) return false;
+					this.blendStrip(layer, this.target, topStrip, mask, region, alpha);
+				}
+				const midStrip = { ...region, top: inner.midTop, bottom: inner.midBottom };
+				const leftBorder =
+					inner.innerLeft > region.left
+						? {
+								left: region.left,
+								top: inner.midTop,
+								right: inner.innerLeft,
+								bottom: inner.midBottom
+							}
+						: null;
+				const rightBorder =
+					inner.innerRight < region.right
+						? {
+								left: inner.innerRight,
+								top: inner.midTop,
+								right: region.right,
+								bottom: inner.midBottom
+							}
+						: null;
+				if (leftBorder) this.copyRegion(this.target, layer, leftBorder);
+				if (rightBorder) this.copyRegion(this.target, layer, rightBorder);
+				const finishMid = startProfileSpan('Video compose', 'Resample');
+				this.resample(source, media, this.target, midStrip, blur);
+				finishMid?.();
+				if (!this.colour(this.target, midStrip, look, source.colours)) return false;
+				if (leftBorder) {
+					this.blendStrip(this.target, layer, leftBorder, mask, region, alpha);
+					this.copyRegion(layer, this.target, leftBorder);
+				}
+				if (rightBorder) {
+					this.blendStrip(this.target, layer, rightBorder, mask, region, alpha);
+					this.copyRegion(layer, this.target, rightBorder);
+				}
+				if (inner.midBottom < region.bottom) {
+					const bottomStrip = { ...region, top: inner.midBottom };
+					const finish = startProfileSpan('Video compose', 'Resample');
+					this.resample(source, media, layer, bottomStrip, blur);
+					finish?.();
+					if (!this.colour(layer, bottomStrip, look, source.colours)) return false;
+					this.blendStrip(layer, this.target, bottomStrip, mask, region, alpha);
+				}
+				return true;
+			}
+		}
 		const target = direct
 			? this.target
 			: (this.layer ??= takePlanes(this.memory, this.width, this.height));
 		const finish = startProfileSpan('Video compose', 'Resample');
-		this.resample(source, media, target, region, blur);
+		if (stabilization && Math.abs(stabilization.rotationDeg) >= 1e-5) {
+			this.resampleAffine(source, media, stabilization, target, sub);
+		} else {
+			this.resample(source, media, target, region, blur, sub);
+		}
 		finish?.();
-		if (!this.colour(target, region, look, source.colours)) return false;
-		if (!direct) this.blend(target, region, mask, alpha);
+		if (!this.colour(target, sub, look, source.colours)) return false;
+		if (!direct) this.blendStrip(target, this.target, sub, mask, region, alpha);
 		return true;
+	}
+
+	/** Choose even halvings for full-frame rotated stabilization or hide-area sources. */
+	private fullFramePart(
+		width: number,
+		height: number,
+		media: PixelRect,
+		stab?: StabilizationPose
+	): FramePart {
+		const effScale = stab ? Math.max(1, stab.scale) : 1;
+		const step = Math.min(
+			width / Math.max(1e-4, Math.abs(media.width) * effScale),
+			height / Math.max(1e-4, Math.abs(media.height) * effScale)
+		);
+		// Bilinear affine sampling aliases above ~1.45x shrink; halving keeps step near 1.
+		const limit = stab ? step / 0.72 : step + 1e-3;
+		let halvings = 0;
+		let unit = 4; // 2 << halvings, keeping 4:2:0 chroma dimensions even after halving
+		while (
+			2 ** (halvings + 1) <= limit &&
+			width >= 16 * (unit >> 1) &&
+			height >= 16 * (unit >> 1) &&
+			width % unit === 0 &&
+			height % unit === 0
+		) {
+			halvings++;
+			unit *= 2;
+		}
+		return { area: { x: 0, y: 0, width, height }, halvings };
+	}
+
+	/** WASM SIMD bilinear inverse-affine sampler for rotated stabilization frames in memory. */
+	private resampleAffine(
+		{ planes }: Source,
+		media: PixelRect,
+		stab: StabilizationPose,
+		target: Planes,
+		region: Region
+	): void {
+		const to = planesOf(target);
+		const cx = media.x + media.width * 0.5;
+		const cy = media.y + media.height * 0.5;
+		const signX = media.width >= 0 ? 1 : -1;
+		const signY = media.height >= 0 ? 1 : -1;
+		const mw = Math.max(1e-4, Math.abs(media.width));
+		const mh = Math.max(1e-4, Math.abs(media.height));
+		const invScale = 1 / Math.max(1e-4, stab.scale);
+		const rad = (stab.rotationDeg * Math.PI) / 180;
+		const cos = Math.cos(rad);
+		const sin = Math.sin(rad);
+		const shiftX = stab.tx * mw;
+		const shiftY = stab.ty * mh;
+		const FIXED = 65536;
+
+		for (const [index, [srcAddr, srcW, srcH]] of planesOf(planes).entries()) {
+			const shrink = index === 0 ? 1 : 2;
+			const [dstAddr, dstStride] = to[index]!;
+			const left = region.left / shrink;
+			const top = region.top / shrink;
+			const outW = (region.right - region.left) / shrink;
+			const outH = (region.bottom - region.top) / shrink;
+			if (outW <= 0 || outH <= 0) continue;
+
+			const qx0 = (left + 0.5) * shrink;
+			const qy0 = (top + 0.5) * shrink;
+			const rx0 = (qx0 - cx) * signX * invScale - shiftX;
+			const ry0 = (qy0 - cy) * signY * invScale - shiftY;
+			const lx0 = cos * rx0 + sin * ry0;
+			const ly0 = -sin * rx0 + cos * ry0;
+			const u0 = (lx0 / mw + 0.5) * srcW - 0.5;
+			const v0 = (ly0 / mh + 0.5) * srcH - 0.5;
+
+			const stepX = shrink * signX * invScale;
+			const stepY = shrink * signY * invScale;
+			const duDx = ((cos * stepX) / mw) * srcW;
+			const dvDx = ((-sin * stepX) / mh) * srcH;
+			const duDy = ((sin * stepY) / mw) * srcW;
+			const dvDy = ((cos * stepY) / mh) * srcH;
+
+			this.kernel.resampleAffine(
+				srcAddr,
+				srcW,
+				srcW,
+				srcH,
+				dstAddr + top * dstStride + left,
+				dstStride,
+				outW,
+				outH,
+				Math.round(u0 * FIXED),
+				Math.round(v0 * FIXED),
+				Math.round(duDx * FIXED),
+				Math.round(dvDx * FIXED),
+				Math.round(duDy * FIXED),
+				Math.round(dvDy * FIXED)
+			);
+		}
 	}
 
 	private cutsCorner(box: PixelRect, radius: number, region: Region): boolean {
@@ -462,13 +1021,20 @@ export class PlanarCompositor {
 		media: PixelRect,
 		target: Planes,
 		region: Region,
-		blur: Blur | null
+		blur: Blur | null,
+		sub: Region = region
 	): void {
 		const to = planesOf(target);
 		for (const [index, [address, width, height]] of planesOf(planes).entries()) {
 			const shrink = index === 0 ? 1 : 2;
 			const left = region.left / shrink;
 			const top = region.top / shrink;
+			const subLeft = sub.left / shrink;
+			const subTop = sub.top / shrink;
+			const dx = subLeft - left;
+			const dy = subTop - top;
+			const subW = (sub.right - sub.left) / shrink;
+			const subH = (sub.bottom - sub.top) / shrink;
 			const stepX = (width * shrink) / media.width;
 			const stepY = (height * shrink) / media.height;
 			const columns: AxisMapping = {
@@ -484,43 +1050,64 @@ export class PlanarCompositor {
 				count: (region.bottom - region.top) / shrink
 			};
 			const [plane, stride] = to[index]!;
-			const place = plane + top * stride + left;
+			const place = plane + subTop * stride + subLeft;
 			const firstColumn = Math.round(columns.origin);
 			const firstRow = Math.round(rows.origin);
-			if (
+			const identityX =
 				!blur &&
 				near(stepX, 1) &&
-				near(stepY, 1) &&
 				near(columns.origin, firstColumn) &&
-				near(rows.origin, firstRow) &&
 				// A step that is only close to 1 can be some pixels off at the far end.
 				Math.abs(stepX - 1) * columns.count < COPY_TOLERANCE &&
-				Math.abs(stepY - 1) * rows.count < COPY_TOLERANCE &&
 				firstColumn >= 0 &&
+				firstColumn + columns.count <= width;
+			const identityY =
+				!blur &&
+				near(stepY, 1) &&
+				near(rows.origin, firstRow) &&
+				Math.abs(stepY - 1) * rows.count < COPY_TOLERANCE &&
 				firstRow >= 0 &&
-				firstColumn + columns.count <= width &&
-				firstRow + rows.count <= height
-			) {
-				const from = address + firstRow * width + firstColumn;
-				this.kernel.copyPlane(from, width, place, stride, columns.count, rows.count);
+				firstRow + rows.count <= height;
+			if (identityX && identityY) {
+				const from = address + (firstRow + dy) * width + (firstColumn + dx);
+				this.kernel.copyPlane(from, width, place, stride, subW, subH);
 				continue;
 			}
 			const kind = blur ? { blur, cell: cell * shrink } : { soft: index > 0 };
-			const across = this.filter(columns, COLUMN_UNIT, kind);
 			const down = this.filter(rows, ROW_UNIT, kind);
+			if (identityX) {
+				this.kernel.resample(
+					address + firstColumn + dx,
+					width,
+					height,
+					place,
+					stride,
+					subW,
+					subH,
+					0,
+					0,
+					0,
+					down.starts + dy * 4,
+					down.weights + dy * down.taps * 2,
+					down.taps,
+					this.rows
+				);
+				continue;
+			}
+			const across = this.filter(columns, COLUMN_UNIT, kind);
 			this.kernel.resample(
 				address,
 				width,
 				height,
 				place,
 				stride,
-				columns.count,
-				rows.count,
-				across.starts,
-				across.weights,
+				subW,
+				subH,
+				across.starts + dx * 4,
+				across.weights + dx * across.taps * 2,
 				across.taps,
-				down.starts,
-				down.weights,
+				down.starts + dy * 4,
+				down.weights + dy * down.taps * 2,
 				down.taps,
 				this.rows
 			);
@@ -574,22 +1161,53 @@ export class PlanarCompositor {
 		return placed;
 	}
 
-	private blend(from: Planes, region: Region, mask: Mask | null, alpha: number): void {
-		const to = planesOf(this.target);
+	private blendStrip(
+		from: Planes,
+		into: Planes,
+		strip: Region,
+		mask: Mask | null,
+		maskRegion: Region,
+		alpha: number
+	): void {
+		const to = planesOf(into);
 		for (const [index, [address, stride]] of planesOf(from).entries()) {
 			const shrink = index === 0 ? 1 : 2;
-			const at = (region.top / shrink) * stride + region.left / shrink;
-			const width = (region.right - region.left) / shrink;
+			const at = (strip.top / shrink) * stride + strip.left / shrink;
+			const width = (strip.right - strip.left) / shrink;
+			const maskStride = (maskRegion.right - maskRegion.left) / shrink;
+			const maskBase = mask ? (index === 0 ? mask.luma : mask.chroma) : 0;
+			const maskAt = mask
+				? maskBase +
+					((strip.top - maskRegion.top) / shrink) * maskStride +
+					(strip.left - maskRegion.left) / shrink
+				: 0;
 			this.kernel.blendPlane(
 				address + at,
 				stride,
 				to[index]![0] + at,
 				stride,
-				mask ? (index === 0 ? mask.luma : mask.chroma) : 0,
+				maskAt,
+				maskStride,
 				width,
-				width,
-				(region.bottom - region.top) / shrink,
+				(strip.bottom - strip.top) / shrink,
 				alpha
+			);
+		}
+	}
+
+	private copyRegion(from: Planes, into: Planes, region: Region): void {
+		const to = planesOf(into);
+		for (const [index, [address, stride]] of planesOf(from).entries()) {
+			const shrink = index === 0 ? 1 : 2;
+			const at = (region.top / shrink) * stride + region.left / shrink;
+			const [dest, destStride] = to[index]!;
+			this.kernel.copyPlane(
+				address + at,
+				stride,
+				dest + at,
+				destStride,
+				(region.right - region.left) / shrink,
+				(region.bottom - region.top) / shrink
 			);
 		}
 	}
@@ -656,52 +1274,107 @@ export class PlanarCompositor {
 		return mask;
 	}
 
-	/** Lay a cover on top. */
-	cover(patch: PicturePatch): void {
+	/** Lay a cover on top, optionally clipped to `clip`. */
+	cover(patch: PicturePatch, clip: Region = this.whole): void {
 		const { x, y, width, height } = patch;
 		const held = this.patches.get(patch) ?? this.hold(patch);
 		held.used = true;
+		const patchRegion: Region = { left: x, top: y, right: x + width, bottom: y + height };
+		const sub = clip === this.whole ? patchRegion : intersectRegion(patchRegion, clip);
+		if (!sub) return;
+		const dx = sub.left - x;
+		const dy = sub.top - y;
+		const subW = sub.right - sub.left;
+		const subH = sub.bottom - sub.top;
 		const { address, opaque } = held;
 		const { kernel } = this;
 		if (opaque) {
-			for (const [index, [from, across, down]] of planesOf({ address, width, height }).entries()) {
+			for (const [index, [from, across]] of planesOf({ address, width, height }).entries()) {
 				const shrink = index === 0 ? 1 : 2;
 				const [to, stride] = planesOf(this.target)[index]!;
-				const place = to + (y / shrink) * stride + x / shrink;
-				kernel.copyPlane(from, across, place, stride, across, down);
+				const srcAt = from + (dy / shrink) * across + dx / shrink;
+				const place = to + (sub.top / shrink) * stride + sub.left / shrink;
+				kernel.copyPlane(srcAt, across, place, stride, subW / shrink, subH / shrink);
 			}
 			return;
 		}
 		const size = width * height;
 		const [luma, u, v] = planesOf(this.target);
-		kernel.coverPlane(
-			address,
-			address + size * 3,
-			luma[0] + y * luma[1] + x,
-			luma[1],
+		kernel.coverPlaneStrided(
+			address + (dy * width + dx) * 2,
+			address + size * 3 + dy * width + dx,
 			width,
-			height
+			luma[0] + sub.top * luma[1] + sub.left,
+			luma[1],
+			subW,
+			subH
 		);
-		const at = (y / 2) * u[1] + x / 2;
-		const alphas = address + size * 4;
-		kernel.coverPlane(address + size * 2, alphas, u[0] + at, u[1], width / 2, height / 2);
-		kernel.coverPlane(address + size * 2.5, alphas, v[0] + at, v[1], width / 2, height / 2);
+		const cw = width / 2;
+		const cdx = dx / 2;
+		const cdy = dy / 2;
+		const cSubW = subW / 2;
+		const cSubH = subH / 2;
+		const cValOff = (cdy * cw + cdx) * 2;
+		const cAlphaOff = cdy * cw + cdx;
+		const at = (sub.top / 2) * u[1] + sub.left / 2;
+		const alphas = address + size * 4 + cAlphaOff;
+		kernel.coverPlaneStrided(
+			address + size * 2 + cValOff,
+			alphas,
+			cw,
+			u[0] + at,
+			u[1],
+			cSubW,
+			cSubH
+		);
+		kernel.coverPlaneStrided(
+			address + size * 2.5 + cValOff,
+			alphas,
+			cw,
+			v[0] + at,
+			v[1],
+			cSubW,
+			cSubH
+		);
 	}
 
 	private hold(patch: PicturePatch): HeldPatch {
 		const { luma, lumaAlpha, u, v, chromaAlpha } = patch;
-		const opaque = [lumaAlpha, chromaAlpha].every((alphas) => alphas.every((a) => a === 255));
-		const values = [luma, u, v];
-		const parts = opaque
-			? values.map((plane) => Uint8Array.from(plane, (value) => (value + 128) >> 8))
-			: [...values, lumaAlpha, chromaAlpha];
+		let opaque = true;
+		for (let i = 0; i < lumaAlpha.length; i++) {
+			if (lumaAlpha[i] !== 255) {
+				opaque = false;
+				break;
+			}
+		}
+		if (opaque) {
+			for (let i = 0; i < chromaAlpha.length; i++) {
+				if (chromaAlpha[i] !== 255) {
+					opaque = false;
+					break;
+				}
+			}
+		}
+		if (opaque) {
+			const total = luma.length + u.length + v.length;
+			const address = this.memory.take(total);
+			const bytes = this.memory.bytes;
+			let at = address;
+			for (const plane of [luma, u, v]) {
+				for (let i = 0; i < plane.length; i++) bytes[at++] = (plane[i]! + 128) >> 8;
+			}
+			const held = { address, opaque: true, used: true };
+			this.patches.set(patch, held);
+			return held;
+		}
+		const parts = [luma, u, v, lumaAlpha, chromaAlpha];
 		const address = this.memory.take(parts.reduce((sum, part) => sum + part.byteLength, 0));
 		let at = address;
 		for (const { buffer, byteOffset, byteLength } of parts) {
 			this.memory.bytes.set(new Uint8Array(buffer, byteOffset, byteLength), at);
 			at += byteLength;
 		}
-		const held = { address, opaque, used: true };
+		const held = { address, opaque: false, used: true };
 		this.patches.set(patch, held);
 		return held;
 	}
@@ -727,6 +1400,17 @@ export class PlanarCompositor {
 	 * middle, and black goes where that leaves nothing.
 	 */
 	dissolve(scale: number, otherScale: number, otherAlpha: number): void {
+		if (scale === 1 && otherScale === 1) {
+			this.blendStrip(
+				this.spare!,
+				this.target,
+				this.whole,
+				null,
+				this.whole,
+				Math.round(otherAlpha * 256)
+			);
+			return;
+		}
 		const scaled = (planes: Planes, into: Planes, by: number): void => {
 			const { width, height } = this;
 			const media = {
@@ -749,7 +1433,7 @@ export class PlanarCompositor {
 		scaled(this.spare!, first, otherScale);
 		this.target = result;
 		this.result = first;
-		this.blend(first, this.whole, null, Math.round(otherAlpha * 256));
+		this.blendStrip(first, this.target, this.whole, null, this.whole, Math.round(otherAlpha * 256));
 	}
 
 	/** The finished picture. Valid until the next call. */

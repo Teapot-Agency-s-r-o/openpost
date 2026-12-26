@@ -10,15 +10,15 @@ Animate with one-click motion presets, custom keyframes, twelve easing curves an
 
 Select any text clip and open the inspector's **Animate** tab. **Text motion** sits right at the top with three slots: **In**, **Out**, and **Loop**.
 
-1. Open **In**, **Out**, or **Loop** and choose a preset (such as **Typewriter**, **Fade up**, **Pop**, **Rise**, **Cascade**, or **Slide mask**).
-2. Adjust **Duration**, **Offset**, **Stagger**, and **Intensity**, and choose whether the motion steps by **Character**, **Word**, **Line**, or **Whole clip** in **Forward**, **Backward**, **Center**, or **Random** order.
+1. Open **In**, **Out**, or **Loop** and choose a preset (such as **Typewriter**, **Fade up**, **Pop**, **Rise**, **Cascade**, or **Slide mask**). It plays once so you can see it.
+2. Adjust **Duration**, **Offset**, **Stagger**, and **Intensity**, pick the **Easing**, and choose whether the motion steps by **Character**, **Word**, **Line**, or **Whole clip** in **Forward**, **Backward**, **Center**, or **Random** order.
 3. Click an applied pill at the top of **Text motion** to jump the playhead straight to that animation band.
 
 ## Apply clip motion presets
 
 For video, images, shapes, or whole text boxes, open **Motion presets** in the **Animate** tab and pick an **Entrance**, **Exit**, or **Emphasis** tile (such as **Slide right**, **Pop in**, **Zoom in**, **Pulse**, or **Shake**).
 
-- Choose **Replace** to swap existing motion or **Add** to stack motion layers.
+- Choose **Replace** to swap existing motion or **Add** to stack motion layers. Neither changes **Text motion**: a title that has both plays them together.
 - Open **Options** to scale duration, intensity, or stagger across multi-selected clips.
 - Applied animations list at the top of the tab, where you can jump to their first frame, tweak easing, toggle layers, or remove them.
 - Save a custom keyframe animation under **Saved animations** to reuse it on any clip in the project.
@@ -66,10 +66,10 @@ To link several layers to one motion path inside a sequence, right-click an empt
 
 ### Template fields
 
-Make a nested scene reusable across a video so each copy carries its own text or colors:
+Make a nested scene reusable across a video so each copy carries its own text, colors or images:
 
-1. Inside the nested sequence, select a text or shape layer, open its inspector header menu (**…**), and choose **Template field**.
-2. Expose the properties you want to vary (text lines, text color, fill color, or stroke color).
+1. Inside the nested sequence, select a text, shape or image layer, open its inspector header menu (**…**), and choose **Template field**.
+2. Expose the properties you want to vary (text lines, text color, fill color, stroke color, or image).
 3. Return to the main sequence, copy and paste the nested clip wherever you need it, and select one copy. Its **Template fields** appear in the inspector.
 4. Edit a field to override it for that copy only. An accent dot marks changed fields; reset one field or choose **Reset all overrides** to return to the scene's defaults.
 

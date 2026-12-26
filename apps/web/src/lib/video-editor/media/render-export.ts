@@ -17,9 +17,6 @@ import {
 	EncodedPacket,
 	EncodedVideoPacketSource,
 	NullTarget,
-	VideoSampleSink,
-	canEncodeVideo,
-	getFirstEncodableVideoCodec,
 	Input,
 	type InputVideoTrack,
 	MkvOutputFormat,
@@ -45,8 +42,10 @@ import {
 } from '../timeline/animated-properties';
 import { scaleItemForCanvas } from './render-geometry';
 import { hasVariableSpeed } from '../timeline/source-time-map';
-import { demoFrame } from '../demo/demo-frame.ts';
+import { demoFrame, frameOf } from '../demo/demo-frame.ts';
+import { evaluateMotionFrame, motionFrameOf } from '../motion/frame-state';
 import { ItemRasterizer } from './item-rasterizer';
+import { ActiveItemsIndex } from './active-items-index';
 import { animatedFrameIndexForItem, isAnimatedImageMedia } from './animated-image-plan';
 import { animatedImageCache } from './animated-image-client';
 import type { AnimatedImageLease } from './animated-image-client';
@@ -56,6 +55,7 @@ import {
 	type StackLayerSource,
 	type StackTransitionParticipant
 } from './canvas-stack-compositor';
+import { GpuCanvasRing } from './gpu-canvas-ring';
 import { visualClipFadeOpacityAtFrame } from './clip-fades';
 import {
 	collectAdjustmentLayers,
@@ -66,6 +66,7 @@ import {
 import { exportCaptionFile } from '../transcript/caption-files';
 import {
 	frameToSourceSeconds,
+	unboundedSourceSeconds,
 	SAME_TIME,
 	applyMixEntryGain,
 	isVisibleAtFrame,
@@ -81,7 +82,8 @@ import {
 	type TransitionBlend
 } from './render-plan';
 import { shapeMasksForTrack } from '../shapes/masks';
-import { LottieFrameProvider, mapTimelineFrameToLottieFrame } from '../lottie/frame-provider';
+import { mapTimelineFrameToLottieFrame } from '../lottie/frame-map';
+import type { LottieFrameProvider } from '../lottie/frame-provider';
 import {
 	lottieRenderSignature,
 	resolveLottieRenderSpec,
@@ -102,21 +104,30 @@ import { mixDurationSeconds } from '../audio/bounded-audio-mixer';
 import { RenderDisposalGate } from './render-disposal';
 import {
 	encodesFromMemory,
+	projectCanBypassCanvas,
+	untouchedVideoFrame,
 	VideoPictureComposer,
+	type IncrementalComposeOptions,
+	type IncrementalPicture,
 	type PictureLayer,
 	type PictureLayerSource,
 	type PictureStep
 } from './video-picture-composer';
 import { hidesPicture } from './planar-placement';
+import { solidRectangleShapeColour } from './planar-fast-paths';
 import { ResilientVideoFrameDecoder } from './render-video-decoder';
+import { createBoundedVideoSampleSink } from './direct-video-decoder';
 import { isAbortError } from '@openpost/editor-shared/abort';
 import { loadTextFonts } from '../typography/text-fonts.svelte';
 import { planarByteLength, VIDEO_COLOR_SPACE, type PicturePatch } from './planar-picture';
 import { createJoinState, StreamJoiner } from '../export/avc/stream-joiner';
 import { blockSource } from './block-source';
+import { prepareDamageJob, type DamageJob } from './damage-job';
+import type { DamageSegmentEncoder, FrameStepKey } from './damage-segment';
 import { ENCODER_INPUT, joinedDecoderConfig, prepareSplices } from './splice-job';
 import type { SegmentSplicer } from './splice-segment';
 import type { SpliceStretch } from '../export/splice-plan';
+import { deepEqualValues, sameResolvedItem, type DamageMode } from '../export/static-plan';
 import {
 	KEY_FRAME_SECONDS,
 	SPLICE_FAILED,
@@ -126,6 +137,23 @@ import {
 	type VideoSegmentJob,
 	type VideoSegmentSettings
 } from './render-segments';
+import {
+	describeDirectEncoder,
+	DirectPacketEncoder,
+	resolveSegmentEncoder,
+	type DirectFrameKind
+} from './direct-video-encoder';
+import { emptySegmentTimingStats } from './export-timing-report';
+import {
+	applyExecutionPlanToSettings,
+	chooseExportExecutionPlan,
+	getCachedHardwareCapabilities,
+	inferCompositionBeforeProbe,
+	inspectProjectEffects,
+	markHardwareEncoderFailed,
+	resolveSupportedEncoderConfig,
+	seedProvisionalHardwareFromDescribe
+} from './hardware-export-probe';
 
 export interface RenderExportProgress {
 	phase: 'preparing' | 'mixing' | 'rendering' | 'encoding' | 'finalizing' | 'uploading';
@@ -149,12 +177,21 @@ export interface RenderExportOptions {
 	encodeSegments?: VideoSegmentEncoder;
 	/** Set to false to encode every frame, also those that could keep the source's pictures. */
 	copyPictures?: boolean;
+	/** Set to false to bypass the render-ahead OPFS piece store (e.g. for reference comparisons). */
+	usePieceStore?: boolean;
+	/** Workspace id scoping the render-ahead piece store (empty/undefined means local folder project). */
+	storageWorkspaceId?: string;
 	/** Mixes and encodes the sound elsewhere. Without it this thread does. */
 	encodeAudio?: AudioEncoder;
 	/** Write into this project's exports folder instead of a temporary file. */
 	projectId?: string;
+	/** Sequence id and authored revision recorded in the export receipt time map. */
+	sequenceId?: string;
+	revision?: string;
 	signal?: AbortSignal;
 	onProgress?: (progress: RenderExportProgress) => void;
+	/** Optional callback invoked with container finalize duration in milliseconds. */
+	onFinalizeTiming?: (finalizeMs: number) => void;
 }
 
 export interface AudioExportOptions {
@@ -165,8 +202,12 @@ export interface AudioExportOptions {
 	encodeAudio?: AudioEncoder;
 	/** Write into this project's exports folder instead of a temporary file. */
 	projectId?: string;
+	sequenceId?: string;
+	revision?: string;
 	signal?: AbortSignal;
 	onProgress?: (progress: RenderExportProgress) => void;
+	/** Optional callback invoked with container finalize duration in milliseconds. */
+	onFinalizeTiming?: (finalizeMs: number) => void;
 }
 
 const MIX_AUDIO_BITRATE = 192_000;
@@ -203,12 +244,91 @@ export interface TimelineFrameRenderOptions {
 	backgroundColor?: string | null;
 	/** Nothing reads the canvas's transparency, which makes every copy of it cheaper. */
 	opaque?: boolean;
+	/** Number of rotating GPU canvas buffers for async hardware encoding. */
+	gpuRingSlots?: number;
+	/** Preferred WebCodecs decoder acceleration mode. */
+	decoderHardwareAcceleration?: HardwareAcceleration;
+	/** Return native full-size decoded VideoFrames directly on the GPU export path. */
+	directGpuFrame?: boolean;
 }
+
+const MAX_GPU_RASTER_CACHE = 16;
 
 /** The layer with a frame the canvas can draw. */
 async function drawable(layer: PictureLayer): Promise<PictureLayer> {
 	const source = layer.source?.drawable;
 	return source ? { ...layer, source: await source() } : layer;
+}
+
+/** Build a frame-equality snapshot from resolved steps, or null when the frame cannot repeat. */
+function frameStepKey(
+	steps: readonly PictureStep[],
+	background: string | null,
+	outputEffects: TimelineItem['effects']
+): FrameStepKey | null {
+	const layers: FrameStepKey['layers'] = [];
+	for (const step of steps) {
+		if ('transition' in step) return null;
+		const { item, source, alpha, masks } = step;
+		if (item.type === 'composition' || item.type === 'lottie') return null;
+		if (
+			item.type === 'background' &&
+			item.background?.kind !== 'mesh-gradient' &&
+			item.background?.kind !== 'pattern'
+		) {
+			return null;
+		}
+		layers.push({
+			id: item.id,
+			source: source?.source ?? null,
+			revision: source?.revision,
+			alpha,
+			item,
+			demoFrame: frameOf(item),
+			motionFrame: motionFrameOf(item),
+			turns: source?.turns,
+			solidColor: source?.solidColor,
+			width: source?.width,
+			height: source?.height,
+			masks
+		});
+	}
+	return {
+		background,
+		outputEffects: outputEffects?.length ? outputEffects : undefined,
+		layers
+	};
+}
+
+function sameFrameStepKey(a: FrameStepKey, b: FrameStepKey): boolean {
+	if (
+		a.background !== b.background ||
+		a.layers.length !== b.layers.length ||
+		!deepEqualValues(a.outputEffects, b.outputEffects)
+	) {
+		return false;
+	}
+	for (let i = 0; i < a.layers.length; i++) {
+		const la = a.layers[i]!;
+		const lb = b.layers[i]!;
+		if (
+			la.id !== lb.id ||
+			la.source !== lb.source ||
+			la.revision !== lb.revision ||
+			la.alpha !== lb.alpha ||
+			la.turns !== lb.turns ||
+			la.solidColor !== lb.solidColor ||
+			la.width !== lb.width ||
+			la.height !== lb.height ||
+			!sameResolvedItem(la.item, lb.item) ||
+			!deepEqualValues(la.demoFrame, lb.demoFrame) ||
+			!deepEqualValues(la.motionFrame, lb.motionFrame) ||
+			!deepEqualValues(la.masks, lb.masks)
+		) {
+			return false;
+		}
+	}
+	return true;
 }
 
 /** Shared full-resolution compositor used by export and still-frame capture. */
@@ -220,6 +340,7 @@ export class TimelineFrameRenderer {
 	private readonly backgroundColor: string | null;
 	private readonly fps: number;
 	private readonly orderedItems: TimelineItem[];
+	private readonly activeIndex: ActiveItemsIndex;
 	private readonly transitions: PreparedTransition[];
 	private readonly itemsById: Map<string, TimelineItem>;
 	private readonly motionContext: AnimatedItemMotionContext;
@@ -238,9 +359,24 @@ export class TimelineFrameRenderer {
 	/** Pictures of nested sequences in the current frame. */
 	private nestedPictures: VideoFrame[] = [];
 	private readonly activeNestedRenderers = new Set<string>();
-	private readonly lottieProvider = new LottieFrameProvider();
+	private lottieProvider: LottieFrameProvider | null = null;
+	private lottieProviderPromise: Promise<LottieFrameProvider> | null = null;
 	private readonly lottieBlobs = new Map<string, Blob>();
 	private readonly lottieSpecs = new Map<string, Promise<LottieRenderSpec>>();
+	private readonly gpuRasters = new Map<
+		string,
+		{
+			source: CanvasImageSource & TexImageSource;
+			revision: number | undefined;
+			canvas: OffscreenCanvas;
+			width: number;
+			height: number;
+			referenceSize: { width: number; height: number };
+		}
+	>();
+	private readonly gpuRing: GpuCanvasRing | null;
+	private readonly decoderHardwareAcceleration: HardwareAcceleration;
+	private readonly directGpuFrame: boolean;
 	private readonly disposal = new RenderDisposalGate(() => this.disposeResources());
 	private pictureComposer: VideoPictureComposer | null = null;
 	private renderTail: Promise<void> = Promise.resolve();
@@ -269,6 +405,12 @@ export class TimelineFrameRenderer {
 				: new OffscreenCanvas(this.width, this.height);
 		// The first request for a context settles its attributes.
 		if (options.opaque) this.canvas.getContext('2d', { alpha: false });
+		this.gpuRing =
+			options.gpuRingSlots && options.gpuRingSlots > 1 && this.compositionCanvas === this.canvas
+				? new GpuCanvasRing(outputWidth, outputHeight, options.gpuRingSlots, options.opaque ?? true)
+				: null;
+		this.decoderHardwareAcceleration = options.decoderHardwareAcceleration ?? 'no-preference';
+		this.directGpuFrame = options.directGpuFrame === true;
 		this.backgroundColor =
 			options.backgroundColor !== undefined
 				? options.backgroundColor
@@ -299,6 +441,7 @@ export class TimelineFrameRenderer {
 				(this.burnSubtitles && item.type === 'subtitle')
 		);
 		this.itemsById = new Map(this.orderedItems.map((item) => [item.id, item]));
+		this.activeIndex = new ActiveItemsIndex(this.orderedItems);
 		this.transitions = prepareTransitionBlends(project.timeline?.transitions ?? [], this.itemsById);
 		this.decoding = this.planDecoding();
 	}
@@ -344,13 +487,18 @@ export class TimelineFrameRenderer {
 		if (!videoTrack) return null;
 		const existing = this.decoders.get(key);
 		if (existing) return existing;
+		const sourceColorSpace = await videoTrack.getColorSpace().catch(() => null);
 		const decoder = new ResilientVideoFrameDecoder(
-			(hardwareAcceleration) => new VideoSampleSink(videoTrack, { hardwareAcceleration }),
+			(hardwareAcceleration) => createBoundedVideoSampleSink(videoTrack, { hardwareAcceleration }),
 			{
 				width: this.width,
 				height: this.height,
 				preserveSource: item.demo?.role === 'screen',
-				reverse: item.isReversed
+				reverse: item.isReversed,
+				hardwareAcceleration: this.decoderHardwareAcceleration,
+				directGpuFrame: this.directGpuFrame,
+				sourceColorSpace,
+				sourceCodec: videoTrack.codec ?? mediaPool.get(mediaId)?.codec ?? null
 			}
 		);
 		this.decoders.set(key, decoder);
@@ -390,7 +538,7 @@ export class TimelineFrameRenderer {
 	private decoderKey(item: TimelineItem): string {
 		if (item.isReversed || hasVariableSpeed(item)) return item.id;
 		// Constant speed: one time and the speed say all.
-		const start = frameToSourceSeconds(item, 0, this.fps);
+		const start = unboundedSourceSeconds(item, 0, this.fps);
 		return JSON.stringify([
 			item.mediaId,
 			item.videoStreamIndex,
@@ -500,16 +648,100 @@ export class TimelineFrameRenderer {
 			resolvedItem.type === 'text' ||
 			resolvedItem.type === 'shape'
 		) {
-			const source = this.itemRasterizer.render(resolvedItem, frame);
-			return source
-				? {
-						...source,
+			if (asDecoded && resolvedItem.type === 'shape') {
+				const solidColor = solidRectangleShapeColour(resolvedItem);
+				if (solidColor) {
+					const width = Math.max(1, Math.round(resolvedItem.transform?.width ?? this.width));
+					const height = Math.max(1, Math.round(resolvedItem.transform?.height ?? this.height));
+					return {
+						source: this.canvas,
+						width,
+						height,
+						opaque: true,
+						solidColor,
 						referenceSize: {
-							width: (source.width * this.project.metadata.width) / this.width,
-							height: (source.height * this.project.metadata.height) / this.height
+							width: (width * this.project.metadata.width) / this.width,
+							height: (height * this.project.metadata.height) / this.height
+						},
+						drawable: () => {
+							const raster = this.itemRasterizer.render(resolvedItem, frame);
+							return Promise.resolve(
+								raster
+									? {
+											...raster,
+											referenceSize: {
+												width: (raster.width * this.project.metadata.width) / this.width,
+												height: (raster.height * this.project.metadata.height) / this.height
+											}
+										}
+									: null
+							);
+						}
+					};
+				}
+			}
+			const source = this.itemRasterizer.render(resolvedItem, frame);
+			if (!source) return null;
+			const referenceSize = {
+				width: (source.width * this.project.metadata.width) / this.width,
+				height: (source.height * this.project.metadata.height) / this.height
+			};
+			// In GPU export mode, cache unchanged text/subtitle/shape rasters on a GPU-backed
+			// OffscreenCanvas so they upload once across repeated frames.
+			if (!asDecoded && this.gpuRing && source.width > 0 && source.height > 0) {
+				const cached = this.gpuRasters.get(resolvedItem.id);
+				if (
+					cached &&
+					cached.source === source.source &&
+					cached.revision === source.revision &&
+					cached.width === source.width &&
+					cached.height === source.height
+				) {
+					return {
+						source: cached.canvas,
+						width: cached.width,
+						height: cached.height,
+						referenceSize: cached.referenceSize
+					};
+				}
+				const canvas = cached?.canvas ?? new OffscreenCanvas(source.width, source.height);
+				if (canvas.width !== source.width) canvas.width = source.width;
+				if (canvas.height !== source.height) canvas.height = source.height;
+				const ctx = canvas.getContext('2d');
+				if (ctx) {
+					ctx.clearRect(0, 0, source.width, source.height);
+					ctx.drawImage(source.source, 0, 0);
+					if (!cached && this.gpuRasters.size >= MAX_GPU_RASTER_CACHE) {
+						const oldestKey = this.gpuRasters.keys().next().value;
+						if (oldestKey !== undefined) {
+							const oldest = this.gpuRasters.get(oldestKey);
+							if (oldest) {
+								oldest.canvas.width = 0;
+								oldest.canvas.height = 0;
+							}
+							this.gpuRasters.delete(oldestKey);
 						}
 					}
-				: null;
+					this.gpuRasters.set(resolvedItem.id, {
+						source: source.source,
+						revision: source.revision,
+						canvas,
+						width: source.width,
+						height: source.height,
+						referenceSize
+					});
+					return {
+						source: canvas,
+						width: source.width,
+						height: source.height,
+						referenceSize
+					};
+				}
+			}
+			return {
+				...source,
+				referenceSize
+			};
 		}
 		if (resolvedItem.type === 'composition' && resolvedItem.compositionId) {
 			if (this.ancestry.has(resolvedItem.compositionId)) return null;
@@ -564,7 +796,12 @@ export class TimelineFrameRenderer {
 			if (asDecoded && width % 2 === 0 && height % 2 === 0 && renderer.backgroundColor !== null) {
 				const picture = await renderer.renderActiveFrame(nestedFrame, renderer.composer());
 				if (picture) this.nestedPictures.push(picture);
-				return { source: picture ?? renderer.canvas, width, height, opaque: picture !== null };
+				return {
+					source: picture ?? renderer.canvas,
+					width,
+					height,
+					opaque: picture !== null
+				};
 			}
 			const source = await renderer.render(nestedFrame);
 			return { source, width, height };
@@ -594,7 +831,22 @@ export class TimelineFrameRenderer {
 				segmentStart: originalItem.lottieSegmentStart,
 				segmentEnd: originalItem.lottieSegmentEnd
 			});
-			const source = await this.lottieProvider.source(
+			if (!this.lottieProvider) {
+				if (!this.lottieProviderPromise) {
+					this.lottieProviderPromise = import('../lottie/frame-provider')
+						.then(({ LottieFrameProvider }) => {
+							const provider = new LottieFrameProvider();
+							this.lottieProvider = provider;
+							return provider;
+						})
+						.catch((error) => {
+							this.lottieProviderPromise = null;
+							throw error;
+						});
+				}
+				await this.lottieProviderPromise;
+			}
+			const source = await this.lottieProvider!.source(
 				originalItem.id,
 				blob,
 				width,
@@ -640,11 +892,19 @@ export class TimelineFrameRenderer {
 			const media = mediaPool.get(resolvedItem.mediaId);
 			if (!media) return null;
 			// Transition branches can request the same image concurrently.
-			pendingBitmap = resolveMediaBlob(media).then((blob) => createImageBitmap(blob));
+			pendingBitmap = resolveMediaBlob(media).then((blob) =>
+				createImageBitmap(blob, { imageOrientation: 'from-image' })
+			);
 			this.imageCache.set(resolvedItem.mediaId, pendingBitmap);
 		}
 		const bitmap = await pendingBitmap;
-		return { source: bitmap, width: bitmap.width, height: bitmap.height };
+		const mimeType = mediaPool.get(resolvedItem.mediaId)?.mimeType;
+		return {
+			source: bitmap,
+			width: bitmap.width,
+			height: bitmap.height,
+			opaque: mimeType === 'image/jpeg' ? true : undefined
+		};
 	}
 
 	render(frame: number): Promise<OffscreenCanvas> {
@@ -675,19 +935,240 @@ export class TimelineFrameRenderer {
 	 * Ask for one at a time, and close it.
 	 */
 	async renderPicture(frame: number): Promise<VideoFrame> {
-		const composer = this.composer();
-		const picture = await this.renderActiveFrame(frame, composer);
-		return picture ?? composer.fromCanvas(this.canvas);
+		return (await this.renderPictureWithKind(frame)).frame;
 	}
 
+	/** Reset incremental damage state (called at the start of each damage-tracked segment). */
+	resetIncremental(): void {
+		this.pictureComposer?.resetIncremental();
+	}
+
+	/** 1 KB luma grid fingerprint of the last `renderPicture()` frame for fast probe bailout. */
+	probeFingerprint(): Uint8Array | 'untouched' | null {
+		return this.pictureComposer?.probeFingerprint() ?? null;
+	}
+
+	/**
+	 * Compose one frame incrementally into planar memory, returning changed macroblock hints or
+	 * null when this frame requires the canvas.
+	 */
+	renderIncremental(
+		frame: number,
+		options?: IncrementalComposeOptions
+	): Promise<IncrementalPicture | null> {
+		if (this.compositionCanvas !== this.canvas) return Promise.resolve(null);
+		const composer = this.composer();
+		return this.withFrameSources('Incremental', async (animatedFrames) => {
+			this.activeDecoders.clear();
+			this.activeNestedRenderers.clear();
+			const outputEffects = sequenceColorGradeEffectsAtFrame(this.adjustmentLayers, frame);
+			const steps = await this.resolveSteps(frame, animatedFrames, true);
+			const result = await composer.composeIncremental(
+				steps,
+				frame,
+				this.backgroundColor,
+				outputEffects,
+				options
+			);
+			this.itemRasterizer.release();
+			this.releaseInactiveSources();
+			return result;
+		});
+	}
+
+	/** Render one unique static frame to tight I420 planes (planar fast path or canvas fallback). */
+	async renderStaticPlanes(frame: number): Promise<Uint8Array<ArrayBuffer>> {
+		const composer = this.composer();
+		const incremental = await this.renderIncremental(frame);
+		if (incremental) return incremental.planes;
+		await this.renderActiveFrame(frame);
+		return composer.fromCanvasPlanes(this.canvas);
+	}
+
+	/**
+	 * Check whether `frame` has identical resolved steps to `prevKey` (same decoded VideoFrame /
+	 * ImageBitmap references and layer properties). When identical, skips composing entirely.
+	 */
+	renderIfChanged(
+		frame: number,
+		prevKey: FrameStepKey | null,
+		fromMemory: boolean
+	): Promise<
+		| { repeated: true; key: FrameStepKey }
+		| { repeated: false; key: FrameStepKey | null; picture: VideoFrame | OffscreenCanvas }
+	> {
+		const composer = fromMemory ? this.composer() : undefined;
+		return this.withFrameSources('RepeatCheck', async (animatedFrames) => {
+			this.activeDecoders.clear();
+			this.activeNestedRenderers.clear();
+			const outputEffects = sequenceColorGradeEffectsAtFrame(this.adjustmentLayers, frame);
+			const inMemory = composer !== undefined && this.compositionCanvas === this.canvas;
+			const steps = await this.resolveSteps(frame, animatedFrames, inMemory);
+			const key = frameStepKey(steps, this.backgroundColor, outputEffects);
+			if (key && prevKey && sameFrameStepKey(key, prevKey)) {
+				this.itemRasterizer.release();
+				this.releaseInactiveSources();
+				return { repeated: true, key };
+			}
+			if (inMemory) {
+				const picture = await composer.compose(steps, frame, this.backgroundColor, outputEffects);
+				if (picture) {
+					this.itemRasterizer.release();
+					this.releaseInactiveSources();
+					return { repeated: false, key, picture };
+				}
+			}
+			if (!fromMemory && this.gpuRing) {
+				const slot = this.gpuRing.next();
+				const stack = this.stack();
+				stack.setTargetCanvas(slot.canvas, slot.context);
+				await this.paintStepsToStack(stack, steps, outputEffects, frame);
+				this.releaseInactiveSources();
+				return { repeated: false, key, picture: slot.canvas };
+			}
+			await this.drawStepsToCanvas(steps, frame, outputEffects);
+			this.itemRasterizer.release();
+			this.releaseInactiveSources();
+			return {
+				repeated: false,
+				key,
+				picture: fromMemory ? this.composer().fromCanvas(this.canvas) : this.canvas
+			};
+		});
+	}
+
+	/** Like `renderPicture`, also reporting whether the frame bypassed composition untouched. */
+	async renderPictureWithKind(
+		frame: number
+	): Promise<{ frame: VideoFrame; kind: 'passthrough' | 'memory' }> {
+		const composer = this.composer();
+		const picture = await this.renderActiveFrame(frame, composer);
+		if (picture) {
+			return {
+				frame: picture,
+				kind: composer.lastComposeWasPassthrough ? 'passthrough' : 'memory'
+			};
+		}
+		return { frame: composer.fromCanvas(this.canvas), kind: 'memory' };
+	}
+
+	/**
+	 * Direct decoded-frame passthrough for pure full-frame video exports on hardware encoders.
+	 * Passes matching decoded `VideoFrame`s straight through without drawing to the canvas, and
+	 * falls back to `VIDEO_COLOR_SPACE` if an individual frame cannot pass through directly so
+	 * every segment keeps identical stream headers.
+	 */
+	async renderDirectVideoFrame(
+		frame: number
+	): Promise<{ frame: VideoFrame; kind: 'passthrough' | 'memory' }> {
+		const direct = await this.withFrameSources('Frame', async (animatedFrames) => {
+			this.activeDecoders.clear();
+			this.activeNestedRenderers.clear();
+			const outputEffects =
+				this.adjustmentLayers.length > 0
+					? sequenceColorGradeEffectsAtFrame(this.adjustmentLayers, frame)
+					: [];
+			const steps = await this.resolveSteps(frame, animatedFrames, true);
+			if (
+				this.compositionCanvas === this.canvas &&
+				outputEffects.length === 0 &&
+				steps.length === 1 &&
+				!('transition' in steps[0]!)
+			) {
+				const untouched = untouchedVideoFrame(steps[0]!, this.width, this.height);
+				if (untouched) {
+					this.itemRasterizer.release();
+					this.releaseInactiveSources();
+					return untouched.clone();
+				}
+			}
+			const stack = this.stack();
+			await this.paintStepsToStack(stack, steps, outputEffects, frame);
+			if (this.compositionCanvas !== this.canvas) {
+				const context = this.canvas.getContext('2d')!;
+				context.clearRect(0, 0, this.canvas.width, this.canvas.height);
+				if (this.backgroundColor !== null) {
+					context.fillStyle = this.backgroundColor;
+					context.fillRect(0, 0, this.canvas.width, this.canvas.height);
+				}
+				context.drawImage(
+					this.compositionCanvas,
+					(this.canvas.width - this.width) / 2,
+					(this.canvas.height - this.height) / 2
+				);
+			}
+			this.releaseInactiveSources();
+			return null;
+		});
+		if (direct) return { frame: direct, kind: 'passthrough' };
+		return { frame: this.composer().fromCanvas(this.canvas), kind: 'memory' };
+	}
+
+	/**
+	 * Render a frame onto the next rotating GPU canvas slot so async hardware encoders holding
+	 * several frames in flight do not trigger copy-on-write stalls on a single canvas.
+	 */
+	async renderGpuFrame(frame: number): Promise<OffscreenCanvas> {
+		if (!this.gpuRing) return this.render(frame);
+		const slot = this.gpuRing.next();
+		await this.withFrameSources('Frame', async (animatedFrames) => {
+			this.activeDecoders.clear();
+			this.activeNestedRenderers.clear();
+			const outputEffects =
+				this.adjustmentLayers.length > 0
+					? sequenceColorGradeEffectsAtFrame(this.adjustmentLayers, frame)
+					: [];
+			const steps = await this.resolveSteps(frame, animatedFrames, false);
+			const stack = this.stack();
+			stack.setTargetCanvas(slot.canvas, slot.context);
+			await this.paintStepsToStack(stack, steps, outputEffects, frame);
+			this.releaseInactiveSources();
+		});
+		return slot.canvas;
+	}
+
+	private async paintStepsToStack(
+		stack: CanvasStackCompositor,
+		steps: readonly PictureStep[],
+		outputEffects: TimelineItem['effects'],
+		frame: number
+	): Promise<void> {
+		const first = steps[0];
+		const firstHidesBackdrop =
+			first !== undefined &&
+			!('transition' in first) &&
+			hidesPicture(first, this.width, this.height);
+		stack.beginFrame(this.width, this.height, this.backgroundColor, firstHidesBackdrop);
+		const time = frame / this.fps;
+		for (let i = 0; i < steps.length; i++) {
+			const step = steps[i]!;
+			if ('transition' in step) {
+				const { transition, progress } = step;
+				const outgoing = await drawable(step.outgoing);
+				const incoming = await drawable(step.incoming);
+				stack.compositeTransition(outgoing, incoming, transition, progress, time);
+				continue;
+			}
+			const { source, item, alpha, masks } = await drawable(step);
+			stack.compositeLayer(source, item, alpha, time, masks, i === 0 && firstHidesBackdrop);
+		}
+		this.itemRasterizer.release();
+		stack.applyOutputEffects(outputEffects, time);
+		stack.assertExactRender();
+	}
 	/** Made for the first frame that is drawn: it takes a GPU context, which others never need. */
 	private stack(): CanvasStackCompositor {
-		this.stackCompositor ??= new CanvasStackCompositor(this.compositionCanvas, true, {
-			referenceSize: {
-				width: this.project.metadata.width,
-				height: this.project.metadata.height
+		this.stackCompositor ??= new CanvasStackCompositor(
+			this.compositionCanvas,
+			this.transitions.length > 0,
+			{
+				referenceSize: {
+					width: this.project.metadata.width,
+					height: this.project.metadata.height
+				},
+				fps: this.fps
 			}
-		});
+		);
 		return this.stackCompositor;
 	}
 
@@ -747,10 +1228,7 @@ export class TimelineFrameRenderer {
 			this.activeNestedRenderers.clear();
 			const layers: PictureLayer[] = [];
 			const masks = this.masksAtFrame(frame);
-			const clip = this.orderedItems.findIndex((item) => item.id === clipId);
-			for (const item of this.orderedItems.slice(clip + 1)) {
-				if ((item.type === 'shape' && item.isMask === true) || !isVisibleAtFrame(item, frame))
-					continue;
+			for (const item of this.activeIndex.visibleAbove(frame, clipId)) {
 				const layer = await this.resolveLayer(item, frame, masks, animatedFrames, false);
 				if (layer && layer.alpha > 0) layers.push(layer);
 			}
@@ -766,17 +1244,13 @@ export class TimelineFrameRenderer {
 	}
 
 	private masksAtFrame(frame: number): TimelineItem[] {
-		return this.orderedItems
-			.filter(
-				(item) => item.type === 'shape' && item.isMask === true && isVisibleAtFrame(item, frame)
-			)
-			.map((item) =>
-				scaleItemForCanvas(
-					resolveAnimatedItemAt(item, frame, this.motionContext),
-					this.width / this.project.metadata.width,
-					this.height / this.project.metadata.height
-				)
-			);
+		const raw = this.activeIndex.masksAt(frame);
+		if (raw.length === 0) return [];
+		const scaleX = this.width / this.project.metadata.width;
+		const scaleY = this.height / this.project.metadata.height;
+		return raw.map((item) =>
+			scaleItemForCanvas(resolveAnimatedItemAt(item, frame, this.motionContext), scaleX, scaleY)
+		);
 	}
 
 	/** One item as it looks in this frame, with its pixels, or null when it shows nothing. */
@@ -788,33 +1262,41 @@ export class TimelineFrameRenderer {
 		asDecoded: boolean
 	): Promise<PictureLayer | null> {
 		const animatedItem = resolveAnimatedItemAt(item, frame, this.motionContext);
-		const scaled = scaleItemForCanvas(
-			{
-				...animatedItem,
-				effects: effectsForItemAtFrame(
-					animatedItem,
-					this.trackOrderById.get(item.trackId) ?? 0,
-					this.adjustmentLayers,
-					frame
-				)
-			},
-			this.width / this.project.metadata.width,
-			this.height / this.project.metadata.height
-		);
-		const resolvedItem = demoFrame(scaled, {
-			width: this.width,
-			height: this.height,
-			fps: this.fps,
-			frame,
-			tracks: this.project.timeline?.pointerTracks,
-			items: this.orderedItems,
-			resolve: (i) =>
-				scaleItemForCanvas(
-					resolveAnimatedItemAt(i, frame, this.motionContext),
-					this.width / this.project.metadata.width,
-					this.height / this.project.metadata.height
-				)
-		});
+		const needsEffects =
+			this.adjustmentLayers.length > 0 ||
+			animatedItem.effects?.some((effect) => !effect.enabled) === true;
+		const withEffects = needsEffects
+			? {
+					...animatedItem,
+					effects: effectsForItemAtFrame(
+						animatedItem,
+						this.trackOrderById.get(item.trackId) ?? 0,
+						this.adjustmentLayers,
+						frame
+					)
+				}
+			: animatedItem;
+		const scaleX = this.width / this.project.metadata.width;
+		const scaleY = this.height / this.project.metadata.height;
+		const scaled = scaleItemForCanvas(withEffects, scaleX, scaleY);
+		const placed =
+			scaled.demo || scaled.callout
+				? demoFrame(scaled, {
+						width: this.width,
+						height: this.height,
+						fps: this.fps,
+						frame,
+						tracks: this.project.timeline?.pointerTracks,
+						items: this.orderedItems,
+						resolve: (i) =>
+							scaleItemForCanvas(
+								resolveAnimatedItemAt(i, frame, this.motionContext),
+								scaleX,
+								scaleY
+							)
+					})
+				: scaled;
+		const resolvedItem = evaluateMotionFrame(placed, frame, this.fps);
 		const source = await this.sourceForItem(resolvedItem, item, frame, animatedFrames, asDecoded);
 		if (!source && resolvedItem.type !== 'background') return null;
 		return {
@@ -822,11 +1304,14 @@ export class TimelineFrameRenderer {
 			item: resolvedItem,
 			alpha:
 				itemOpacity(resolvedItem) * visualClipFadeOpacityAtFrame(resolvedItem, frame, this.fps),
-			masks: shapeMasksForTrack(
-				activeMasks,
-				this.trackOrderById.get(item.trackId) ?? 0,
-				this.trackOrderById
-			)
+			masks:
+				activeMasks.length > 0
+					? shapeMasksForTrack(
+							activeMasks,
+							this.trackOrderById.get(item.trackId) ?? 0,
+							this.trackOrderById
+						)
+					: []
 		};
 	}
 
@@ -840,7 +1325,30 @@ export class TimelineFrameRenderer {
 		asDecoded: boolean
 	): Promise<PictureStep[]> {
 		const masks = this.masksAtFrame(frame);
-		const blends = transitionBlendsAtFrame(this.transitions, frame);
+		const resolve = (item: TimelineItem | undefined): Promise<PictureLayer | null> | null =>
+			item ? this.resolveLayer(item, frame, masks, animatedFrames, asDecoded) : null;
+		const keep = (item: TimelineItem | undefined): void => {
+			if (item?.type === 'video') this.activeDecoders.add(this.decoding.get(item.id)!.key);
+		};
+		const blends =
+			this.transitions.length > 0 ? transitionBlendsAtFrame(this.transitions, frame) : null;
+		if (!blends || blends.size === 0) {
+			const visible = this.activeIndex.visibleAt(frame);
+			const steps: PictureStep[] = [];
+			let hidden = false;
+			for (let i = visible.length - 1; i >= 0; i--) {
+				const entry = visible[i]!;
+				if (hidden) {
+					keep(entry);
+					continue;
+				}
+				const layer = await resolve(entry);
+				if (!layer || layer.alpha <= 0) continue;
+				steps.push(layer);
+				hidden = hidesPicture(layer, this.width, this.height);
+			}
+			return steps.reverse();
+		}
 		const shown = new Set<TimelineItem | TransitionBlend>();
 		for (const item of this.orderedItems) {
 			if (item.type === 'shape' && item.isMask === true) continue;
@@ -848,11 +1356,6 @@ export class TimelineFrameRenderer {
 			if (blend) shown.add(blend);
 			else if (isVisibleAtFrame(item, frame)) shown.add(item);
 		}
-		const resolve = (item: TimelineItem | undefined): Promise<PictureLayer | null> | null =>
-			item ? this.resolveLayer(item, frame, masks, animatedFrames, asDecoded) : null;
-		const keep = (item: TimelineItem | undefined): void => {
-			if (item?.type === 'video') this.activeDecoders.add(this.decoding.get(item.id)!.key);
-		};
 		const steps: PictureStep[] = [];
 		let hidden = false;
 		// The top one first: what it hides needs no decoding, only its decoder kept where it is.
@@ -891,7 +1394,10 @@ export class TimelineFrameRenderer {
 	): Promise<VideoFrame | null> {
 		this.activeDecoders.clear();
 		this.activeNestedRenderers.clear();
-		const outputEffects = sequenceColorGradeEffectsAtFrame(this.adjustmentLayers, frame);
+		const outputEffects =
+			this.adjustmentLayers.length > 0
+				? sequenceColorGradeEffectsAtFrame(this.adjustmentLayers, frame)
+				: [];
 		const inMemory = composer !== undefined && this.compositionCanvas === this.canvas;
 		const steps = await this.resolveSteps(frame, animatedFrames, inMemory);
 		if (inMemory) {
@@ -902,24 +1408,23 @@ export class TimelineFrameRenderer {
 				return picture;
 			}
 		}
-		const stack = this.stack();
-		stack.beginFrame(this.width, this.height, this.backgroundColor);
-		const time = frame / this.fps;
-		for (const step of steps) {
-			if ('transition' in step) {
-				const { transition, progress } = step;
-				const outgoing = await drawable(step.outgoing);
-				const incoming = await drawable(step.incoming);
-				stack.compositeTransition(outgoing, incoming, transition, progress, time);
-				continue;
-			}
-			const { source, item, alpha, masks } = await drawable(step);
-			stack.compositeLayer(source, item, alpha, time, masks);
-		}
+		await this.drawStepsToCanvas(steps, frame, outputEffects);
 		this.itemRasterizer.release();
-		stack.applyOutputEffects(outputEffects, frame / this.fps);
+		this.releaseInactiveSources();
+		return null;
+	}
 
-		stack.assertExactRender();
+	private async drawStepsToCanvas(
+		steps: readonly PictureStep[],
+		frame: number,
+		outputEffects: TimelineItem['effects']
+	): Promise<void> {
+		const stack = this.stack();
+		if (this.gpuRing) {
+			const ctx = this.compositionCanvas.getContext('2d');
+			if (ctx) stack.setTargetCanvas(this.compositionCanvas, ctx);
+		}
+		await this.paintStepsToStack(stack, steps, outputEffects, frame);
 		if (this.compositionCanvas !== this.canvas) {
 			const context = this.canvas.getContext('2d')!;
 			context.clearRect(0, 0, this.canvas.width, this.canvas.height);
@@ -933,8 +1438,6 @@ export class TimelineFrameRenderer {
 				(this.canvas.height - this.height) / 2
 			);
 		}
-		this.releaseInactiveSources();
-		return null;
 	}
 
 	private releaseInactiveSources(): void {
@@ -975,9 +1478,17 @@ export class TimelineFrameRenderer {
 			);
 		}
 		this.imageCache.clear();
-		this.lottieProvider.destroy();
+		this.lottieProvider?.destroy();
+		this.lottieProvider = null;
+		this.lottieProviderPromise = null;
 		this.lottieBlobs.clear();
 		this.lottieSpecs.clear();
+		for (const cached of this.gpuRasters.values()) {
+			cached.canvas.width = 0;
+			cached.canvas.height = 0;
+		}
+		this.gpuRasters.clear();
+		this.gpuRing?.dispose();
 		this.itemRasterizer.dispose();
 		this.pictureComposer?.dispose();
 		this.stackCompositor?.dispose();
@@ -987,21 +1498,32 @@ export class TimelineFrameRenderer {
 export async function renderTimelineFrame(
 	project: Project,
 	frame: number,
-	options: TimelineFrameRenderOptions = {}
+	options: TimelineFrameRenderOptions & {
+		mimeType?: 'image/png' | 'image/jpeg';
+		quality?: number;
+	} = {}
 ): Promise<Blob> {
 	const renderer = new TimelineFrameRenderer(project, options);
 	try {
 		const only = Math.max(0, Math.round(frame));
 		renderer.expectUntil(only);
 		await renderer.render(only);
-		return await renderer.canvas.convertToBlob({ type: 'image/png' });
+		const type = options.mimeType ?? 'image/png';
+		return await renderer.canvas.convertToBlob(
+			options.quality !== undefined ? { type, quality: options.quality } : { type }
+		);
 	} finally {
 		renderer.dispose();
 	}
 }
 
 function videoEncoding(codec: VideoCodec, bitrate: number): VideoEncodingConfig {
-	return { codec, bitrate, keyFrameInterval: KEY_FRAME_SECONDS, latencyMode: 'quality' };
+	return {
+		codec,
+		bitrate,
+		keyFrameInterval: KEY_FRAME_SECONDS,
+		latencyMode: 'quality'
+	};
 }
 
 /** Compose a timeline frame and hand it to the encoder, waiting while the encoder is full. */
@@ -1030,22 +1552,100 @@ async function openPacketEncoder(
 	fps: number,
 	onEncodedPacket: NonNullable<VideoEncodingConfig['onEncodedPacket']>
 ): Promise<{ output: Output; source: VideoSampleSource }> {
-	const output = new Output({ format: createOutputFormat(format), target: new NullTarget() });
-	const source = new VideoSampleSource({ ...videoEncoding(codec, bitrate), onEncodedPacket });
+	const output = new Output({
+		format: createOutputFormat(format),
+		target: new NullTarget()
+	});
+	const source = new VideoSampleSource({
+		...videoEncoding(codec, bitrate),
+		onEncodedPacket
+	});
 	output.addVideoTrack(source, { frameRate: fps });
 	await output.start();
 	return { output, source };
 }
 
-function sameBytes(left: Uint8Array | null, right: Uint8Array): boolean {
+export function sameBytes(left: Uint8Array | null, right: Uint8Array): boolean {
 	return left?.length === right.length && left.every((byte, index) => byte === right[index]);
 }
 
 /** The decoder description this browser's encoder writes with these settings. */
-async function describeEncoder(
+export async function describeEncoder(
 	settings: VideoSegmentSettings,
 	fps: number
 ): Promise<Uint8Array | null> {
+	if (typeof VideoEncoder !== 'undefined' && settings.hardwareEncode === true) {
+		// SAFETY: Chromium reports deviceMemory on navigator; elsewhere it is undefined.
+		const { deviceMemory } = globalThis.navigator as Navigator & { deviceMemory?: number };
+		const probeInput = {
+			codec: settings.codec,
+			width: settings.width,
+			height: settings.height,
+			bitrate: settings.bitrate,
+			fps,
+			cores: globalThis.navigator?.hardwareConcurrency ?? 4,
+			memoryGb: deviceMemory
+		};
+		const cached = await getCachedHardwareCapabilities(probeInput)?.catch(() => null);
+		if (cached?.hwSupported && cached.hwDescription) return cached.hwDescription.slice();
+		if (cached && !cached.hwSupported) {
+			const swConfig =
+				cached.swConfig ??
+				(await resolveSupportedEncoderConfig({
+					codec: settings.codec,
+					width: settings.width,
+					height: settings.height,
+					bitrate: settings.bitrate,
+					fps,
+					hardwareAcceleration: 'prefer-software'
+				}));
+			if (swConfig) return describeDirectEncoder(swConfig, fps);
+		}
+		// Spliced exports already need one encoder open to obtain avcC; reuse that exact open
+		// to seed provisional hardware capabilities so startup does no extra probe work.
+		const hwConfig = await resolveSupportedEncoderConfig({
+			codec: settings.codec,
+			width: settings.width,
+			height: settings.height,
+			bitrate: settings.bitrate,
+			fps,
+			hardwareAcceleration: 'prefer-hardware'
+		});
+		if (hwConfig) {
+			const t0 = performance.now();
+			const hwDescription = await describeDirectEncoder(hwConfig, fps).catch(() => null);
+			if (hwDescription) {
+				seedProvisionalHardwareFromDescribe(
+					probeInput,
+					hwConfig,
+					hwDescription,
+					performance.now() - t0
+				);
+				return hwDescription;
+			}
+			const swConfig = await resolveSupportedEncoderConfig({
+				codec: settings.codec,
+				width: settings.width,
+				height: settings.height,
+				bitrate: settings.bitrate,
+				fps,
+				hardwareAcceleration: 'prefer-software'
+			});
+			markHardwareEncoderFailed(
+				settings.codec,
+				settings.width,
+				settings.height,
+				fps,
+				swConfig,
+				settings.bitrate,
+				'probe-failed'
+			);
+			if (swConfig) return describeDirectEncoder(swConfig, fps);
+		}
+	}
+	if (settings.encoderConfig && typeof VideoEncoder !== 'undefined') {
+		return describeDirectEncoder(settings.encoderConfig, fps);
+	}
 	const { width, height } = settings;
 	let config: VideoDecoderConfig | undefined;
 	const { output, source } = await openPacketEncoder(settings, fps, (_packet, meta) => {
@@ -1071,7 +1671,7 @@ async function describeEncoder(
 	return config ? descriptionBytes(config) : null;
 }
 
-function descriptionBytes({ description }: VideoDecoderConfig): Uint8Array | null {
+export function descriptionBytes({ description }: VideoDecoderConfig): Uint8Array | null {
 	if (!description) return null;
 	return ArrayBuffer.isView(description)
 		? new Uint8Array(description.buffer, description.byteOffset, description.byteLength).slice()
@@ -1083,62 +1683,243 @@ export class TimelineSegmentRenderer {
 	private readonly renderer: TimelineFrameRenderer;
 	private readonly fps: number;
 	private readonly fromMemory: Promise<boolean>;
+	private readonly directPassthrough: boolean;
 	private readonly joiner: StreamJoiner | null;
 	private splicer: SegmentSplicer | null = null;
+	private damager: DamageSegmentEncoder | null = null;
+	private persistentEncoder: DirectPacketEncoder | null = null;
 
 	constructor(
-		project: Project,
+		private readonly project: Project,
 		private readonly settings: VideoSegmentSettings
 	) {
 		this.fps = project.metadata.fps;
-		this.renderer = new TimelineFrameRenderer(project, { ...settings, opaque: true });
 		this.joiner = settings.join ? new StreamJoiner(settings.join) : null;
-		// Copied pictures are limited range, and only pictures made in memory are sure to match.
-		this.fromMemory = this.joiner ? Promise.resolve(true) : encodesFromMemory(settings);
+		this.directPassthrough = projectCanBypassCanvas(project, {
+			width: settings.width,
+			height: settings.height,
+			startFrame: settings.startFrame,
+			endFrame: projectOutputDurationFrames(project),
+			burnSubtitles: settings.burnSubtitles
+		});
+		// Honor the execution plan's composition mode first; fall back to join/hardware hints only
+		// when a caller builds TimelineSegmentRenderer without an explicit plan.
+		const evenSize = settings.width % 2 === 0 && settings.height % 2 === 0;
+		this.fromMemory =
+			settings.composition === 'memory'
+				? Promise.resolve(evenSize)
+				: settings.composition === 'gpu'
+					? Promise.resolve(false)
+					: this.joiner
+						? Promise.resolve(true)
+						: settings.hardwareEncode !== undefined
+							? Promise.resolve(!settings.hardwareEncode && evenSize)
+							: encodesFromMemory(settings);
+		const useGpuRing =
+			!this.directPassthrough &&
+			(settings.composition === 'gpu' ||
+				(settings.composition === undefined && !this.joiner && settings.hardwareEncode === true));
+		this.renderer = new TimelineFrameRenderer(project, {
+			...settings,
+			opaque: true,
+			gpuRingSlots: useGpuRing ? 8 : 0,
+			decoderHardwareAcceleration: settings.decoderHardwareAcceleration,
+			directGpuFrame: useGpuRing
+		});
 	}
 
-	async encode(segment: VideoSegment, onFrame: () => void): Promise<EncodedVideoSegment> {
+	async encode(
+		segment: VideoSegment,
+		onFrame: () => void,
+		signal?: AbortSignal
+	): Promise<EncodedVideoSegment> {
 		const { joiner } = this;
-		if (!segment.splice || !joiner) return this.render(segment, onFrame);
-		let copied = 0;
-		try {
-			return await this.copy(segment, segment.splice, joiner, () => {
-				copied++;
-				onFrame();
-			});
-		} catch (error) {
-			if (isAbortError(error)) throw error;
-			// Whatever went wrong with copying, rendering is always correct. Frames that were already reported are not counted again.
-			return await this.render(segment, () => {
-				if (copied > 0) copied--;
-				else onFrame();
-			});
+		if (segment.splice && joiner) {
+			let copied = 0;
+			try {
+				return await this.copy(
+					segment,
+					segment.splice,
+					joiner,
+					() => {
+						copied++;
+						onFrame();
+					},
+					signal
+				);
+			} catch (error) {
+				if (isAbortError(error)) throw error;
+				// Whatever went wrong with copying, rendering is always correct. Frames that were already reported are not counted again.
+				return await this.render(
+					segment,
+					() => {
+						if (copied > 0) copied--;
+						else onFrame();
+					},
+					signal
+				);
+			}
 		}
+		if (segment.damage && joiner) {
+			let done = 0;
+			try {
+				const encoded = await this.encodeDamage(
+					segment,
+					segment.damage,
+					joiner,
+					() => {
+						done++;
+						onFrame();
+					},
+					signal
+				);
+				if (encoded) return encoded;
+			} catch (error) {
+				if (isAbortError(error)) throw error;
+				if (error instanceof Error && error.message.startsWith(SPLICE_FAILED)) throw error;
+			}
+			return await this.render(
+				segment,
+				() => {
+					if (done > 0) done--;
+					else onFrame();
+				},
+				signal
+			);
+		}
+		return this.render(segment, onFrame, signal);
+	}
+
+	private async encodeDamage(
+		segment: VideoSegment,
+		mode: DamageMode,
+		joiner: StreamJoiner,
+		onFrame: () => void,
+		signal?: AbortSignal
+	): Promise<EncodedVideoSegment | null> {
+		this.splicer?.release();
+		if (!this.damager) {
+			const { DamageSegmentEncoder } = await import('./damage-segment');
+			this.damager = new DamageSegmentEncoder(
+				this.project,
+				this.settings,
+				joiner,
+				this.renderer,
+				this.fps,
+				{
+					acquire: () => this.acquirePersistentEncoder(),
+					invalidate: (encoder) => {
+						encoder.close();
+						if (this.persistentEncoder === encoder) this.persistentEncoder = null;
+					}
+				}
+			);
+		}
+		const fromMemory = await this.fromMemory;
+		return this.damager.encode(segment, mode, fromMemory, onFrame, signal);
 	}
 
 	private async copy(
 		segment: VideoSegment,
 		stretch: SpliceStretch,
 		joiner: StreamJoiner,
-		onFrame: () => void
+		onFrame: () => void,
+		signal?: AbortSignal
 	): Promise<EncodedVideoSegment> {
+		this.damager?.release();
 		if (!this.splicer) {
 			// Loaded here because it can fail, and rendering must not need it.
 			const { SegmentSplicer } = await import('./splice-segment');
 			const { startFrame } = this.settings;
 			this.splicer = new SegmentSplicer(joiner, this.renderer, this.fps, startFrame);
 		}
-		return this.splicer.splice(segment, stretch, onFrame);
+		const copied = await this.splicer.splice(segment, stretch, onFrame, signal);
+		const timing = emptySegmentTimingStats();
+		timing.copiedFrames = segment.frameCount;
+		return { ...copied, timing };
 	}
 
-	private async render(segment: VideoSegment, onFrame: () => void): Promise<EncodedVideoSegment> {
+	private acquirePersistentEncoder(): DirectPacketEncoder {
+		if (this.persistentEncoder?.isUsable) return this.persistentEncoder;
+		this.persistentEncoder?.close();
+		const config = this.settings.encoderConfig!;
+		const isHardware =
+			this.settings.hardwareEncode === true || config.hardwareAcceleration === 'prefer-hardware';
+		const maxInFlight = this.settings.maxInFlight ?? (isHardware ? 6 : 4);
+		this.persistentEncoder = new DirectPacketEncoder(config, {
+			fps: this.fps,
+			keyFrameSeconds: KEY_FRAME_SECONDS,
+			maxInFlight,
+			isHardware
+		});
+		return this.persistentEncoder;
+	}
+
+	private async render(
+		segment: VideoSegment,
+		onFrame: () => void,
+		signal?: AbortSignal
+	): Promise<EncodedVideoSegment> {
 		// A decoder and an encoder take its place in memory.
 		this.splicer?.release();
+		this.damager?.release();
 		const { fps } = this;
 		const { firstFrame, frameCount } = segment;
-		const packets: EncodedVideoSegment['packets'] = [];
 		// The encoder puts key frames at whole intervals, so the segment itself starts at one.
 		const start = KEY_FRAME_SECONDS;
+		if (this.settings.encoderConfig && typeof VideoEncoder !== 'undefined') {
+			const encoder = this.acquirePersistentEncoder();
+			try {
+				const fromMemory = await this.fromMemory;
+				this.renderer.expectUntil(this.settings.startFrame + firstFrame + frameCount - 1);
+				encoder.beginSegment(firstFrame);
+				let decodeAndComposeMs = 0;
+				const warmUp = segment.warmUpFrames ?? 0;
+				for (let frame = -warmUp; frame < frameCount; frame++) {
+					throwIfAborted(signal);
+					const timelineFrame = this.settings.startFrame + firstFrame + frame;
+					const tCompose = performance.now();
+					let picture: VideoFrame | OffscreenCanvas;
+					let kind: DirectFrameKind;
+					if (fromMemory) {
+						const rendered = await this.renderer.renderPictureWithKind(timelineFrame);
+						picture = rendered.frame;
+						kind = rendered.kind;
+					} else if (this.directPassthrough) {
+						const rendered = await this.renderer.renderDirectVideoFrame(timelineFrame);
+						picture = rendered.frame;
+						kind = rendered.kind;
+					} else {
+						picture = await this.renderer.renderGpuFrame(timelineFrame);
+						kind = 'gpu';
+					}
+					decodeAndComposeMs += performance.now() - tCompose;
+					try {
+						await encoder.addSegmentFrame(picture, frame, frame === -warmUp, kind);
+					} finally {
+						if (picture instanceof VideoFrame) picture.close();
+					}
+					if (frame >= 0) onFrame();
+				}
+				throwIfAborted(signal);
+				const { decoderConfig, packets, stats } = await encoder.flushSegment(decodeAndComposeMs);
+				const encoded: EncodedVideoSegment = {
+					index: segment.index,
+					encodedFrames: frameCount,
+					decoderConfig,
+					packets,
+					timing: stats
+				};
+				return this.joiner && !this.settings.deferJoin
+					? joinEncodedSegment(encoded, this.joiner, this.settings.join!)
+					: encoded;
+			} catch (error) {
+				encoder.close();
+				if (this.persistentEncoder === encoder) this.persistentEncoder = null;
+				throw error;
+			}
+		}
+		const packets: EncodedVideoSegment['packets'] = [];
 		let decoderConfig: VideoDecoderConfig | undefined;
 		const { output, source } = await openPacketEncoder(this.settings, fps, (packet, meta) => {
 			decoderConfig ??= meta?.decoderConfig;
@@ -1155,6 +1936,7 @@ export class TimelineSegmentRenderer {
 			const fromMemory = await this.fromMemory;
 			this.renderer.expectUntil(this.settings.startFrame + firstFrame + frameCount - 1);
 			for (let frame = -(segment.warmUpFrames ?? 0); frame < frameCount; frame++) {
+				throwIfAborted(signal);
 				await encodeFrame(
 					this.renderer,
 					source,
@@ -1165,24 +1947,35 @@ export class TimelineSegmentRenderer {
 				);
 				if (frame >= 0) onFrame();
 			}
+			throwIfAborted(signal);
 			await output.finalize();
 		} catch (error) {
 			await output.cancel().catch(() => undefined);
 			throw error;
 		}
 		if (!decoderConfig) throw new Error('The video encoder produced no stream settings.');
-		const encoded = { index: segment.index, encodedFrames: frameCount, decoderConfig, packets };
-		return this.joiner ? joinEncodedSegment(encoded, this.joiner, this.settings.join!) : encoded;
+		const encoded = {
+			index: segment.index,
+			encodedFrames: frameCount,
+			decoderConfig,
+			packets
+		};
+		return this.joiner && !this.settings.deferJoin
+			? joinEncodedSegment(encoded, this.joiner, this.settings.join!)
+			: encoded;
 	}
 
 	dispose(): void {
+		this.persistentEncoder?.close();
+		this.persistentEncoder = null;
 		this.splicer?.release();
+		this.damager?.release();
 		this.renderer.dispose();
 	}
 }
 
 /** Makes an encoded segment part of the stream the copied segments belong to. */
-function joinEncodedSegment(
+export function joinEncodedSegment(
 	segment: EncodedVideoSegment,
 	joiner: StreamJoiner,
 	join: readonly Uint8Array[]
@@ -1193,6 +1986,7 @@ function joinEncodedSegment(
 	try {
 		return {
 			...segment,
+			joined: true,
 			decoderConfig: joinedDecoderConfig(joiner),
 			packets: segment.packets.map((packet) => ({
 				...packet,
@@ -1209,7 +2003,10 @@ async function renderFrames(job: VideoSegmentJob, destination: VideoSampleSource
 	// Canvas text never loads CSS fonts itself; the first frame must not use the fallback.
 	await loadTextFonts(job.project);
 	const fromMemory = await encodesFromMemory(job.settings);
-	const renderer = new TimelineFrameRenderer(job.project, { ...job.settings, opaque: true });
+	const renderer = new TimelineFrameRenderer(job.project, {
+		...job.settings,
+		opaque: true
+	});
 	renderer.expectUntil(job.settings.startFrame + job.totalFrames - 1);
 	try {
 		for (let frame = 0; frame < job.totalFrames; frame++) {
@@ -1265,7 +2062,10 @@ function createVideoTrack(
 		return { source, write: () => writeSegments(encodeSegments(job), source) };
 	}
 	const source = new VideoSampleSource(videoEncoding(codec, bitrate));
-	return { source, write: () => renderFrames(job, source).then(() => job.totalFrames) };
+	return {
+		source,
+		write: () => renderFrames(job, source).then(() => job.totalFrames)
+	};
 }
 
 /** Render the full timeline without choosing where the resulting bytes are stored. */
@@ -1322,18 +2122,16 @@ export async function renderMultiTrackVideoArtifact(
 		items,
 		media: mediaPool.mediaList
 	});
-	const codec = (await canEncodeVideo(requestedCodec, {
+	const resolvedEncoder = await resolveSegmentEncoder(requestedCodec, supportedCodecs, {
 		width,
 		height,
-		bitrate
-	}))
-		? requestedCodec
-		: await getFirstEncodableVideoCodec(supportedCodecs, {
-				width,
-				height,
-				bitrate
-			});
-	if (!codec) throw new Error(`This browser cannot encode video for ${format.toUpperCase()}.`);
+		bitrate,
+		fps
+	});
+	if (!resolvedEncoder) {
+		throw new Error(`This browser cannot encode video for ${format.toUpperCase()}.`);
+	}
+	const { codec } = resolvedEncoder;
 	const artifactTarget = await createExportTarget(
 		`${safeExportName(project.name)}.${format}`,
 		outputFormat.mimeType,
@@ -1346,32 +2144,132 @@ export async function renderMultiTrackVideoArtifact(
 	const requestedSubtitleMode =
 		options.subtitleMode ?? (options.burnSubtitles === false ? 'none' : 'burn');
 	const subtitleMode = resolveSubtitleMode(requestedSubtitleMode, format);
-	const settings: VideoSegmentSettings = {
+	let settings: VideoSegmentSettings = {
 		format,
 		codec,
 		bitrate,
 		width,
 		height,
 		startFrame,
-		burnSubtitles: subtitleMode === 'burn'
+		burnSubtitles: subtitleMode === 'burn',
+		quality: options.quality ?? 'standard',
+		encoderConfig: resolvedEncoder.encoderConfig ?? undefined,
+		hardwareEncode: resolvedEncoder.hardware
 	};
+	const mediaList = mediaPool.mediaList;
+	const cores = globalThis.navigator?.hardwareConcurrency ?? 4;
+	// SAFETY: Chromium reports deviceMemory; elsewhere it is absent and only cores count.
+	const { deviceMemory } = (globalThis.navigator ?? {}) as Navigator & {
+		deviceMemory?: number;
+	};
+	const probeInput = {
+		codec,
+		width,
+		height,
+		bitrate,
+		fps,
+		cores,
+		memoryGb: deviceMemory
+	};
+	const videoSources = mediaList.filter((entry) => entry.mimeType.startsWith('video/'));
+	const sourcePixels = Math.max(0, ...videoSources.map((entry) => entry.width * entry.height));
+	const effects = inspectProjectEffects(project, width, height);
+	const applyCachedPlan = (
+		caps: Awaited<ReturnType<typeof getCachedHardwareCapabilities>> | null | undefined,
+		hasSplices: boolean
+	): void => {
+		if (caps) {
+			const hwPlan = chooseExportExecutionPlan(caps, {
+				codec,
+				width,
+				height,
+				fps,
+				bitrate,
+				totalFrames,
+				cores,
+				memoryGb: deviceMemory,
+				sourcePixels,
+				hasSplices,
+				hasPlanarEffects: effects.hasPlanarEffects,
+				hasCanvasOnlyEffects: effects.hasCanvasOnlyEffects
+			});
+			settings = applyExecutionPlanToSettings(settings, hwPlan);
+		} else {
+			settings = {
+				...settings,
+				composition: inferCompositionBeforeProbe({
+					hardwareEncode: settings.hardwareEncode === true,
+					width,
+					height,
+					hasSplices,
+					hasPlanarEffects: effects.hasPlanarEffects,
+					hasCanvasOnlyEffects: effects.hasCanvasOnlyEffects
+				})
+			};
+		}
+	};
+
+	const preCachedCaps = await getCachedHardwareCapabilities(probeInput)?.catch(() => null);
+	if (preCachedCaps) applyCachedPlan(preCachedCaps, false);
+
+	let described: Promise<Uint8Array | null> | null = null;
+	const describe = (): Promise<Uint8Array | null> => (described ??= describeEncoder(settings, fps));
 	const splices =
 		options.encodeSegments && options.copyPictures !== false
 			? await prepareSplices({
 					project,
-					media: mediaPool.mediaList,
+					media: mediaList,
 					settings,
 					quality: options.quality ?? 'standard',
 					totalFrames,
-					describeEncoder: () => describeEncoder(settings, fps),
+					describeEncoder: describe,
 					signal: options.signal
 				})
 			: null;
+	const hasSplices = splices?.pieces.some((piece) => piece.splice !== undefined) ?? false;
+	const postSpliceCaps =
+		(await getCachedHardwareCapabilities(probeInput)?.catch(() => null)) ?? preCachedCaps;
+	applyCachedPlan(postSpliceCaps, hasSplices);
+
+	let plannedJob: DamageJob | null =
+		options.encodeSegments && options.copyPictures !== false
+			? await prepareDamageJob({
+					project,
+					media: mediaList,
+					settings,
+					quality: options.quality ?? 'standard',
+					totalFrames,
+					existing: splices,
+					describeEncoder: describe
+				})
+			: splices;
+	// If describeEncoder discovered a broken hardware driver during damage planning, switch
+	// cleanly to software settings and re-plan damage (no extra I/O since describe is cached).
+	if (options.encodeSegments && options.copyPictures !== false && settings.hardwareEncode) {
+		const postDamageCaps = await getCachedHardwareCapabilities(probeInput)?.catch(() => null);
+		if (postDamageCaps && !postDamageCaps.hwSupported) {
+			applyCachedPlan(postDamageCaps, hasSplices);
+			described = null;
+			plannedJob = await prepareDamageJob({
+				project,
+				media: mediaList,
+				settings,
+				quality: options.quality ?? 'standard',
+				totalFrames,
+				existing: splices,
+				describeEncoder: describe
+			});
+		}
+	}
 	const videoTrack = createVideoTrack(
 		{
 			project,
-			settings: { ...settings, join: splices?.join },
-			pieces: splices?.pieces,
+			settings: {
+				...settings,
+				join: plannedJob?.join,
+				partialInput: plannedJob?.partialInput
+			},
+			pieces: plannedJob?.pieces,
 			totalFrames,
 			signal: options.signal,
 			onProgress: (framesDone) => report(options, 'rendering', framesDone, totalFrames)
@@ -1445,7 +2343,11 @@ export async function renderMultiTrackVideoArtifact(
 		await Promise.all([writeVideo(), feedTask]);
 		report(options, 'finalizing', totalFrames, totalFrames);
 		const finishFinalize = startProfileSpan('Export', 'Finalize');
-		await output.finalize().finally(finishFinalize);
+		const tFinalize = performance.now();
+		await output.finalize().finally(() => {
+			options.onFinalizeTiming?.(performance.now() - tFinalize);
+			finishFinalize?.();
+		});
 	} catch (error) {
 		audioAbort.abort();
 		try {
@@ -1492,7 +2394,11 @@ function sidecarFor(
 	};
 }
 
-function timelineMixEntries(project: Project, startFrame: number, endFrame: number): MixEntry[] {
+export function timelineMixEntries(
+	project: Project,
+	startFrame: number,
+	endFrame: number
+): MixEntry[] {
 	const timeline = project.timeline;
 	const fps = project.metadata.fps;
 	return entriesWithAudioSources(
@@ -1675,7 +2581,11 @@ export async function renderTimelineAudioArtifact(
 		source.close();
 		report(options, 'finalizing', totalFrames, totalFrames);
 		const finishFinalize = startProfileSpan('Export', 'Finalize');
-		await output.finalize().finally(finishFinalize);
+		const tFinalize = performance.now();
+		await output.finalize().finally(() => {
+			options.onFinalizeTiming?.(performance.now() - tFinalize);
+			finishFinalize?.();
+		});
 	} catch (error) {
 		try {
 			if (output.state === 'started') await output.cancel();

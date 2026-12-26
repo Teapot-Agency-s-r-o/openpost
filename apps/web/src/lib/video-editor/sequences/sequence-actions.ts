@@ -1,3 +1,4 @@
+import { m } from '#lib/paraglide/messages.js';
 import { sliceClipFades } from '../media/clip-fades';
 import { mediaPool } from '../media/pool.svelte';
 /** Undoable sequence and compound-clip editing actions. */
@@ -12,6 +13,7 @@ import type {
 } from '../project/types';
 import { commandHistory, execute } from '../timeline/commands/command-store.svelte';
 import { cloneTransformParent } from '../timeline/clone-transform-parent';
+import { keepPicturesInCorners } from '../timeline/actions/reframe';
 import { ensureOpenTrackForRange } from '../timeline/actions/track-placement';
 import {
 	detachedTransformParentBinding,
@@ -30,6 +32,7 @@ import {
 import { wouldCreateCompositionCycle } from './composition-graph';
 import { sequenceStore } from './sequence-store.svelte';
 import { applyCompositionControlOverrides } from './composition-controls';
+import { cameraGroupPieces } from '../multicam/multicam-actions';
 
 /** Nested sequences show the tracks below them wherever they have no content. */
 export const TRANSPARENT_SEQUENCE_BACKGROUND = '#00000000';
@@ -72,6 +75,14 @@ function nestedSequenceWrappers(
 	visualTrack: TimelineTrack | undefined,
 	audioTrack: TimelineTrack | undefined
 ): TimelineItem[] {
+	// A camera group lands as clips of its first angle, never as a nested picture.
+	if (composition.multicam)
+		return cameraGroupPieces(composition, {
+			from,
+			videoTrackId: visualTrack?.id,
+			audioTrackId: audioTrack?.id,
+			fps: timelineStore.fps
+		}).items;
 	const linkedGroupId =
 		hasVisual(composition.items) && hasAudio(composition.items) ? crypto.randomUUID() : undefined;
 	const wrappers: TimelineItem[] = [];
@@ -151,9 +162,12 @@ export function updateSequenceCanvas(compositionId: string, patch: SequenceCanva
 	) {
 		return false;
 	}
-	return execute('UPDATE_COMPOSITION_CANVAS', () =>
-		sequenceStore.updateComposition(compositionId, normalized)
-	);
+	return execute('UPDATE_COMPOSITION_CANVAS', () => {
+		if (!sequenceStore.updateComposition(compositionId, normalized)) return false;
+		if (sequenceStore.activeSequenceId === compositionId)
+			keepPicturesInCorners(composition, { ...composition, ...normalized });
+		return true;
+	});
 }
 
 function visualTrackFor(items: TimelineItem[], tracks: TimelineTrack[]): TimelineTrack | undefined {
@@ -213,16 +227,51 @@ export function renameSequence(id: string, name: string): boolean {
 	});
 }
 
-export function duplicateSequence(id: string, name?: string): string | null {
+/** The main timeline in the shape of a sequence, so it can be copied like one. */
+function mainAsSequence(): SubComposition {
+	const {
+		tracks,
+		items,
+		transitions,
+		compositions: _all,
+		...main
+	} = sequenceStore.projectTimeline();
+	const { width, height, fps, backgroundColor } = sequenceStore.rootResolution;
+	return {
+		id: 'main',
+		name: m.video_editor_main_sequence(),
+		tracks,
+		items,
+		transitions: transitions ?? [],
+		pointerTracks: main.pointerTracks,
+		markers: main.markers,
+		inPoint: main.inPoint,
+		outPoint: main.outPoint,
+		masterVolumeDb: main.masterVolumeDb,
+		masterMuted: main.masterMuted,
+		busAudioEq: main.busAudioEq,
+		width,
+		height,
+		fps,
+		backgroundColor,
+		durationInFrames: Math.max(0, ...items.map((item) => item.from + item.durationInFrames))
+	};
+}
+
+/** Copies a sequence, or the main timeline for `null`, as after a wide cut for a vertical one. */
+export function duplicateSequence(id: string | null, name?: string): string | null {
 	return execute('DUPLICATE_SEQUENCE', () => {
-		const source = sequenceStore.compositionById.get(id);
+		const source = id === null ? mainAsSequence() : sequenceStore.compositionById.get(id);
 		if (!source) return null;
 		const names = new Set(sequenceStore.compositions.map((composition) => composition.name));
 		const baseName = name?.trim() || `${source.name} copy`;
 		let copyName = baseName;
 		for (let suffix = 2; names.has(copyName); suffix += 1) copyName = `${baseName} ${suffix}`;
 		const duplicate = cloneSubCompositionDocument(source, { name: copyName });
-		sequenceStore.addComposition(duplicate, sequenceStore.topLevelSequenceIds.includes(source.id));
+		sequenceStore.addComposition(
+			duplicate,
+			id === null || sequenceStore.topLevelSequenceIds.includes(source.id)
+		);
 		return duplicate.id;
 	});
 }

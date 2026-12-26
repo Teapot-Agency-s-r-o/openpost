@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { MediaMetadata } from '@openpost/editor-shared/media';
+import { analysisJobKey, savePersistedAnalysis } from '#lib/editor-agent/analysis-jobs.ts';
 import { resolveEditorShortcuts } from '@openpost/editor-shared/settings';
 import { mediaPool } from '../media/pool.svelte.ts';
 import { createDefaultTracks } from '../project/defaults.ts';
@@ -8,7 +9,7 @@ import { sequenceStore } from '../sequences/sequence-store.svelte.ts';
 import { transitionsStore } from '../timeline/actions/transitions-store.svelte.ts';
 import { commandHistory } from '../timeline/commands/command-store.svelte.ts';
 import { timelineStore as store } from '../timeline/stores/timeline-store.svelte.ts';
-import { assemblyCommands } from './assembly-commands.ts';
+import { assembleCommand, assemblyCommands } from './assembly-commands.ts';
 import { EditorCommandRegistry } from './registry.ts';
 
 const registry = new EditorCommandRegistry(() => resolveEditorShortcuts({}));
@@ -158,6 +159,88 @@ it('repeats the countdown over one uncut take', async () => {
 	]);
 	// Trimming the long clip must leave the countdowns alone.
 	expect(timers().every((timer) => timer.linkedGroupId === undefined)).toBe(true);
+});
+
+type MotionPart = readonly [kind: 'steady' | 'still', start: number, end: number];
+
+/** Saves what `media_parts` found in the ten-minute recording. */
+async function studyTake(parts: readonly MotionPart[]): Promise<void> {
+	const take = mediaPool.get('take');
+	if (!take) throw new Error('the recording is missing');
+	await savePersistedAnalysis('media_parts', 'take', analysisJobKey(take), {
+		range: { start: 0, end: 600 },
+		sampleSeconds: 1,
+		parts: parts.map(([kind, start, end]) => ({
+			kind,
+			start,
+			end,
+			settled: { start, end },
+			pauses: [],
+			drift: []
+		}))
+	});
+}
+
+/** Agents prepare a command before they run it; that is when the study is read. */
+async function assembleAsAgent(raw: Parameters<typeof assemble>[0]) {
+	const args = assembleCommand.args?.parse(raw);
+	if (!args) throw new Error('the command takes no arguments');
+	await assembleCommand.prepare?.(args);
+	return assembleCommand.run({ source: 'agent' }, args);
+}
+
+it('points out stretches of a studied recording where nobody moves', async () => {
+	await studyTake([
+		['steady', 0, 200],
+		['still', 200, 220],
+		['steady', 220, 400],
+		['still', 400, 404],
+		['steady', 404, 600]
+	]);
+	expect(
+		await assembleAsAgent({
+			segments: [{ name: 'Work', media: 'take.mp4', in: 60, seconds: 500, timer: { every: 45 } }]
+		})
+	).toMatchObject({
+		ok: true,
+		warnings: [expect.stringContaining('"Work" uses 200.0 to 220.0 s of "take.mp4"')]
+	});
+	expect(
+		await assembleAsAgent({
+			mode: 'replace',
+			segments: [
+				{ name: 'Before', media: 'take.mp4', in: 60, out: 200 },
+				{ name: 'After', media: 'take.mp4', in: 220, out: 560 }
+			]
+		})
+	).toMatchObject({ ok: true, warnings: [] });
+});
+
+it('points out an exercise of a studied recording that the edit skips', async () => {
+	await studyTake([
+		['steady', 0, 50],
+		['steady', 100, 150],
+		['still', 150, 200],
+		['steady', 200, 250],
+		// Shorter than any clip in the edit, so it could not be used.
+		['steady', 260, 275],
+		['steady', 300, 350],
+		['steady', 400, 450],
+		['steady', 500, 550]
+	]);
+	const exercise = (start: number) => ({ media: 'take.mp4', in: start, seconds: 40 });
+	const skipped = await assembleAsAgent({ segments: [105, 305, 405].map(exercise) });
+	expect(skipped).toMatchObject({
+		ok: true,
+		warnings: [expect.stringContaining('200.0 to 250.0 s')]
+	});
+	expect(
+		await assembleAsAgent({ mode: 'replace', segments: [105, 205, 305, 405].map(exercise) })
+	).toMatchObject({ ok: true, warnings: [] });
+	// A few highlights leave most of the recording out on purpose.
+	expect(
+		await assembleAsAgent({ mode: 'replace', segments: [5, 505].map(exercise) })
+	).toMatchObject({ ok: true, warnings: [] });
 });
 
 it('fills the music range from the chosen point of a mix and repeats it', async () => {

@@ -1,14 +1,15 @@
 <script lang="ts">
 	import { NumberControl, Section, SelectRow } from '#lib/components/editor-density/index.ts';
 	import { Button } from '@openpost/ui/components/button';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	import { editorCommands } from '../../commands/registry.ts';
 	import { demoSession } from '../../demo/session.svelte.ts';
+	import { editorSelection } from '../../editor-selection.svelte.ts';
 	import { timelineStore } from '../../timeline/stores/timeline-store.svelte.ts';
 	import { setCurrentFrame } from '../../timeline/actions/items.ts';
 	import { focusInterval, sourceBoundary } from '../../demo/focus-timeline.ts';
 	import { DEFAULT_EDGE_SNAP_RATIO } from '../../demo/auto-zoom.ts';
-	import { getItemSourceSpanSeconds } from '../../timeline/utils/media-item-frames.ts';
 	import type { TimelineItem, FocusZoom } from '../../project/types.ts';
 	let { item, defaultOpen }: { item: TimelineItem; defaultOpen: boolean } = $props();
 	const list = $derived(item.demo?.role === 'screen' ? (item.demo.focus ?? []) : []);
@@ -20,25 +21,18 @@
 			: undefined
 	);
 	const hasCursor = $derived(Boolean(pointerTrack?.samples.length || demoCursor?.points?.length));
-	const span = $derived(getItemSourceSpanSeconds(item, fps));
-	const hasClicks = $derived(
-		Boolean(
-			span &&
-			(pointerTrack?.buttons.some(
-				(b) => b.down && b.button === 0 && b.time >= span.start && b.time <= span.end
-			) ||
-				demoCursor?.points?.some((p) => p.click && p.time >= span.start && p.time <= span.end))
-		)
-	);
 	let feedback = $state('');
-	const active = $derived(list.find((z) => z.id === demoSession.selectedFocusId) ?? list.at(-1));
+	let busy = $state<'zoom' | 'trim' | null>(null);
+	/** Only a chosen zoom is highlighted, because the delete keys take what is highlighted. */
+	const active = $derived(
+		list.find((z) => z.id === editorSelection.partId) ?? (list.length === 1 ? list[0] : undefined)
+	);
 	function editing(_node: HTMLElement, id: string) {
 		demoSession.editing = id;
 		return {
 			update(next: string) {
 				id = next;
 				demoSession.editing = id;
-				demoSession.selectedFocusId = null;
 			},
 			destroy() {
 				if (demoSession.editing === id) demoSession.editing = null;
@@ -53,21 +47,48 @@
 			b = sourceBoundary(item, end * fps, fps);
 		edit(z, { start: Math.min(a, b), end: Math.max(a, b) });
 	}
+	async function zoomOnClicks() {
+		busy = 'zoom';
+		feedback = '';
+		try {
+			const result = await editorCommands.invoke('focus.zoomOnClicks', { itemId: item.id });
+			feedback = result.ok ? '' : result.message;
+		} finally {
+			busy = null;
+		}
+	}
+	async function trimDeadTime() {
+		busy = 'trim';
+		feedback = '';
+		try {
+			const result = await editorCommands.invoke('demo.trimDeadTime', { itemId: item.id });
+			feedback = result.ok ? '' : result.message;
+		} finally {
+			busy = null;
+		}
+	}
 </script>
 
 <Section
 	id="inspector.focus"
-	label={m.demo_focus()}
+	label={m.common_zoom()}
 	{defaultOpen}
-	summary={list.length ? m.demo_count({ count: list.length }) : undefined}
+	summary={list.length ? String(list.length) : undefined}
 >
 	<div class="grid min-w-0 gap-1 px-2.5 pb-2" use:editing={item.id}>
 		<div class="flex flex-wrap gap-1">
+			<Button size="sm" variant="outline" disabled={busy !== null} onclick={zoomOnClicks}
+				>{m.demo_zoom_on_clicks()}</Button
+			>
+			<Button size="sm" variant="ghost" disabled={busy !== null} onclick={trimDeadTime}
+				>{m.demo_trim_dead_time()}</Button
+			>
 			<Button
 				size="sm"
-				variant="outline"
+				variant="ghost"
+				disabled={busy !== null}
 				onclick={() => {
-					demoSession.selectedFocusId = null;
+					editorSelection.partId = null;
 					demoSession.target = { itemId: item.id, kind: 'focus' };
 					if (
 						timelineStore.currentFrame < item.from ||
@@ -76,22 +97,6 @@
 						setCurrentFrame(item.from);
 				}}>{m.demo_add()}</Button
 			>
-			<Button
-				size="sm"
-				variant="ghost"
-				onclick={() => editorCommands.invoke('focus.analyze', { itemId: item.id })}
-				>{m.demo_find()}</Button
-			>
-			{#if hasClicks}
-				<Button
-					size="sm"
-					variant="ghost"
-					onclick={async () => {
-						const result = await editorCommands.invoke('focus.autoFromCursor', { itemId: item.id });
-						feedback = result.ok ? '' : result.message;
-					}}>{m.demo_auto_clicks()}</Button
-				>
-			{/if}
 		</div>
 		{#if feedback}<p class="text-xs text-muted-foreground" role="alert">{feedback}</p>{/if}
 		{#if demoSession.target?.itemId === item.id}<p class="text-xs text-muted-foreground">
@@ -99,19 +104,30 @@
 			</p>{/if}
 		{#each list as z (z.id)}
 			{@const timing = focusInterval(item, z, fps)}
-			<Button
-				size="sm"
-				variant={active === z ? 'secondary' : 'ghost'}
-				class="justify-start tabular-nums"
-				onclick={() => {
-					demoSession.selectedFocusId = z.id;
-					setCurrentFrame(item.from + Math.round(timing.start * fps));
-				}}
-				>{timing.start.toFixed(2)} – {timing.end.toFixed(2)} s · {z.zoom.toFixed(1)}×{z.mode ===
-				'auto'
-					? ` · ${m.video_editor_quality_auto()}`
-					: ''}</Button
-			>
+			<div class="flex min-w-0 items-center gap-1">
+				<Button
+					size="sm"
+					variant={editorSelection.partId === z.id ? 'secondary' : 'ghost'}
+					aria-pressed={editorSelection.partId === z.id}
+					class="min-w-0 flex-1 justify-start tabular-nums"
+					onclick={() => {
+						editorSelection.partId = z.id;
+						setCurrentFrame(item.from + Math.round(timing.start * fps));
+					}}
+					>{timing.start.toFixed(2)} – {timing.end.toFixed(2)} s · {z.zoom.toFixed(1)}×{z.mode ===
+					'auto'
+						? ` · ${m.video_editor_quality_auto()}`
+						: ''}</Button
+				>
+				<Button
+					size="icon-sm"
+					variant="ghost"
+					aria-label={m.demo_remove()}
+					onclick={() => editorCommands.invoke('focus.remove', { itemId: item.id, focusId: z.id })}
+				>
+					<ThemeIcon role="delete" />
+				</Button>
+			</div>
 		{/each}
 		{#if active}
 			{@const z = active}
@@ -206,18 +222,12 @@
 					size="sm"
 					variant="outline"
 					onclick={() => {
-						demoSession.selectedFocusId = z.id;
+						editorSelection.partId = z.id;
 						demoSession.target = { itemId: item.id, kind: 'focus', focusId: z.id };
 						setCurrentFrame(item.from + Math.round(((t.start + t.end) / 2) * fps));
 					}}>{m.demo_retarget()}</Button
 				>
 			{/if}
-			<Button
-				size="sm"
-				variant="ghost"
-				onclick={() => editorCommands.invoke('focus.remove', { itemId: item.id, focusId: z.id })}
-				>{m.demo_remove()}</Button
-			>
 		{/if}
 	</div>
 </Section>

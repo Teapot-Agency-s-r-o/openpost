@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { Tip } from '@openpost/ui/components/tooltip';
 	import { Button } from '@openpost/ui/components/button';
 	import * as DropdownMenu from '@openpost/ui/components/dropdown-menu';
@@ -74,6 +75,7 @@
 	import CaptionStyleControls from './caption-style-controls.svelte';
 
 	const shell = getEditorShell();
+	const wide = new MediaQuery('(min-width: 1024px)');
 	const onedit = shell.scheduleAutosave;
 
 	let highlight = $state<SpeechCleanupKind | null>(null);
@@ -84,9 +86,21 @@
 	let modelOpen = $state(false);
 	let menuButton = $state<HTMLElement | null>(null);
 
+	function stableIds(previous: string[], next: string[]): string[] {
+		if (previous.length === next.length && previous.every((id, index) => id === next[index])) {
+			return previous;
+		}
+		return next;
+	}
+	let lastClipIds: string[] = [];
+	let lastAudibleIds: string[] = [];
 	const scope = $derived(speechPanel.scope);
-	const clipIds = $derived(speechScopeClipIds(scope, editorSelection.ids));
-	const audibleIds = $derived(transcribableClipIds(clipIds));
+	const clipIds = $derived(
+		(lastClipIds = stableIds(lastClipIds, speechScopeClipIds(scope, editorSelection.ids)))
+	);
+	const audibleIds = $derived(
+		(lastAudibleIds = stableIds(lastAudibleIds, transcribableClipIds(clipIds)))
+	);
 	const words = $derived(timelineTranscript(clipIds));
 	const mediaIds = $derived([...new Set(words.map((word) => word.mediaId))]);
 	const jobs = $derived(speechTranscriptionJobs(audibleIds));
@@ -347,8 +361,10 @@
 					onclick={() => {
 						modelOpen = false;
 						shell.dialogs.openSettings('models');
-					}}>{m.video_editor_manage_models()}</Button
+					}}
 				>
+					{m.video_editor_manage_models()}
+				</Button>
 			</Popover.Content>
 		</Popover.Root>
 	</div>
@@ -371,9 +387,9 @@
 				phase={progress?.stage}
 			>
 				{#snippet actions()}
-					<Button size="xs" variant="ghost" onclick={() => cancelSpeechTranscription(audibleIds)}
-						>{m.common_cancel()}</Button
-					>
+					<Button size="xs" variant="ghost" onclick={() => cancelSpeechTranscription(audibleIds)}>
+						{m.common_cancel()}
+					</Button>
 				{/snippet}
 			</LocalWorkProgress>
 		</div>
@@ -382,9 +398,9 @@
 	{#if failure && !busy}
 		<InlineNotice tone="error" size="compact" class="mx-2 mt-2 shrink-0" message={failure}>
 			{#snippet actions()}
-				<Button size="xs" variant="outline" onclick={() => void transcribe({ force: true })}
-					>{m.common_retry()}</Button
-				>
+				<Button size="xs" variant="outline" onclick={() => void transcribe({ force: true })}>
+					{m.common_retry()}
+				</Button>
 			{/snippet}
 		</InlineNotice>
 	{/if}
@@ -415,12 +431,13 @@
 							variant="outline"
 							class="mt-0.5"
 							onclick={() => void editorCommands.invoke('captions.import')}
-							>{m.video_editor_import_captions()}</Button
 						>
+							{m.video_editor_import_captions()}
+						</Button>
 					{:else}
-						<Button size="sm" class="mt-0.5" onclick={() => void transcribe()}
-							>{m.video_editor_speech_transcribe()}</Button
-						>
+						<Button size="sm" class="mt-0.5" onclick={() => void transcribe()}>
+							{m.video_editor_speech_transcribe()}
+						</Button>
 						{#if needsDownload}
 							<p class="text-[11px] text-[var(--video-editor-muted)] tabular-nums">
 								{downloadNote}
@@ -444,10 +461,11 @@
 							size="xs"
 							variant="outline"
 							onclick={() => void transcribe({ force: true, model: retryModel })}
-							>{m.video_editor_speech_retry_with({
-								model: transcriptionModelUiLabel(retryModel)
-							})}</Button
 						>
+							{m.video_editor_speech_retry_with({
+								model: transcriptionModelUiLabel(retryModel)
+							})}
+						</Button>
 					{/if}
 				{/snippet}
 			</InlineNotice>
@@ -474,8 +492,11 @@
 								onclick={() => (highlight = highlight === kind ? null : kind)}
 							>
 								{chipLabel(kind)}
-								{#if pending}<span class="text-[var(--video-editor-muted)]">…</span
-									>{:else if count > 0}<span class="tabular-nums">{count}</span>{/if}
+								{#if pending}
+									<span class="text-[var(--video-editor-muted)]">…</span>
+								{:else if count > 0}
+									<span class="tabular-nums">{count}</span>
+								{/if}
 							</button>
 						</span>
 					{/snippet}
@@ -491,8 +512,13 @@
 							})}
 						>
 							{#snippet trigger(props)}
-								<Button {...props} size="xs" variant="outline" onclick={() => applyChip(highlight!)}
-									>{highlight === 'pause'
+								<Button
+									{...props}
+									size="xs"
+									variant="outline"
+									onclick={() => applyChip(highlight!)}
+								>
+									{highlight === 'pause'
 										? m.video_editor_speech_shorten_pauses()
 										: m.video_editor_speech_remove_action_seconds({
 												action:
@@ -500,8 +526,8 @@
 														? m.video_editor_speech_remove_fillers()
 														: m.video_editor_speech_remove_repeats(),
 												duration: formatSpeechSeconds(highlightSeconds)
-											})}</Button
-								>
+											})}
+								</Button>
 							{/snippet}
 						</Tip>
 					{/if}
@@ -512,8 +538,10 @@
 						onclick={() => {
 							reviewLoaded = true;
 							reviewOpen = true;
-						}}>{m.video_editor_speech_review()}</Button
+						}}
 					>
+						{m.video_editor_speech_review()}
+					</Button>
 				</div>
 			{/if}
 		</div>
@@ -531,7 +559,7 @@
 				id="speech.captions"
 				label={m.video_editor_speech_captions()}
 				summary={captionsOn ? undefined : m.video_editor_export_captions_off()}
-				defaultOpen
+				defaultOpen={wide.current}
 			>
 				{#snippet actions()}
 					<EditorSwitch

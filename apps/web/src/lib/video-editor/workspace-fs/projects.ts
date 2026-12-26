@@ -10,6 +10,7 @@ import { captureTelemetryEvent } from '@openpost/telemetry';
  */
 
 import type { Project } from '../project/types';
+import { clearRenderAheadProject } from '../export/render-ahead/piece-store';
 import { migrateProjectDocument } from '../project/defaults';
 import { ensureProjectUpgradeBackup as ensureProjectUpgradeBackupTransaction } from '../project/project-upgrade';
 import { createLogger } from '@openpost/editor-shared/workspace';
@@ -402,7 +403,8 @@ export async function updateProject(
 		}
 		return restoreRootFolderHandle(nextSerialized);
 	} catch (error) {
-		logger.error(`updateProject(${id}) failed`, error);
+		// Whoever asked for the change shows and reports the failure.
+		logger.warn(`updateProject(${id}) failed`, error);
 		throw error;
 	}
 }
@@ -414,6 +416,7 @@ export async function deleteProject(id: string): Promise<void> {
 		await deleteHandle('project-folder', id).catch((error) => {
 			logger.warn(`Failed to clean project-folder handle for ${id}`, error);
 		});
+		await clearRenderAheadProject(undefined, id).catch(() => undefined);
 		await refreshIndex(root);
 	} catch (error) {
 		logger.error(`deleteProject(${id}) failed`, error);

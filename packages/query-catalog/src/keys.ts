@@ -60,6 +60,7 @@ export const openPostQueryKeys = {
       page: QueryPage,
       search = "",
       filters?: ActivityPublicationFilters,
+      accountId = "",
     ) => {
       const normalized = normalizeActivityFilters(filters);
       return [
@@ -69,6 +70,7 @@ export const openPostQueryKeys = {
           limit: page.limit,
           ...(search.trim() ? { search: search.trim() } : {}),
           ...(normalized ? { filters: normalized } : {}),
+          ...(accountId ? { accountId } : {}),
         },
       ] as const;
     },
@@ -84,6 +86,8 @@ export const openPostQueryKeys = {
             : {}),
         },
       ] as const,
+    version: (workspaceId: string, renditionId: string) =>
+      [...openPostWorkspaceKey(workspaceId), "publications", "version", renditionId] as const,
     detail: (workspaceId: string, publicationId: string) =>
       [...openPostWorkspaceKey(workspaceId), "publications", "detail", publicationId] as const,
   },

@@ -250,7 +250,7 @@
 				if (!isCurrentSubmission()) return;
 				await applyWorkspaceTimezone(isCurrentSubmission);
 				if (!isCurrentSubmission()) return;
-				await goto(resolveAppPath(websiteAddress(website) ? resumeTarget() : '/'));
+				await goto(resolveAppPath(websiteAddress(website) ? resumeTarget() : '/today'));
 				return;
 			}
 			const { choice, workspaceID, attemptID } = await createWithCheckout();
@@ -326,7 +326,7 @@
 				{m.onboarding_managed_help()}
 			</p>
 		{:else}
-			<form class="space-y-6" onsubmit={confirmWelcome}>
+			<form class="space-y-6" onsubmit={confirmWelcome} data-replay-words>
 				<FormField
 					id="workspace-name"
 					label={m.common_workspace_name()}

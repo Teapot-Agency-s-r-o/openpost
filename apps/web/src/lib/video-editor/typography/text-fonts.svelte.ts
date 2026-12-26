@@ -64,23 +64,34 @@ function drawnText(item: TimelineItem): string {
 
 /**
  * Load every font the project draws with, inside nested sequences too. A font that fails to load
- * falls back, as in preview.
+ * falls back, as in preview. Returns false when one did.
  */
-export async function loadTextFonts(project: Pick<Project, 'timeline'>): Promise<void> {
+export async function loadTextFonts(project: Pick<Project, 'timeline'>): Promise<boolean> {
 	const fonts = fontSet();
-	if (!fonts) return;
+	if (!fonts) return true;
 	const items = [
 		...(project.timeline?.items ?? []),
 		...(project.timeline?.compositions ?? []).flatMap((composition) => composition.items)
 	];
-	await Promise.all(
-		items
-			.filter((item) => item.type === 'text' || item.type === 'subtitle')
-			.flatMap((item) => {
-				const text = drawnText(item);
-				return fontSpecs(item).map((spec) => fonts.load(spec, text).catch(() => []));
-			})
+	// Deduplicate by CSS font spec and unique characters so timelines with hundreds of captions
+	// issue one FontFaceSet.load call per face instead of one per caption item.
+	const charsBySpec = new Map<string, Set<string>>();
+	for (const item of items) {
+		if (item.type !== 'text' && item.type !== 'subtitle') continue;
+		const text = drawnText(item);
+		for (const spec of fontSpecs(item)) {
+			let chars = charsBySpec.get(spec);
+			if (!chars) {
+				chars = new Set<string>();
+				charsBySpec.set(spec, chars);
+			}
+			for (const ch of text) chars.add(ch);
+		}
+	}
+	const loaded = await Promise.allSettled(
+		[...charsBySpec].map(([spec, chars]) => fonts.load(spec, [...chars].join('')))
 	);
+	return loaded.every(({ status }) => status === 'fulfilled');
 }
 
 /** A font face a worker can register for itself. */

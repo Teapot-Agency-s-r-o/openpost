@@ -610,13 +610,13 @@ export const generatedActionRequestMappers = [
         },
         {
           in: "query",
-          name: "social_account_ids",
+          name: "social_account_id",
           required: false,
           type: "string",
         },
         {
           in: "query",
-          name: "review_state",
+          name: "rendition_id",
           required: false,
           type: "string",
         },

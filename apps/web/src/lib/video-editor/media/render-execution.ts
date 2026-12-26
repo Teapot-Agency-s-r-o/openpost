@@ -1,10 +1,21 @@
-import { canEncodeVideo } from 'mediabunny';
 import { abortError, isAbortError, throwIfAborted } from '#lib/errors.ts';
 import { ignoreAsyncCleanupError, ignoreCleanupError } from '#lib/cleanup.ts';
-import { isProfilingEnabled, startProfileSpan } from '#lib/performance/profiling.ts';
+import { startProfileSpan } from '#lib/performance/profiling.ts';
 import type { Project } from '../project/types';
-import { exportStorageRoot } from '../workspace-fs/export-storage';
+import { exportWorkspaceId } from '../workspace-fs/export-storage';
+import {
+	createCachedAudioEncoder,
+	createCachedSegmentEncoder,
+	type CachedSegmentExecutionPlan
+} from '../export/render-ahead/cached-export';
+import {
+	renderAheadController,
+	type ExportRenderAheadSession
+} from '../export/render-ahead/controller.svelte';
+import { renderAheadStore } from '../export/render-ahead/piece-store';
+import { renderAheadScopeForWorkspace } from '../export/render-ahead/version';
 import { mediaPool } from './pool.svelte';
+import { pauseProxies } from './proxy-client';
 import type {
 	AudioExportOptions,
 	RenderedExportArtifact,
@@ -13,26 +24,33 @@ import type {
 	RenderExportResult
 } from './render-export';
 import { saveRenderedExportArtifact } from './persist-rendered-export';
-import { planExport } from '../export/export-plan';
-import { pageFontFaces } from '../typography/text-fonts.svelte';
-import {
-	encodeSegmentsInWorkers,
-	segmentWorkerLimits,
-	SPLICE_FAILED,
-	type OpenSegmentWorker,
-	type VideoSegmentEncoder
-} from './render-segments';
+import { recordExportReceipt } from '../export/export-time-map';
+import { planExportForRender } from '../export/export-plan';
+import { segmentWorkerLimits, SPLICE_FAILED } from './render-segments';
+import { markHardwareEncoderFailed, probeSummaryFromCapabilities } from './hardware-export-probe';
+import { finalizeExportTimingReport, recordExportTimingReport } from './export-timing-report';
 import type {
 	RenderExportWorkerRequest,
 	RenderExportWorkerResponse,
-	WorkerImageSequenceExportOptions,
-	WorkerRenderStartBase
+	WorkerImageSequenceExportOptions
 } from './render-export-worker.types';
-import { ensureAudioEncoder } from './audio-encoders';
-import { audioPacketRanges } from './audio-ranges';
 import type { AudioEncoder } from './export-audio';
-import type { MediaMetadata } from '@openpost/editor-shared/media';
-import type { ImageSequenceExportOptions, ImageSequenceResult } from './image-sequence-export';
+import type { ImageSequenceResult } from './image-sequence-export';
+import {
+	createRenderWorker,
+	createWorkerSegmentRunContext,
+	defaultRenderExecutionDependencies,
+	resolveExportWorkerPlan,
+	segmentWorkerOpener,
+	startRenderWorkerMessage,
+	workerAudioEncoder,
+	workerRoot,
+	workerSegmentEncoder,
+	type RenderExecutionDependencies,
+	type RenderWorkerPort
+} from './render-workers';
+
+export type { RenderExecutionDependencies, RenderWorkerPort };
 
 export interface ImageSequenceExecutionJob {
 	project: Project;
@@ -48,48 +66,6 @@ function isDirectoryDestination(
 	return destination !== undefined && destination !== 'workspace' && destination !== 'zip';
 }
 
-export interface RenderWorkerPort extends EventTarget {
-	postMessage(message: RenderExportWorkerRequest): void;
-	terminate(): void;
-}
-
-export interface RenderExecutionDependencies {
-	workerAvailable: () => boolean;
-	createWorker: () => RenderWorkerPort;
-	workspaceRoot: (
-		projectId: string
-	) => FileSystemDirectoryHandle | null | Promise<FileSystemDirectoryHandle | null>;
-	media: () => MediaMetadata[];
-	renderImageSequenceMain: (
-		project: Project,
-		options: ImageSequenceExportOptions
-	) => Promise<ImageSequenceResult>;
-}
-
-/** With fewer cores the picture takes longer than the sound. */
-const MIN_CORES_FOR_TWO_SOUND_WORKERS = 8;
-
-const defaultDependencies: RenderExecutionDependencies = {
-	workerAvailable: () => typeof Worker !== 'undefined',
-	createWorker: () =>
-		new Worker(new URL('./render-export.worker.ts', import.meta.url), { type: 'module' }),
-	workspaceRoot: exportStorageRoot,
-	media: () => mediaPool.mediaList,
-	renderImageSequenceMain: async (project, options) => {
-		const { renderImageSequenceToWorkspace } = await import('./image-sequence-export');
-		return renderImageSequenceToWorkspace(project, options);
-	}
-};
-
-function cloneMedia(media: MediaMetadata): MediaMetadata {
-	const { fileHandle, ...serializable } = media;
-	return {
-		// SAFETY: every metadata field except the separately restored file handle is JSON data.
-		...(JSON.parse(JSON.stringify(serializable)) as Omit<MediaMetadata, 'fileHandle'>),
-		fileHandle
-	};
-}
-
 function fallbackReason(error: Error | string): string | null {
 	const message = error instanceof Error ? error.message : String(error);
 	return message.startsWith('WORKER_REQUIRES_MAIN_THREAD:') ||
@@ -100,220 +76,37 @@ function fallbackReason(error: Error | string): string | null {
 		: null;
 }
 
-function startMessage(
-	requestId: string,
-	project: Project,
-	workspaceRoot: FileSystemDirectoryHandle,
-	dependencies: RenderExecutionDependencies
-): WorkerRenderStartBase {
-	return {
-		type: 'start',
-		requestId,
-		project,
-		media: dependencies.media().map(cloneMedia),
-		fonts: pageFontFaces(),
-		workspaceRoot,
-		profiling: isProfilingEnabled()
-	};
-}
-
-function createRenderWorker(dependencies: RenderExecutionDependencies): RenderWorkerPort {
-	try {
-		return dependencies.createWorker();
-	} catch (error) {
-		throw new Error(`WORKER_UNAVAILABLE:create:${String(error)}`);
-	}
-}
-
-/** Starts a worker on one request and reports its answers and its crashes. */
-function openRenderWorker(
-	dependencies: RenderExecutionDependencies,
-	request: Extract<RenderExportWorkerRequest, { type: 'start' }>,
-	onResponse: (response: RenderExportWorkerResponse) => void
-): RenderWorkerPort {
-	const worker = createRenderWorker(dependencies);
-	const { requestId } = request;
-	const fail = (error: string): void => onResponse({ type: 'error', requestId, error });
-	worker.addEventListener('message', (event) => {
-		if (!(event instanceof MessageEvent)) return;
-		const response: RenderExportWorkerResponse = event.data;
-		if (response.requestId === requestId) onResponse(response);
-	});
-	worker.addEventListener('messageerror', () =>
-		fail('WORKER_RUNTIME_ERROR:message-deserialization')
-	);
-	worker.addEventListener('error', (event) =>
-		fail(
-			`WORKER_RUNTIME_ERROR:${event instanceof ErrorEvent ? event.message : 'unknown worker error'}`
-		)
-	);
-	try {
-		worker.postMessage(request);
-	} catch (error) {
-		worker.terminate();
-		throw new Error(`WORKER_MESSAGE_ERROR:${String(error)}`);
-	}
-	return worker;
-}
-
-function segmentWorkerOpener(
-	workspaceRoot: FileSystemDirectoryHandle,
-	dependencies: RenderExecutionDependencies
-): OpenSegmentWorker {
-	return (job, onEvent) => {
-		const requestId = crypto.randomUUID();
-		const worker = openRenderWorker(
-			dependencies,
-			{
-				...startMessage(requestId, job.project, workspaceRoot, dependencies),
-				mode: 'video-segments',
-				settings: job.settings
-			},
-			(response) => {
-				switch (response.type) {
-					case 'segment-ready':
-					case 'segment-frame':
-					case 'segment-encoded':
-					case 'error':
-						onEvent(response);
-				}
-			}
-		);
-		return {
-			encode: (segment) => worker.postMessage({ type: 'encode-segment', requestId, segment }),
-			terminate: () => worker.terminate()
-		};
-	};
-}
-
-/** Mixes and encodes sound in a worker, which asks for the next part only when one is taken. */
-function oneWorkerAudioEncoder(
-	project: Project,
-	workspaceRoot: FileSystemDirectoryHandle,
-	dependencies: RenderExecutionDependencies
-): AudioEncoder {
-	return async function* (job, signal) {
-		throwIfAborted(signal, 'Render cancelled');
-		const requestId = crypto.randomUUID();
-		// The worker waits for an answer to each part, so one response is under way at most.
-		let arrival = Promise.withResolvers<RenderExportWorkerResponse>();
-		const worker = openRenderWorker(
-			dependencies,
-			{
-				...startMessage(requestId, project, workspaceRoot, dependencies),
-				mode: 'audio',
-				job
-			},
-			(response) => arrival.resolve(response)
-		);
-		const onAbort = (): void => arrival.resolve({ type: 'cancelled', requestId });
-		signal?.addEventListener('abort', onAbort, { once: true });
-		try {
-			for (;;) {
-				const response = await arrival.promise;
-				throwIfAborted(signal, 'Render cancelled');
-				if (response.type === 'audio-complete') return;
-				if (response.type === 'cancelled') throw abortError('Render cancelled');
-				if (response.type === 'error') throw new Error(response.error);
-				if (response.type !== 'audio-part')
-					throw new Error(`WORKER_RUNTIME_ERROR:unexpected ${response.type}`);
-				arrival = Promise.withResolvers();
-				worker.postMessage({ type: 'batch-ack', requestId, batchId: response.batchId });
-				yield response.part;
-				throwIfAborted(signal, 'Render cancelled');
-			}
-		} finally {
-			signal?.removeEventListener('abort', onAbort);
-			worker.terminate();
-		}
-	};
-}
-
-async function collect<T>(items: AsyncIterable<T>): Promise<T[]> {
-	const collected: T[] = [];
-	for await (const item of items) collected.push(item);
-	return collected;
-}
-
-/** Long sound is made by two workers, so the finished picture does not have to wait for it. */
-function workerAudioEncoder(
-	project: Project,
-	workspaceRoot: FileSystemDirectoryHandle,
-	dependencies: RenderExecutionDependencies
-): AudioEncoder {
-	const encode = oneWorkerAudioEncoder(project, workspaceRoot, dependencies);
-	return async function* (job, signal) {
-		const splits =
-			navigator.hardwareConcurrency >= MIN_CORES_FOR_TWO_SOUND_WORKERS &&
-			(await ensureAudioEncoder(job.codec));
-		const ranges = splits ? audioPacketRanges(job.entries, job.durationSeconds, 2) : [];
-		if (ranges.length < 2) {
-			yield* encode(job, signal);
-			return;
-		}
-		const ending = new AbortController();
-		const stop = signal ? AbortSignal.any([signal, ending.signal]) : ending.signal;
-		const [first, ...later] = ranges.map((range) => encode({ ...job, range }, stop));
-		// Encoded sound is small, so later ranges wait here instead of holding up their worker.
-		const waiting = later.map(collect);
-		for (const parts of waiting) parts.catch(() => undefined);
-		try {
-			yield* first!;
-			for (const parts of waiting) yield* await parts;
-		} finally {
-			ending.abort();
-		}
-	};
-}
-
-async function workerRoot(
-	projectId: string,
-	dependencies: RenderExecutionDependencies
-): Promise<FileSystemDirectoryHandle> {
-	if (!dependencies.workerAvailable()) throw new Error('WORKER_UNAVAILABLE:worker-api');
-	const workspaceRoot = await dependencies.workspaceRoot(projectId);
-	if (!workspaceRoot) throw new Error('WORKER_UNAVAILABLE:workspace-root');
-	return workspaceRoot;
-}
-
-/** Several workers when the computer has the cores for them, so the page itself stays free. */
-function workerSegmentEncoder(
-	workspaceRoot: FileSystemDirectoryHandle,
-	dependencies: RenderExecutionDependencies
-): VideoSegmentEncoder {
-	// SAFETY: Chromium reports deviceMemory; elsewhere it is missing and only the cores count.
-	const { deviceMemory } = navigator as Navigator & { deviceMemory?: number };
-	const openWorker = segmentWorkerOpener(workspaceRoot, dependencies);
-	return async function* (job) {
-		const splices = job.pieces?.some((piece) => piece.splice) ?? false;
-		const { codec, width, height, bitrate } = job.settings;
-		const hardware = await canEncodeVideo(codec, {
-			width,
-			height,
-			bitrate,
-			hardwareAcceleration: 'prefer-hardware'
-		}).catch(() => false);
-		const media = job.media ?? dependencies.media();
-		const videos = media.filter((entry) => entry.mimeType.startsWith('video/'));
-		const limits = segmentWorkerLimits(navigator.hardwareConcurrency, deviceMemory, splices, {
-			width,
-			height,
-			hardware,
-			sourcePixels: Math.max(0, ...videos.map((entry) => entry.width * entry.height))
-		});
-		yield* encodeSegmentsInWorkers({ ...job, media }, limits, openWorker);
-	};
-}
-
 /** Render or copy the timeline as the export plan says. Callers without a plan get the preflight's. */
 export async function renderVideoExport(
 	project: Project,
 	options: RenderExportOptions = {}
 ): Promise<RenderExportResult> {
+	const workspaceId = options.storageWorkspaceId ?? exportWorkspaceId(project.id);
+	const renderAheadSession = renderAheadController.beginExport({
+		projectId: project.id,
+		workspaceId
+	});
+	const resumeProxies = pauseProxies();
+	try {
+		return await runVideoExport(project, options, workspaceId, renderAheadSession);
+	} finally {
+		resumeProxies();
+		renderAheadSession.release();
+	}
+}
+
+async function runVideoExport(
+	project: Project,
+	options: RenderExportOptions,
+	workspaceId: string | undefined,
+	renderAheadSession: ExportRenderAheadSession
+): Promise<RenderExportResult> {
 	const { signal } = options;
+	const usePieceStore = options.usePieceStore !== false;
+	if (!usePieceStore) renderAheadSession.abortRemaining();
 	const plan =
 		options.plan ??
-		(await planExport(
+		(await planExportForRender(
 			project,
 			{
 				format: options.format ?? 'webm',
@@ -326,41 +119,198 @@ export async function renderVideoExport(
 			mediaPool.mediaList,
 			signal
 		));
+	if (plan.kind !== 'render') renderAheadSession.abortRemaining();
 	const finishProfile = startProfileSpan('Export', 'video');
+	const runContext = createWorkerSegmentRunContext();
+	const slowHwAbort = new AbortController();
+	let slowHwTriggered = false;
+	runContext.onSlowHardwareDetected = () => {
+		if (slowHwTriggered) return;
+		slowHwTriggered = true;
+		slowHwAbort.abort();
+	};
+	const firstAttemptSignal = signal
+		? AbortSignal.any([signal, slowHwAbort.signal])
+		: slowHwAbort.signal;
 	try {
 		const { renderMultiTrackVideoArtifact } = await import('./render-export');
 		const render = (
-			encoders: Pick<RenderExportOptions, 'encodeSegments' | 'encodeAudio' | 'copyPictures'>
+			encoders: Pick<RenderExportOptions, 'encodeSegments' | 'encodeAudio' | 'copyPictures'>,
+			attemptSignal: AbortSignal | undefined = signal
 		): Promise<RenderedExportArtifact> =>
 			renderMultiTrackVideoArtifact(project, {
 				...options,
+				signal: attemptSignal,
 				plan,
 				projectId: project.id,
+				onFinalizeTiming: (finalizeMs) => {
+					runContext.finalizeMs = finalizeMs;
+				},
 				...encoders
 			});
 		let artifact: RenderedExportArtifact;
 		let threadFallbackReason: string | undefined;
+		let cachedFrames = 0;
 		try {
 			// Workers make the picture and the sound; the page writes the file.
-			const root = await workerRoot(project.id, defaultDependencies);
-			const encoders = {
-				encodeSegments: workerSegmentEncoder(root, defaultDependencies),
-				encodeAudio: workerAudioEncoder(project, root, defaultDependencies)
-			};
-			artifact = await render(encoders).catch((error: Error) => {
-				if (!error.message?.startsWith(SPLICE_FAILED)) throw error;
-				return render({ ...encoders, copyPictures: false });
+			const root = await workerRoot(project.id, defaultRenderExecutionDependencies);
+			const rawAudioEncoder = workerAudioEncoder(project, root, defaultRenderExecutionDependencies);
+			const openWorker = segmentWorkerOpener(root, defaultRenderExecutionDependencies);
+			// SAFETY: Chromium reports deviceMemory; elsewhere it is missing and only the cores count.
+			const { deviceMemory } = navigator as Navigator & { deviceMemory?: number };
+			const mediaList = defaultRenderExecutionDependencies.media();
+			const videoSources = mediaList.filter((entry) => entry.mimeType.startsWith('video/'));
+			const sourcePixels = Math.max(0, ...videoSources.map((entry) => entry.width * entry.height));
+			const width = options.width ?? project.metadata.width;
+			const height = options.height ?? project.metadata.height;
+			const encoders = usePieceStore
+				? {
+						encodeSegments: createCachedSegmentEncoder({
+							workspaceId,
+							quality: options.quality ?? 'standard',
+							limitsFor: (splices, hardware) =>
+								segmentWorkerLimits(navigator.hardwareConcurrency, deviceMemory, splices, {
+									width,
+									height,
+									hardware,
+									sourcePixels
+								}),
+							resolveExecution: async (job): Promise<CachedSegmentExecutionPlan> => {
+								const resolved = await resolveExportWorkerPlan(
+									job,
+									defaultRenderExecutionDependencies,
+									runContext
+								);
+								return {
+									settings: resolved.baseSettings,
+									limits: (hasMissingSplices) => ({
+										total: hasMissingSplices
+											? resolved.plan.totalWorkers
+											: resolved.plan.encodingWorkers,
+										encoding: resolved.plan.encodingWorkers,
+										hwEncoding: resolved.plan.hwWorkers
+									}),
+									workerSettings: resolved.workerSettings,
+									encoderDescription: resolved.plan.hwWorkers
+										? resolved.plan.hwDescription
+										: undefined,
+									onTiming: resolved.onTiming
+								};
+							},
+							openWorker,
+							media: defaultRenderExecutionDependencies.media,
+							onCachedFrames: (frames) => {
+								cachedFrames += frames;
+							},
+							claimInFlight: renderAheadSession.claimInFlight,
+							onNoClaim: renderAheadSession.abortRemaining
+						}),
+						encodeAudio: createCachedAudioEncoder({
+							projectId: project.id,
+							workspaceId,
+							media: defaultRenderExecutionDependencies.media,
+							inner: rawAudioEncoder
+						})
+					}
+				: {
+						encodeSegments: workerSegmentEncoder(
+							root,
+							defaultRenderExecutionDependencies,
+							runContext
+						),
+						encodeAudio: rawAudioEncoder
+					};
+			artifact = await render(encoders, firstAttemptSignal).catch(async (error: Error) => {
+				if (slowHwTriggered && !signal?.aborted) {
+					slowHwTriggered = false;
+					if (usePieceStore) {
+						await renderAheadStore
+							.clearHardwareVideoPieces(renderAheadScopeForWorkspace(workspaceId), project.id)
+							.catch(() => undefined);
+					}
+					cachedFrames = 0;
+					renderAheadSession.abortRemaining();
+					return await render({ ...encoders, copyPictures: options.copyPictures }, signal);
+				}
+				if (error.message?.startsWith(SPLICE_FAILED)) {
+					cachedFrames = 0;
+					renderAheadSession.abortRemaining();
+					return await render({ ...encoders, copyPictures: false }, signal);
+				}
+				// If a hardware encoder failed mid-export, mark this browser+settings bucket as
+				// software-only, discard pieces that encoder produced, and retry cleanly.
+				if (
+					!isAbortError(error) &&
+					!fallbackReason(error) &&
+					runContext.plan &&
+					runContext.plan.hwWorkers > 0 &&
+					runContext.codec
+				) {
+					markHardwareEncoderFailed(
+						runContext.codec,
+						runContext.width,
+						runContext.height,
+						runContext.fps,
+						runContext.capabilities?.swConfig ?? null,
+						runContext.bitrate
+					);
+					if (usePieceStore) {
+						await renderAheadStore
+							.clearHardwareVideoPieces(renderAheadScopeForWorkspace(workspaceId), project.id)
+							.catch(() => undefined);
+					}
+					cachedFrames = 0;
+					renderAheadSession.abortRemaining();
+					return await render({ ...encoders, copyPictures: options.copyPictures }, signal);
+				}
+				throw error;
 			});
 		} catch (cause) {
+			renderAheadSession.abortRemaining();
 			const error = cause instanceof Error ? cause : String(cause);
 			const reason = isAbortError(error) ? null : fallbackReason(error);
 			if (!reason) throw cause;
 			throwIfAborted(signal, 'Render cancelled');
 			threadFallbackReason = reason;
+			cachedFrames = 0;
 			artifact = await render({});
 		}
+		if (runContext.plan) {
+			recordExportTimingReport(
+				finalizeExportTimingReport({
+					mode: runContext.plan.mode,
+					composition: runContext.plan.composition,
+					width: runContext.width,
+					height: runContext.height,
+					fps: runContext.fps,
+					totalFrames: runContext.totalFrames,
+					segments: runContext.segments,
+					hwWorkers: runContext.plan.hwWorkers,
+					swWorkers: runContext.plan.swWorkers,
+					copyWorkers: Math.max(0, runContext.plan.totalWorkers - runContext.plan.encodingWorkers),
+					probeMs: runContext.capabilities?.probeMs ?? 0,
+					totalMs: performance.now() - runContext.startedAt,
+					finalizeMs: runContext.finalizeMs,
+					stats: runContext.stats,
+					probe: runContext.capabilities
+						? probeSummaryFromCapabilities(runContext.capabilities)
+						: null
+				})
+			);
+		}
 		const saved = await saveRenderedExportArtifact(project.id, artifact);
-		return { ...saved, threadFallbackReason };
+		await recordExportReceipt(project.id, {
+			project,
+			sequenceId: options.sequenceId,
+			revision: options.revision,
+			fileName: saved.fileName,
+			savedPath: saved.relPath,
+			range: options.range,
+			mediaList: mediaPool.mediaList
+		});
+		const cachedSeconds =
+			cachedFrames > 0 ? cachedFrames / Math.max(1, project.metadata.fps) : undefined;
+		return { ...saved, cachedSeconds, threadFallbackReason };
 	} finally {
 		finishProfile?.();
 	}
@@ -372,7 +322,7 @@ export async function renderAudioExport(
 ): Promise<RenderExportResult> {
 	const plan =
 		options.plan ??
-		(await planExport(
+		(await planExportForRender(
 			project,
 			{ format: options.format, range: options.range },
 			mediaPool.mediaList,
@@ -391,8 +341,10 @@ export async function renderAudioExport(
 		let artifact: RenderedExportArtifact;
 		let threadFallbackReason: string | undefined;
 		try {
-			const root = await workerRoot(project.id, defaultDependencies);
-			artifact = await render(workerAudioEncoder(project, root, defaultDependencies));
+			const root = await workerRoot(project.id, defaultRenderExecutionDependencies);
+			artifact = await render(
+				workerAudioEncoder(project, root, defaultRenderExecutionDependencies)
+			);
 		} catch (cause) {
 			const error = cause instanceof Error ? cause : String(cause);
 			const reason = isAbortError(error) ? null : fallbackReason(error);
@@ -401,7 +353,17 @@ export async function renderAudioExport(
 			threadFallbackReason = reason;
 			artifact = await render();
 		}
-		return { ...(await saveRenderedExportArtifact(project.id, artifact)), threadFallbackReason };
+		const saved = await saveRenderedExportArtifact(project.id, artifact);
+		await recordExportReceipt(project.id, {
+			project,
+			sequenceId: options.sequenceId,
+			revision: options.revision,
+			fileName: saved.fileName,
+			savedPath: saved.relPath,
+			range: options.range,
+			mediaList: mediaPool.mediaList
+		});
+		return { ...saved, threadFallbackReason };
 	} finally {
 		finishProfile?.();
 	}
@@ -510,7 +472,10 @@ async function renderImageSequenceInWorker(
 			if (settled || finalizing) return;
 			finalizing = true;
 			ignoreCleanupError(() =>
-				worker.postMessage({ type: 'cancel', requestId } satisfies RenderExportWorkerRequest)
+				worker.postMessage({
+					type: 'cancel',
+					requestId
+				} satisfies RenderExportWorkerRequest)
 			);
 			void cleanupOwnedOutput().finally(() => {
 				if (settled) return;
@@ -637,7 +602,7 @@ async function renderImageSequenceInWorker(
 		worker.addEventListener('error', onError);
 		job.signal?.addEventListener('abort', onAbort, { once: true });
 		const request: RenderExportWorkerRequest = {
-			...startMessage(requestId, job.project, workspaceRoot, dependencies),
+			...startRenderWorkerMessage(requestId, job.project, workspaceRoot, dependencies),
 			mode: 'image-sequence',
 			options: job.options
 		};
@@ -655,7 +620,7 @@ async function renderImageSequenceInWorker(
 
 export async function renderImageSequenceExport(
 	job: ImageSequenceExecutionJob,
-	dependencies: RenderExecutionDependencies = defaultDependencies
+	dependencies: RenderExecutionDependencies = defaultRenderExecutionDependencies
 ): Promise<ImageSequenceExecutionOutcome> {
 	const destIsZip = job.destination === 'zip';
 	if (destIsZip) {
@@ -683,7 +648,11 @@ export async function renderImageSequenceExport(
 				signal: job.signal,
 				onProgress: job.onProgress
 			});
-			return { result: dirResult, renderPath: 'main-thread', fallbackReason: reason };
+			return {
+				result: dirResult,
+				renderPath: 'main-thread',
+				fallbackReason: reason
+			};
 		}
 		const result = await dependencies.renderImageSequenceMain(job.project, {
 			...job.options,

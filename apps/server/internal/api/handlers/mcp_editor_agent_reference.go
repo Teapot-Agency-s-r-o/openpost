@@ -19,7 +19,7 @@ var editorReferenceKinds = []string{"guide", "operation", "action", "command", "
 
 func mcpEditorReferenceTool() mcpOperationDefinition {
 	return editorAgentTool("editor_reference", "Editor operation reference",
-		"Search and page the editor reference instead of reading it whole. kind narrows to guide (units, batches, queue rules), operation (MCP tools), action (the original video_edit and image_edit action kinds), command (Video Editor commands with JSON Schema arguments, read live from the connected editor) or recipe (worked workflows). query matches names and descriptions. Start with kind guide, then command with a query such as \"caption\" or \"track\".",
+		"Search and page the editor reference instead of reading it whole. kind narrows to guide (units, batches, queue rules), operation (MCP tools), action (the original video_edit and image_edit action kinds), command (editor commands with JSON Schema arguments for video_edit or image_edit, read live from the connected editor) or recipe (worked workflows). query matches names and descriptions. Start with kind guide, then command with a query such as \"caption\" or, with editor_kind image, \"design.compose\".",
 		mcpOperationQuery, map[string]any{
 			"editor_kind": map[string]any{"type": "string", "enum": []string{"video", "image"}, "default": "video"},
 			"kind":        map[string]any{"type": "string", "enum": editorReferenceKinds},
@@ -51,11 +51,12 @@ func mcpTranscriptInspectTool() mcpOperationDefinition {
 
 func mcpProjectListTool() mcpOperationDefinition {
 	fields := editorAgentSessionField()
-	fields["storage"] = map[string]any{"type": "string", "enum": []string{"cloud", "local"}, "description": "Defaults to the storage of the open project."}
+	fields["storage"] = map[string]any{"type": "string", "enum": []string{"cloud", "local"}, "description": "Video Editor only. Defaults to the storage of the open project."}
+	fields["query"] = map[string]any{"type": "string", "maxLength": 200, "description": "Image Editor only: words of the design title."}
 	fields["offset"] = map[string]any{"type": "integer", "minimum": 0}
 	fields["limit"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 200}
-	return editorAgentTool("project_list", "List video projects",
-		"List the Video Editor projects the connected tab can open (cloud projects of the Workspace, or projects on this device), most recent first, with ids for project_open.",
+	return editorAgentTool("project_list", "List projects or designs",
+		"List what the connected tab can open, most recent first, with ids for project_open: Video Editor projects (cloud projects of the Workspace, or projects on this device), or the designs of the Workspace when the tab is an Image Editor.",
 		mcpOperationQuery, fields)
 }
 
@@ -63,13 +64,15 @@ func mcpProjectCreateTool() mcpOperationDefinition {
 	fields := editorAgentSessionField()
 	fields["request_id"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 160}
 	fields["name"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 200}
-	fields["width"] = map[string]any{"type": "integer", "minimum": 320, "maximum": 7680, "default": 1920}
-	fields["height"] = map[string]any{"type": "integer", "minimum": 240, "maximum": 4320, "default": 1080, "description": "Use 1080x1920 for vertical video."}
-	fields["fps"] = map[string]any{"type": "integer", "enum": []int{24, 25, 30, 50, 60}, "default": 30}
-	fields["storage"] = map[string]any{"type": "string", "enum": []string{"cloud", "local"}, "description": "Defaults to the storage of the open project."}
+	fields["width"] = map[string]any{"type": "integer", "minimum": 64, "maximum": 7680, "description": "Video: 320 to 7680, default 1920. Image: 64 to 4096."}
+	fields["height"] = map[string]any{"type": "integer", "minimum": 64, "maximum": 4320, "description": "Video: 240 to 4320, default 1080; use 1080x1920 for vertical video. Image: 64 to 4096."}
+	fields["fps"] = map[string]any{"type": "integer", "enum": []int{24, 25, 30, 50, 60}, "description": "Video only. Default 30."}
+	fields["format"] = map[string]any{"type": "string", "enum": imageEditorPresetKeys(), "description": "Image only: a network format, instead of width and height. Default instagram-square."}
+	fields["template"] = map[string]any{"type": "string", "minLength": 1, "description": "Image only: start from a template, by id or name from library_search."}
+	fields["storage"] = map[string]any{"type": "string", "enum": []string{"cloud", "local"}, "description": "Video only. Defaults to the storage of the open project."}
 	fields["open"] = map[string]any{"type": "boolean", "default": true, "description": "Open the new project in the connected tab after creating it."}
-	return editorAgentTool("project_create", "Create a video project",
-		"Create an empty Video Editor project with a canvas size and frame rate, as the New video dialog does, and by default open it in the connected tab. The session_id stays the same; poll editor_context until project_id matches before editing.",
+	return editorAgentTool("project_create", "Create a project or design",
+		"In a Video Editor tab, create an empty project with a canvas size and frame rate. In an Image Editor tab, create a design by network format, size or template. It opens in the connected tab by default. The session_id stays the same; poll editor_context until project_id matches before editing.",
 		mcpOperationExecute, fields, "name")
 }
 
@@ -77,9 +80,9 @@ func mcpProjectOpenTool() mcpOperationDefinition {
 	fields := editorAgentSessionField()
 	fields["request_id"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 160}
 	fields["project_id"] = map[string]any{"type": "string", "minLength": 1}
-	fields["storage"] = map[string]any{"type": "string", "enum": []string{"cloud", "local"}, "description": "Defaults to the storage of the open project."}
-	return editorAgentTool("project_open", "Open another video project",
-		"Open a project in the connected editor tab, so one tab processes many projects one after another. The reply arrives before the tab navigates; the session_id is kept, and requests sent while the next project loads wait in the queue and run once it has loaded (each still checks its project_id). Poll editor_context until project_id matches.",
+	fields["storage"] = map[string]any{"type": "string", "enum": []string{"cloud", "local"}, "description": "Video only. Defaults to the storage of the open project."}
+	return editorAgentTool("project_open", "Open another project or design",
+		"Open a project or design in the connected editor tab, so one tab processes many projects one after another. The reply arrives before the tab navigates; the session_id is kept, and requests sent while the next project loads wait in the queue and run once it has loaded (each still checks its project_id). Poll editor_context until project_id matches.",
 		mcpOperationExecute, fields, "project_id")
 }
 
@@ -99,7 +102,7 @@ func editorReferenceGuides(kind string) []map[string]any {
 		}},
 		{"name": "workflow", "steps": []string{
 			"editor_context for the project, sequences and canvas. With one editor open no call needs ids; with several, take session_id from editor_sessions and pass it every time",
-			"timeline_inspect for stable ids and track stacking",
+			"timeline_inspect for stable ids and track stacking (pass compact: true, track, type or from_seconds/to_seconds on long edits), or image_inspect {view: \"compact\"} for a design",
 			"Inspect source evidence and coverage when content matters (transcript_inspect, media_inspect, scene_search)",
 			"Submit one coherent batch. Pass expected_revision to reject it when someone edited since you looked, and a stable request_id to retry safely after a lost reply",
 			"Read the receipt and render the result (preview_render) before continuing",
@@ -113,7 +116,7 @@ func editorReferenceGuides(kind string) []map[string]any {
 		}},
 	}...)
 	if kind != "video" {
-		return guides
+		return append(guides, imageEditorReferenceGuides()...)
 	}
 	return append(guides,
 		map[string]any{"name": "batches", "rules": []string{
@@ -130,14 +133,17 @@ func editorReferenceGuides(kind string) []map[string]any {
 			"V1 is the bottom video track and numbers grow upward; A1 is the first audio track",
 		}},
 		map[string]any{"name": "long_footage", "rules": []string{
+			"Many files or a folder of clips: start with media_overview (up to 200 files, one line each with length, size, fps, recorded_at, speech, loudness, camera shake, darkness, plus optional paged contact_sheet). Then run video_edit media.goodMoments to rank the strongest ranges with reasons",
 			"Fixed camera, such as a workout: media_parts {media_id, clip_seconds} first. It returns numbered parts with a clip of that length in each and a row of frames of the clip; read every page, name what each part shows, and use clip as the in and out",
 			"Anything else: media_storyboard {media_id, samples: 48} covers an hour in one sheet; then narrow start_seconds and end_seconds",
 			"Before building, check clips you moved or chose yourself with media_storyboard {media_id, ranges: [[start, end], ...]}: every frame of a row must show the activity",
-			"audio_analyze {media_id} finds interval timer beeps and groups them in intervals: each run gives the work and rest rhythm of a recording, so cut on start_seconds + n * period_seconds and check missing before trusting a gap",
-			"A bpm can be half or double the real tempo: compare bpm_alternatives with what the music style suggests, and align cuts from first_downbeat_seconds",
-			"A reply with status running or leased is not a failure: repeat audio_analyze or media_parts with the same arguments, or read editor_work_status with the request id",
+			"audio_analyze {media_id} finds interval timer beeps, intervals, loudness, silences, voiced speech presence, possible_music and possible_applause; results cache per file",
+			"preview_audio inspects up to 60 seconds per call (timeline mix or raw source via media_id, auto-paged with next) returning transcript words, loudness per second, silences, and cached possible_music and possible_applause by default; set include_audio true if you can play audio",
+			"music.detectBeats returns bpm, tempo_changes, beat_times_seconds, beat_frames, strong beats and quiet/build/loud sections for a clip or source; cuts.toBeats snaps existing cuts to beats within a limit or plans cut times for N clips over a length",
+			"audio.checkMix measures integrated LUFS, true peak, speech against music where both play, clipping, sudden jumps and silent channels for social (-14 LUFS) or broadcast (-23 LUFS) and returns exact video_edit commands to reach the target",
+			"A reply with status running or leased is not a failure: repeat audio_analyze, media_overview or media_parts with the same arguments, or read editor_work_status with the request id",
 			"Check the edit in one call with preview_storyboard {samples: 48}, then pass frames around cuts, timers and text that need a closer look",
-			"Samples prove only the moments they show",
+			"Samples prove only the moments they show; check measured and unmeasured on every result",
 		}},
 		map[string]any{"name": "one_tab_many_projects", "rules": []string{
 			"A visible editor tab must stay open: there is no headless rendering yet, and hidden tabs may be throttled by the browser",
@@ -155,7 +161,7 @@ func editorReferenceRecipes(kind string) []map[string]any {
 		{"name": "Undo an agent edit", "steps": []string{"Read editor_history_inspect", "Use editor_history_undo only if can_undo_agent_change is true", "Render the result and inspect the new revision"}},
 	}
 	if kind != "video" {
-		return append(recipes, map[string]any{"name": "Build a layered design", "steps": []string{"Read image_inspect for page IDs and dimensions", "Add text or shapes in a short image_edit batch", "Inspect layer IDs and apply styles, transform, and order", "Render the page with preview_render", "Undo the head batch if the result is wrong"}})
+		return append(recipes, imageEditorReferenceRecipes()...)
 	}
 	return append(recipes,
 		map[string]any{"name": "Clean up a talking-head recording and caption it", "steps": []string{
@@ -173,6 +179,19 @@ func editorReferenceRecipes(kind string) []map[string]any {
 			"media.organizeFolder {moves: [{from: \"IMG_1.mp4\", to: \"day-1/squats.mp4\"}, {from: \"IMG_2.mp4\", to: \"day-1/\"}]} moves and renames. Nothing is overwritten or deleted. If completed is false, read failed, then send remaining again",
 			"media.importFolder {path: \"day-1\"} adds everything in that folder (up to 100 new files a call; if truncated is true, send the same call again) and returns media_id and duration_seconds; {path: \"\"} adds the whole folder",
 			"timeline.assemble {segments: [{media: \"day-1/squats.mp4\", in: 0, seconds: 5}]} puts clips on the timeline by folder path, file name or media_id",
+		}},
+		map[string]any{"name": "Build a multi-track edit with exact cuts and check it", "steps": []string{
+			"Import files from the connected folder (media.importFolder) or Workspace Media (media.importWorkspace)",
+			"Place up to 400 clips in one undo step with timeline.place: {entries: [{ref: \"intro\", media: \"take.mp4\", in: 5, out: 12, at: 0, track: \"V1\", fill: \"fill\"}, {media: \"broll.mp4\", in: 2, seconds: 4, at: {after: \"intro\", gap_seconds: -1}, track: \"V2\", sound: false, fade_in: 0.25}], overlap: \"above\"}",
+			"Inspect long edits with timeline_inspect {compact: true} (up to 500 one-line clips) or narrow by track, type, from_seconds and to_seconds",
+			"Run timeline.check {} (read-only) to find gaps, short clips, overlapping or unreadable text, safe-area violations, mid-word cuts, overlapping speech, silent stretches, volume jumps, caption drift, clips past source end, missing media, upscaling above 150% and black start/end frames",
+			"Apply safe fixes directly from each finding's fix {command, args}, check again, then preview_storyboard and export_start",
+		}},
+		map[string]any{"name": "Follow review notes from an older export", "steps": []string{
+			"Call export.mapTime {} with no time to list saved export receipts (file_name, revision, duration_seconds)",
+			"Translate review timestamps or ranges in one call: export.mapTime {ranges: [{start: \"26:30\", end: \"26:45\", note: \"cut this\"}], times: [\"04:12\", \"18:05\"]}",
+			"Each mapped result gives the current item_id and frame (or status \"removed\" if that material was already cut)",
+			"Edit by those current frames (for example range.extract or clip.trim) and verify with preview_render",
 		}},
 		map[string]any{"name": "Build a whole edit from long recordings", "steps": []string{
 			"media.listFolder and media.importFolder add files or whole subfolders of the connected folder (recipe Organise the connected folder); media.importWorkspace adds Workspace Media",
@@ -194,6 +213,20 @@ func editorReferenceRecipes(kind string) []map[string]any {
 			"preview_render, export_start, then project_open the next project",
 		}},
 		map[string]any{"name": "Assemble imported media", "steps": []string{"List media_library for stable media IDs and preparation status", "Inspect tracks with timeline_inspect", "Decode representative media_frame samples", "Insert with media.insert; omit track_id to let the placement rule choose the track", "Check the resulting sequence with preview_render"}},
+		map[string]any{"name": "Survey a folder and pick the best moments", "steps": []string{
+			"media_overview {folder, contact_sheet: true} summarizes up to 200 files per call as compact lines (use offset for larger folders, detail: \"full\" for full records) with an optional labelled contact sheet",
+			"video_edit media.goodMoments {folder, limit: 15} ranks the strongest ranges using cached transcripts, possible applause, movement, sharpness and stability with plain-word reasons",
+			"preview_audio {media_id, start_seconds, end_seconds} inspects up to 60 seconds and returns transcript words, per-second loudness, silences and cached events (set include_audio true if you can play audio)",
+			"timeline.assemble places the chosen ranges on the timeline",
+		}},
+		map[string]any{"name": "Cut to music beats and check the final mix", "steps": []string{
+			"video_edit music.detectBeats {itemId} (or {mediaId}) returns tempo, tempo_changes, beat times, strong beats and quiet/build/loud sections in seconds and frames",
+			"video_edit cuts.toBeats {beatItemId, maxShiftSeconds: 0.4} snaps existing cuts to the nearest beat, or pass {mediaId, clipCount, durationSeconds} to plan cut times for N clips",
+			"video_edit audio.checkMix {target: \"social\"} measures LUFS, true peak, speech vs music, clipping, sudden jumps and silent channels, and returns exact fix commands (audio.masterVolume, audio.trackVolume, audio.ducking, audio.enhanceVoice)",
+			"Apply the returned commands in video_edit, then verify with audio.checkMix and preview_audio",
+		}},
+		map[string]any{"name": "Line up several cameras or recorders", "steps": []string{"List media_library; recorded_at hints which files belong together", "media.syncBySound {mediaIds} to see offsets, confidence and files that match nothing", "media.addSynced {mediaIds} to place them lined up, or clips.syncBySound {itemIds} for clips already on the timeline", "Check unsure files by ear with preview_audio before moving them with clip.move"}},
+		map[string]any{"name": "Cut between several cameras", "steps": []string{"multicam.create {mediaIds} lines the files up by sound, picks one sound and returns item_id with when each camera was recording", "multicam.setAngles {itemId, cuts: [{at, angle}]} sets every cut at once, in seconds from the start of the group; or multicam.autoSwitch {itemId, mode}", "Read fallbacks and sound_fallbacks: another recording stood in there"}},
 		map[string]any{"name": "Find and cut a spoken passage", "steps": []string{"media_search for the exact phrase", "transcript_inspect the clip for word ids", "speech.removeWords {wordIds}", "Render frames around the cut"}},
 		map[string]any{"name": "Find a visual shot", "steps": []string{"scene_analysis_status and scene_analyze where needed", "scene_search for candidates and scene_inspect for exact source ranges", "media_storyboard or media_frame inside long scenes", "Edit by stable item ID, then verify preview_render"}},
 	)
@@ -204,7 +237,8 @@ func editorReferenceEntries(kind string) []map[string]any {
 	for _, guide := range editorReferenceGuides(kind) {
 		entries = append(entries, mergeReferenceKind("guide", guide))
 	}
-	names := append([]string{"editor_sessions"}, editorAgentOperationNames(kind)...)
+	// What an outside agent can also do: work across projects and wait for the relay.
+	names := append([]string{"editor_sessions", "project_list", "project_create", "project_open", "editor_history_inspect", "editor_history_redo", "editor_work_status", "editor_work_cancel"}, editorAssistantOperations(kind)...)
 	for _, name := range names {
 		definition, ok := mcpOperationByName(name)
 		if !ok {
@@ -275,11 +309,8 @@ func (h *MCPHandler) editorAgentReference(ctx context.Context, relay *editoragen
 	entryKind, _ := args["kind"].(string)
 	offset, limit, query := editorReferencePage(args)
 	if entryKind == "command" {
-		if editorKind != "video" {
-			return nil, &mcpError{Code: -32602, Message: "commands are listed for the Video Editor"}
-		}
 		if session, _ := args["session_id"].(string); session == "" {
-			return nil, &mcpError{Code: -32602, Message: "kind command needs an open Video Editor: it lists the commands it can run"}
+			return nil, &mcpError{Code: -32602, Message: "kind command needs an open editor: it lists the commands it can run"}
 		}
 		return callConnectedEditorTool(ctx, relay, workspaceID, userID, "editor_commands", map[string]any{
 			"workspace_id": workspaceID, "session_id": args["session_id"], "query": query, "offset": offset, "limit": limit,
@@ -290,8 +321,8 @@ func (h *MCPHandler) editorAgentReference(ctx context.Context, relay *editoragen
 	for _, entry := range matches {
 		counts[entry["kind"].(string)]++
 	}
-	// Agents call commands actions too, because video_edit takes both.
-	if len(matches) == 0 && query != "" && entryKind == "action" && editorKind == "video" {
+	// Agents call commands actions too, because the edit tools take both.
+	if len(matches) == 0 && query != "" && entryKind == "action" {
 		commands := maps.Clone(args)
 		commands["kind"] = "command"
 		if h.fillEditorAgentTarget(ctx, relay, userID, "editor_reference", commands) == nil {
@@ -308,8 +339,6 @@ func (h *MCPHandler) editorAgentReference(ctx context.Context, relay *editoragen
 		"total": len(matches), "counts": counts, "offset": offset, "has_more": end < len(matches),
 		"entries": page,
 	}
-	if editorKind == "video" {
-		result["commands"] = "Video Editor commands (the main editing surface) are listed with kind command."
-	}
+	result["commands"] = "Editor commands (the main editing surface) are listed with kind command."
 	return editorAgentToolResult(result), nil
 }

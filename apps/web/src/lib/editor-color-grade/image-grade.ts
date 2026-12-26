@@ -2,8 +2,8 @@ import { applyColorEffectsToPixels, renderColorEffectsWithCanvas2D } from './cpu
 import type { EditorColorGrade } from './model';
 import type {
 	EditorColorCompositor,
-	EditorColorCompositorFactory,
-	EditorColorRenderEffect
+	EditorColorRenderEffect,
+	EditorColorRenderOptions
 } from './rendering';
 
 export { IMAGE_COLOR_GRADE_VERSION } from './model';
@@ -84,52 +84,42 @@ export function editorColorGradeAdjustmentsToEffects(
 	return effects;
 }
 
-export type ImageGradeBackend = 'gpu' | 'cpu';
-
-export interface ImageGradeRenderResult {
-	canvas: HTMLCanvasElement;
-	backend: ImageGradeBackend;
+export interface ImageGradeGpu {
+	compositor: EditorColorCompositor;
+	canvas: HTMLCanvasElement | OffscreenCanvas;
 }
 
-/** Reusable renderer for exact still previews and exports. */
+/** Grades still pictures on the graphics card, or on the CPU when there is none to use. */
 export class ImageGradeRenderer {
-	private readonly gpuCanvas: HTMLCanvasElement;
-	private readonly cpuCanvas: HTMLCanvasElement;
-	private compositor: EditorColorCompositor | null;
+	private readonly cpuCanvas = document.createElement('canvas');
 
-	constructor(createCompositor?: EditorColorCompositorFactory) {
-		if (!globalThis.document) throw new Error('Image grading requires a document.');
-		this.gpuCanvas = document.createElement('canvas');
-		this.cpuCanvas = document.createElement('canvas');
-		this.compositor = createCompositor?.(this.gpuCanvas) ?? null;
-	}
+	/** `gpu` answers with a working context on each call, so a lost one is simply replaced. */
+	constructor(private readonly gpu: () => ImageGradeGpu | null = () => null) {}
 
+	/** The returned canvas is reused by the next render; copy what you keep. */
 	render(
 		source: TexImageSource,
 		width: number,
 		height: number,
-		adjustments: EditorColorGrade
-	): ImageGradeRenderResult | null {
+		adjustments: EditorColorGrade,
+		options?: EditorColorRenderOptions
+	): HTMLCanvasElement | OffscreenCanvas | null {
 		const effects = editorColorGradeAdjustmentsToEffects(adjustments);
-		if (this.compositor) {
+		if (effects.length > 0) {
+			const gpu = this.gpu();
 			try {
-				if (this.compositor.render(source, width, height, effects)) {
-					return { canvas: this.gpuCanvas, backend: 'gpu' };
-				}
+				if (gpu?.compositor.render(source, width, height, effects, options)) return gpu.canvas;
 			} catch {
-				// The Canvas2D adapter below is the deterministic fallback.
+				// The Canvas2D path below draws the same grade.
 			}
-			this.compositor.dispose();
-			this.compositor = null;
 		}
 		return renderColorEffectsWithCanvas2D(this.cpuCanvas, source, width, height, effects)
-			? { canvas: this.cpuCanvas, backend: 'cpu' }
+			? this.cpuCanvas
 			: null;
 	}
 
 	dispose(): void {
-		this.compositor?.dispose();
-		this.compositor = null;
+		this.cpuCanvas.width = this.cpuCanvas.height = 0;
 	}
 }
 

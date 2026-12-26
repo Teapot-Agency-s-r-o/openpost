@@ -52,6 +52,8 @@ export interface EditorCommandFeedback {
 	changed?: boolean;
 	/** The notice offers Undo for the change the command just made. */
 	undoable?: boolean;
+	/** The step most people take next. The notice offers it in place of Undo, which has its keys. */
+	next?: { commandId: string; label: string; args: EditorCommandArguments };
 }
 
 export type EditorCommandSuccess<T extends object = object> = {
@@ -69,6 +71,8 @@ export interface EditorCommandFailure {
 	sound?: InterfaceSoundToken;
 	/** The target the failure is about, when it concerns one item. */
 	itemId?: string;
+	/** Part of the work was done before the failure, so autosave still has to run. */
+	changed?: boolean;
 }
 
 export type EditorCommandResult<T extends object = object> =
@@ -115,8 +119,19 @@ export interface EditorCommand<
 	 * Surface and schema-less (keyboard gesture) commands are never exposed.
 	 */
 	agent?: boolean;
-	/** One sentence for agents: what the command changes and how its arguments apply. */
+	/** Replacement command id reported if an agent calls this hidden command. */
+	agentReplacement?: string;
+	/** One or two plain sentences for agents (under 300 characters): what it does, units, defaults and alternatives. */
 	description?: string;
+	/**
+	 * Whether the command menu lists the command. By default it lists commands
+	 * that run without arguments. `true` also lists one that only needs
+	 * `itemId`, for the selected clip; `false` hides one that only makes sense
+	 * with arguments, in its own place or to an agent.
+	 */
+	palette?: boolean;
+	/** Extra search words people use that do not appear in the id, label or description. */
+	keywords?: readonly string[];
 	/**
 	 * The command must be the only action of an agent batch: it switches the
 	 * active sequence, or `run` returns a Promise without being declared

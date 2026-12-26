@@ -8,10 +8,18 @@ export type SocialAccount = components["schemas"]["AccountResponse"];
 export type SocialSet = components["schemas"]["SocialSetResponse"];
 export type Job = components["schemas"]["JobResponse"];
 
+export interface ActivityBucketCounts {
+  readonly scheduled: number;
+  readonly published: number;
+  readonly failed: number;
+  readonly draft: number;
+}
+
 export interface QueryPageResult<T> {
   items: T[];
   total: number;
   nextCursor: string;
+  bucketCounts?: ActivityBucketCounts;
 }
 
 export interface OpenPostQueryAPI {
@@ -27,9 +35,16 @@ export interface OpenPostQueryAPI {
     page: QueryPage & {
       readonly search?: string;
       readonly filters?: ActivityPublicationFilters;
+      readonly accountId?: string;
     },
     signal: AbortSignal,
   ): Promise<QueryPageResult<Publication>>;
+  /** The post that holds one account's version, or null when it is gone. */
+  findPublicationByVersion(
+    workspaceId: string,
+    renditionId: string,
+    signal: AbortSignal,
+  ): Promise<Publication | null>;
   listCalendarPublications(
     workspaceId: string,
     range: PublicationCalendarRange,

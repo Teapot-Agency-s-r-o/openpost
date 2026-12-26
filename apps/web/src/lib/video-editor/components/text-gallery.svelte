@@ -1,7 +1,7 @@
 <!--
 	Rail Text panel: "Add text" first, then titles, lower thirds and callouts,
 	with saved styles on top. A click restyles the selected text item, or adds
-	the template at the playhead when no text is selected.
+	the template at the playhead when the selected text is not on screen there.
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
@@ -10,7 +10,7 @@
 	import { videoLibrary } from '#lib/video-editor/library/library-store.svelte.ts';
 	import type { LibraryEntry } from '#lib/video-editor/library/types.ts';
 	import {
-		addTextItemAtFrame,
+		addTitleAtFrame,
 		addTextTemplateItem
 	} from '#lib/video-editor/timeline/actions/items.ts';
 	import { applyTextStylePreset } from '#lib/video-editor/timeline/actions/text-layout.ts';
@@ -132,7 +132,10 @@
 
 	function selectedText() {
 		const item = selectedTextItemId ? timelineStore.itemById.get(selectedTextItemId) : undefined;
-		return item?.type === 'text' ? item : undefined;
+		if (item?.type !== 'text') return undefined;
+		// Text that is off screen must not change behind someone's back.
+		const frame = timelineStore.currentFrame;
+		return frame >= item.from && frame < item.from + item.durationInFrames ? item : undefined;
 	}
 
 	function hint(item: TextItem): string {
@@ -145,12 +148,12 @@
 
 	async function activate(item: TextItem): Promise<void> {
 		if (item.kind === 'add') {
-			oninserted(addTextItemAtFrame(m.video_editor_text_default_label()));
+			oninserted(addTitleAtFrame(m.video_editor_text_default_label()));
 			return;
 		}
 		if (item.entry) {
 			const ids = await useSavedEntry(item.entry, {
-				selectedIds: selectedTextItemId ? [selectedTextItemId] : [],
+				selectedIds: selectedText() ? [selectedText()!.id] : [],
 				importAsset
 			});
 			if (ids[0]) oninserted(ids[0]);

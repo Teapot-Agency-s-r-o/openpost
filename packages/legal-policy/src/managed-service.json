@@ -2,7 +2,7 @@
   "schema_version": 1,
   "reviewed_on": "2026-12-22",
   "next_review_on": "2027-03-22",
-  "contact": "openpost@rgo.pt",
+  "contact": "rodrigo@openpo.st",
   "change_notice": "OpenPost updates this register before a new service starts receiving managed customer data. When a change materially affects the Privacy Policy, OpenPost also advances the policy version and gives an in-service or email notice when appropriate.",
   "stores": [
     {
@@ -18,7 +18,7 @@
       "id": "recovery-copies",
       "name": "Database and media recovery copies",
       "provider": "OpenPost's operator (private NAS)",
-      "location": "Operator-controlled NAS, separate from the Hetzner host",
+      "location": "Portugal, on an operator-controlled NAS separate from the Hetzner host",
       "data": "Daily PostgreSQL dumps and media archives.",
       "retention": "At most seven successful database and media snapshots are retained on a private NAS. An independent hourly job removes OpenPost snapshots older than six days, including when new backups fail. Operator-created repair or incident snapshots are reviewed separately and kept only while needed for recovery, security, legal duties, fraud prevention, or legal claims. YouTube API data in any recovery copy remains subject to YouTube deletion and refresh deadlines.",
       "protection": "Copies travel over an encrypted private network and are checksummed on arrival. They are readable only by restricted operator accounts and are not served by the application. OpenPost does not add a separate application-level encryption layer to each artifact. A weekly restore drill loads the latest database copy into a throwaway database and checks the media archive."
@@ -63,7 +63,7 @@
       "role": "subprocessor",
       "use": "required",
       "purpose": "Receives consent-aware product, public-site, service, and error telemetry so OpenPost can measure use, understand acquisition, diagnose failures, and improve the hosted service.",
-      "data": "Persistent first-party browser events and country for visitors who allow analytics cookies; limited cookieless personless events when visitors choose cookie-free analytics; opaque managed-service user and workspace identifiers; product and service events; browser, service, release, route-template, status, and sanitized error context. Raw client IP is discarded after approved browser enrichment. OpenPost does not enable session replay or send post content, media, credentials, request bodies, email addresses, names, usernames, query strings, or raw URLs as telemetry properties.",
+      "data": "Persistent first-party browser events and country for visitors who allow analytics cookies; limited cookieless personless events when visitors choose cookie-free analytics; opaque managed-service user and workspace identifiers; product and service events; browser, service, release, route-template, status, and sanitized error context. Raw client IP is discarded after approved browser enrichment. Visitors who accept analytics cookies also have the sign-up and checkout pages recorded, with typed text, names, email addresses, and pictures hidden in the browser and the payment form left out. OpenPost does not record other pages or send post content, media, credentials, request bodies, email addresses, names, usernames, query strings, or raw URLs as telemetry properties.",
       "location": "PostHog EU Cloud in Frankfurt, Germany.",
       "transfer": "OpenPost selects PostHog's EU Cloud. PostHog describes its GDPR commitments and international-transfer safeguards in its privacy and GDPR documentation.",
       "source_urls": [
@@ -93,11 +93,27 @@
       "name": "Add Rabbit LLC (Purelymail)",
       "role": "subprocessor",
       "use": "required",
-      "purpose": "Sends account verification, password reset, security, and opted-in notification email.",
+      "purpose": "Hosts the support mailbox that receives email people send to OpenPost, and the replies to it.",
       "data": "Recipient address, sender address, email content, and delivery metadata.",
-      "location": "Provider-operated Amazon Web Services infrastructure; OpenPost does not pin a region in its SMTP configuration.",
+      "location": "Provider-operated Amazon Web Services infrastructure; OpenPost does not choose a region.",
       "transfer": "A managed-service transfer mechanism has not yet been recorded in this register. This is an open operator and legal review item.",
       "source_urls": ["https://purelymail.com/privacy", "https://purelymail.com/docs/security"]
+    },
+    {
+      "id": "resend",
+      "name": "Plus Five Five, Inc. (Resend)",
+      "role": "subprocessor",
+      "use": "required",
+      "purpose": "Sends account verification, password reset, security, invitation, and opted-in notification email, and the email that tells people on the waitlist that OpenPost is open.",
+      "data": "Recipient address, sender address, email content, and delivery metadata.",
+      "location": "Email leaves from Ireland. Resend stores account data, including email content, metadata, and logs, in the United States.",
+      "transfer": "Resend's DPA includes the EU Standard Contractual Clauses and the UK Addendum.",
+      "source_urls": [
+        "https://resend.com/legal/dpa",
+        "https://resend.com/legal/subprocessors",
+        "https://resend.com/legal/privacy-policy",
+        "https://resend.com/docs/dashboard/domains/regions"
+      ]
     },
     {
       "id": "paddle",

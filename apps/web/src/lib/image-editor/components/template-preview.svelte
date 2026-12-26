@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
-	import { OpenPostFabricAdapter } from '../fabric-adapter';
+	import { PageScene } from '../page-scene';
 	import { Skeleton } from '@openpost/ui/components/skeleton';
 	import {
+		cachedImageEditorPreview,
 		queueImageEditorPreview,
 		retainedImageEditorPreview,
 		retainImageEditorPreview
@@ -40,7 +41,7 @@
 			: { width: document.width_px, height: document.height_px }
 	);
 	let dimensionKey = $derived(explicitDimensionKey ?? `${pageSize.width}:${pageSize.height}`);
-	let adapter = $state.raw<OpenPostFabricAdapter | null>(null);
+	let adapter = $state.raw<PageScene | null>(null);
 	let renderError = $state(false);
 	function retainedURL(): string {
 		if (!cached || !retainKey) return '';
@@ -78,13 +79,11 @@
 		const currentPage = page;
 		if (!currentPage) return () => undefined;
 		const renderScale = Math.min(1, 512 / Math.max(pageSize.width, pageSize.height));
-		const next = new OpenPostFabricAdapter({
+		const next = new PageScene({
 			canvas,
 			document,
 			page: currentPage,
-			readOnly: true,
-			staticCanvas: true,
-			renderScale
+			scale: renderScale
 		});
 		adapter = next;
 		renderError = false;
@@ -114,6 +113,8 @@
 		});
 	});
 
+	const ACTIVE_PREVIEW_DEBOUNCE_MS = 160;
+
 	$effect(() => {
 		const nextPage = page;
 		const nextDimensionKey = dimensionKey;
@@ -123,24 +124,43 @@
 		const nextDocument = untrack(() => document);
 		const controller = new AbortController();
 		renderError = false;
-		void queueImageEditorPreview(nextDocument, nextPage, controller.signal, previewKey)
-			.then((blob) => {
-				if (controller.signal.aborted) return;
-				const previousURL = imageURL;
-				imageURL = URL.createObjectURL(blob);
-				if (retainKey) retainImageEditorPreview(`${retainKey}:${nextDimensionKey}`, blob);
-				lastRenderedPage = nextPage;
-				lastRenderedDimensionKey = nextDimensionKey;
-				if (previousURL) URL.revokeObjectURL(previousURL);
-			})
-			.catch((cause: unknown) => {
-				if (
-					!controller.signal.aborted &&
-					!(cause instanceof DOMException && cause.name === 'AbortError')
-				)
-					renderError = true;
-			});
-		return () => controller.abort();
+		const applyBlob = (blob: Blob) => {
+			if (controller.signal.aborted) return;
+			const previousURL = imageURL;
+			imageURL = URL.createObjectURL(blob);
+			if (retainKey) retainImageEditorPreview(`${retainKey}:${nextDimensionKey}`, blob);
+			lastRenderedPage = nextPage;
+			lastRenderedDimensionKey = nextDimensionKey;
+			if (previousURL) URL.revokeObjectURL(previousURL);
+		};
+		const cachedBlob = cachedImageEditorPreview(nextDocument, nextPage);
+		if (cachedBlob) {
+			applyBlob(cachedBlob);
+			return () => controller.abort();
+		}
+		const run = () => {
+			void queueImageEditorPreview(nextDocument, nextPage, controller.signal, previewKey)
+				.then(applyBlob)
+				.catch((cause: unknown) => {
+					if (
+						!controller.signal.aborted &&
+						!(cause instanceof DOMException && cause.name === 'AbortError')
+					)
+						renderError = true;
+				});
+		};
+		// First thumbnail draws immediately; subsequent edits on an already-painted thumbnail
+		// debounce so rapid typing and slider drags do not contend with canvas frames.
+		const hasPaintedCurrentThumbnail = Boolean(imageURL && lastRenderedPage);
+		if (!hasPaintedCurrentThumbnail) {
+			run();
+			return () => controller.abort();
+		}
+		const timer = setTimeout(run, ACTIVE_PREVIEW_DEBOUNCE_MS);
+		return () => {
+			clearTimeout(timer);
+			controller.abort();
+		};
 	});
 </script>
 

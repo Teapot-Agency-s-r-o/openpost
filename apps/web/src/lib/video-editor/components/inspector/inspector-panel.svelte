@@ -11,7 +11,6 @@
 	import { mediaPool } from '#lib/video-editor/media/pool.svelte.ts';
 	import type { TimelineItem } from '#lib/video-editor/project/types.ts';
 	import { timelineStore } from '#lib/video-editor/timeline/stores/timeline-store.svelte.ts';
-	import { transcriptionService } from '#lib/video-editor/transcript/transcription-service.svelte.ts';
 	import {
 		foldLinkedSelection,
 		inspectorAudioTarget,
@@ -27,6 +26,8 @@
 	import EqWindowHost from '../audio-eq/eq-window-host.svelte';
 	import AudioEffectsPanel from '../audio-effects-panel.svelte';
 	import AudioDuckingPanel from '../audio-ducking-panel.svelte';
+	import LoweredUnderSection from '../lowered-under-section.svelte';
+	import { isSpeechClip } from '#lib/video-editor/audio/is-speech.ts';
 	import BackgroundPropertiesPanel from '../background-properties-panel.svelte';
 	import CompositionControlOverrides from '../composition-control-overrides.svelte';
 	import CornerPinPropertiesPanel from '../corner-pin-properties-panel.svelte';
@@ -36,9 +37,13 @@
 	import AnimatedImagePlaybackSection from '../animated-image-playback-section.svelte';
 	import AnchorSection from './anchor-section.svelte';
 	import AppearanceSection from './appearance-section.svelte';
+	import CameraRow from './camera-row.svelte';
 	import AudioSection from './audio-section.svelte';
 	import FocusSection from './focus-section.svelte';
 	import CursorSection from './cursor-section.svelte';
+	import StabilizeSection from './stabilize-section.svelte';
+	import FollowSection from './follow-section.svelte';
+	import HideSection from './hide-section.svelte';
 	import CropSection from './crop-section.svelte';
 	import EffectsSection from './effects-section.svelte';
 	import EqSection from './eq-section.svelte';
@@ -112,15 +117,6 @@
 
 	function hasAudio(item: TimelineItem): boolean {
 		return item.mediaId ? mediaPool.get(item.mediaId)?.hasAudio !== false : true;
-	}
-
-	function isSpeech(item: TimelineItem): boolean {
-		if (item.type === 'video') return true;
-		const media = item.mediaId ? mediaPool.get(item.mediaId) : undefined;
-		if (media?.tags.some((tag) => tag === 'voiceover' || tag === 'recorded')) return true;
-		return item.mediaId
-			? transcriptionService.sourceTranscriptStatus(item.mediaId) === 'ready'
-			: false;
 	}
 
 	let lastSections: InspectorSection[] = [];
@@ -213,7 +209,7 @@
 			<AudioSection
 				{items}
 				{defaultOpen}
-				offerEnhanceVoice={inspectorOffersEnhanceVoice(items, isSpeech)}
+				offerEnhanceVoice={inspectorOffersEnhanceVoice(items, isSpeechClip)}
 				{onedit}
 			/>
 		{:else if section.id === 'pitch'}
@@ -233,6 +229,12 @@
 		{:else if section.id === 'noise-reduction'}
 			<NoiseReductionSection {items} {defaultOpen} {onedit} />
 		{:else if section.id === 'ducking'}
+			<LoweredUnderSection
+				{items}
+				isMusic={items.every((item) => item.type === 'audio' && !isSpeechClip(item))}
+				{defaultOpen}
+				{onedit}
+			/>
 			<AudioDuckingPanel {items} {defaultOpen} {onedit} />
 		{:else if section.id === 'fade-shapes'}
 			<FadeShapesSection {items} {defaultOpen} {onedit} />
@@ -244,6 +246,12 @@
 				item={items[0]}
 				defaultOpen={inspectorView.reveal?.id === 'cursor'}
 			/>
+		{:else if section.id === 'stabilize'}
+			<StabilizeSection {items} defaultOpen={inspectorView.reveal?.id === 'stabilize'} {onedit} />
+		{:else if section.id === 'follow'}
+			<FollowSection item={items[0]} defaultOpen={inspectorView.reveal?.id === 'follow'} {onedit} />
+		{:else if section.id === 'hide'}
+			<HideSection item={items[0]} defaultOpen={inspectorView.reveal?.id === 'hide'} {onedit} />
 		{:else if section.id === 'crop'}
 			<CropSection {items} {defaultOpen} {onedit} />
 		{:else if section.id === 'speed'}
@@ -322,6 +330,7 @@
 						{m.video_editor_inspector_shared_settings({ count: selected.length })}
 					</p>
 				{/if}
+				{#if selected.length === 1 && primary.multicam}<CameraRow item={primary} />{/if}
 				{#each visibleSections as section (revealKey(section))}
 					<div
 						use:scrollIntoView={section.id}

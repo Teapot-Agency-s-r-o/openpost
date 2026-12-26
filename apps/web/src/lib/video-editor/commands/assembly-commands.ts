@@ -4,22 +4,17 @@
  */
 import { z } from 'zod';
 import type { MediaMetadata } from '@openpost/editor-shared/media';
-import { getWorkspaceRoot } from '@openpost/editor-shared/workspace';
 import { m } from '#lib/paraglide/messages.js';
-import { toUserMessage } from '#lib/errors.ts';
 import { editorSession } from '../editor.svelte';
-import {
-	findFolderMediaMatches,
-	folderErrorMessage,
-	importFolderFiles,
-	listFolderMedia
-} from '../media/folder-media';
+import { folderErrorMessage, importFolderFiles, listFolderMedia } from '../media/folder-media';
 import {
 	MAX_ORGANIZE_MOVES,
 	formatOrganizeProblems,
 	organizeFolderFiles
 } from '../media/folder-organize';
-import { mediaPool } from '../media/pool.svelte';
+import { findMissingFolderMediaMatches, resolveProjectMediaRef } from '../media/resolve-media-ref';
+import { MIN_STILL_SECONDS } from '../media/source-motion/source-parts';
+import type { StudiedFootage } from '../media/studied-footage';
 import { sequenceStore } from '../sequences/sequence-store.svelte';
 import {
 	ASSEMBLY_POSITIONS,
@@ -160,6 +155,8 @@ const MAX_REPORTED_PROBLEMS = 12;
 const WORK_RING = DISC_COLORS.ring;
 const PREVIEW_RING = '#d0233d';
 const preparedFolderMatches = new WeakMap<AssembleArgs, Map<string, string[]>>();
+/** Still stretches of recordings the agent already split with `media_parts`, by media id. */
+const preparedStudies = new WeakMap<AssembleArgs, StudiedFootage>();
 
 function collectMediaReferences(args: AssembleArgs): string[] {
 	const references = new Set<string>();
@@ -179,35 +176,15 @@ function collectMediaReferences(args: AssembleArgs): string[] {
 	return [...references];
 }
 
-/** Project media by id, by path in the connected folder, or by file name, which can be shared. */
-function projectMedia(reference: string): MediaMetadata[] {
-	const direct = mediaPool.get(reference);
-	if (direct) return [direct];
-	const wanted = reference.normalize('NFC');
-	const all = mediaPool.order.flatMap((id) => mediaPool.get(id) ?? []);
-	const atPath = all.filter((media) => media.sourcePath?.normalize('NFC') === wanted);
-	return atPath.length ? atPath : all.filter((media) => media.fileName.normalize('NFC') === wanted);
-}
-
 function resolveMedia(
 	reference: string,
 	where: string,
 	problems: PlanProblems,
 	folderMatches?: Map<string, string[]>
 ): MediaMetadata | null {
-	const named = projectMedia(reference);
-	if (named.length === 1 && named[0]) return named[0];
-	const matchedPaths = folderMatches?.get(reference);
-	problems.add(
-		where,
-		named.length > 1
-			? `several files are named "${reference}"; use the media_id or folder path`
-			: matchedPaths && matchedPaths.length === 1
-				? `"${reference}" is not in the project, but "${matchedPaths[0]}" is in the connected folder; call media.importFolder first`
-				: matchedPaths && matchedPaths.length > 1
-					? `"${reference}" is not in the project, but matching files exist in the connected folder (${matchedPaths.join(', ')}); call media.importFolder first`
-					: `"${reference}" is not in the project; media_library lists it, media.importFolder adds files`
-	);
+	const resolved = resolveProjectMediaRef(reference, folderMatches);
+	if (resolved.media) return resolved.media;
+	problems.add(where, resolved.problem);
 	return null;
 }
 
@@ -420,12 +397,83 @@ function buildMusic(
 	});
 }
 
-const assembleCommand = defineEditorCommand({
+/** A long uncut clip can hide a moment when the person left, which a few preview pictures miss. */
+function stillFootageWarnings(
+	segments: readonly AssemblySegment[],
+	studied: StudiedFootage
+): string[] {
+	const warnings = new Map<string, string>();
+	for (const { name, source, seconds: length } of segments) {
+		if (!('media' in source)) continue;
+		for (const { start, end } of studied.get(source.media.id)?.still ?? []) {
+			const from = Math.max(start, source.inSeconds);
+			const to = Math.min(end, source.inSeconds + length);
+			const key = `${source.media.id}:${start}`;
+			if (to - from < MIN_STILL_SECONDS || warnings.has(key)) continue;
+			warnings.set(
+				key,
+				`"${name}" uses ${from.toFixed(1)} to ${to.toFixed(1)} s of "${source.media.fileName}", where almost nothing moves. Look at those seconds: if the person stopped or left, use one clip before and one after.`
+			);
+		}
+	}
+	const found = [...warnings.values()];
+	const rest = found.length - MAX_REPORTED_PROBLEMS;
+	return rest > 0
+		? [...found.slice(0, MAX_REPORTED_PROBLEMS), `${rest} more still stretches are in the edit.`]
+		: found;
+}
+
+/** A part counts as used once this much of it is in the edit. */
+const USED_PART_SHARE = 0.25;
+
+/** Between the first and last clip of a recording, a part that fits but was left out is easy to miss. */
+function unusedPartWarnings(
+	segments: readonly AssemblySegment[],
+	studied: StudiedFootage
+): string[] {
+	const warnings: string[] = [];
+	for (const [mediaId, { moving }] of studied) {
+		const clips = segments.flatMap(({ source, seconds }) =>
+			'media' in source && source.media.id === mediaId
+				? [
+						{
+							start: source.inSeconds,
+							end: source.inSeconds + seconds,
+							file: source.media.fileName
+						}
+					]
+				: []
+		);
+		const from = Math.min(...clips.map(({ start }) => start));
+		const to = Math.max(...clips.map(({ end }) => end));
+		const shortest = Math.min(...clips.map(({ start, end }) => end - start));
+		const candidates = moving.filter(
+			({ start, end }) => start >= from && end <= to && end - start >= shortest
+		);
+		const unused = candidates.filter(({ start, end }) => {
+			const used = clips.reduce(
+				(total, clip) => total + Math.max(0, Math.min(end, clip.end) - Math.max(start, clip.start)),
+				0
+			);
+			return used < (end - start) * USED_PART_SHARE;
+		});
+		// Picking a few moments from a long recording leaves most of it out on purpose.
+		if (unused.length === 0 || unused.length > candidates.length / 2) continue;
+		const times = unused.map(({ start, end }) => `${start.toFixed(1)} to ${end.toFixed(1)} s`);
+		warnings.push(
+			`The edit leaves out these parts of "${clips[0]!.file}", where the person keeps moving: ${times.join(', ')}. Check that each one is left out on purpose.`
+		);
+	}
+	return warnings;
+}
+
+export const assembleCommand = defineEditorCommand({
 	id: 'timeline.assemble',
 	label: m.video_editor_command_assemble,
 	scope: 'timeline',
 	description:
-		'Build a whole edit from an ordered list of segments in one step: clips cut from sources (in + seconds) or slates, each with an optional preview (the opening of the clip shown first in black and white with its own countdown), timer, text and transition, plus music that repeats until its range is full. Named segments become chapters. The reply lists every segment with its start, and clipSound says whether the recordings themselves are heard. All problems are reported together and nothing changes until the list is valid.',
+		'Build an edit from ordered clips (in/out or seconds) or slates, with optional previews, timers, text, transitions and music. mode defaults to new (empty sequence); use replace or append otherwise. Returns segment starts; use timeline.place for exact tracks.',
+	keywords: ['build', 'montage', 'rough cut', 'sequence', 'playlist', 'chapters'],
 	args: assembleArgs,
 	enabled: (_ctx, args) =>
 		args.mode === 'replace' ||
@@ -433,11 +481,13 @@ const assembleCommand = defineEditorCommand({
 		timelineStore.items.length === 0 ||
 		m.video_editor_command_reason_assemble_mode(),
 	prepare: async (args) => {
-		if (!getWorkspaceRoot()) return;
-		const missing = collectMediaReferences(args).filter((ref) => projectMedia(ref).length === 0);
-		if (missing.length === 0) return;
-		const matches = await findFolderMediaMatches(missing);
+		const matches = await findMissingFolderMediaMatches(collectMediaReferences(args));
 		if (matches.size > 0) preparedFolderMatches.set(args, matches);
+		const media = collectMediaReferences(args).flatMap(
+			(reference) => resolveProjectMediaRef(reference, matches).media ?? []
+		);
+		const { studiedFootage } = await import('../media/studied-footage');
+		preparedStudies.set(args, await studiedFootage(media));
 	},
 	run: (_ctx, args) => {
 		const folderMatches = preparedFolderMatches.get(args);
@@ -452,22 +502,34 @@ const assembleCommand = defineEditorCommand({
 				`${shown.join('; ')}${rest > 0 ? `; and ${rest} more` : ''}`
 			);
 		}
+		const studied = preparedStudies.get(args) ?? new Map();
 		const receipt = assembleTimeline({
 			segments,
 			music: beds,
 			startFrame: args.mode === 'append' ? timelineStore.maxItemEndFrame : 0,
 			replace: args.mode === 'replace'
 		});
-		return { ok: true as const, changed: true, ...receipt };
+		return {
+			ok: true as const,
+			changed: true,
+			...receipt,
+			warnings: [
+				...receipt.warnings,
+				...stillFootageWarnings(segments, studied),
+				...unusedPartWarnings(segments, studied)
+			]
+		};
 	}
 });
 
 const listFolderCommand = defineEditorCommand({
 	id: 'media.listFolder',
+	palette: false,
 	label: m.video_editor_command_list_folder,
 	scope: 'global',
 	description:
-		'List the files and subfolders of the folder the user connected, including files not imported yet, with kind (video, audio, image, or other), size_mb, modified_at, and media_id when already imported. Set include_other_files true to include non-media files such as documents. Reports truncated when a limit cuts the list. Read only.',
+		'List files and subfolders in the connected local folder, including unimported media, with kind, size_mb, modified_at and media_id. path defaults to the root; set include_other_files true for non-media files. Read only; reports truncated when capped.',
+	keywords: ['directory', 'disk', 'browse', 'local', 'files', 'unimported'],
 	exclusive: true,
 	args: z.strictObject({
 		path: z.string().max(500).optional().describe('A subfolder; default the whole folder'),
@@ -515,7 +577,8 @@ const importFolderCommand = defineEditorCommand({
 	label: m.video_editor_import_media,
 	scope: 'global',
 	description:
-		'Add media files from the connected folder to the project by file path or folder path (all media in that folder). Files stay where they are and are not copied. Earlier imports are reused. Returns media_id per imported path and lists failed paths separately instead of failing the whole call.',
+		'Import media from the connected local folder by relative path or paths without copying files; earlier imports are reused. Pass path "" for the whole folder. Returns imported media_id list and failed paths separately; nothing is placed on the timeline.',
+	keywords: ['add', 'local', 'disk', 'files', 'folder', 'batch'],
 	exclusive: true,
 	args: importFolderArgs,
 	enabled: () => editorSession.project !== null || m.video_editor_command_reason_unavailable(),
@@ -567,7 +630,8 @@ const organizeFolderCommand = defineEditorCommand({
 	label: m.video_editor_command_organize_folder,
 	scope: 'global',
 	description:
-		'Move or rename 1 to 200 files inside the connected folder. Missing subfolders are created; a to ending in / keeps the file name. The whole list is checked before any file moves, and nothing is overwritten or deleted. Clips of every project in this folder keep working. Editor undo does not move files back: send the reverse moves. Refused: folders, hidden paths, the editor folders projects, media and content, a changed extension, a file used by a project outside this folder (used_by_other_projects), a file still being prepared (file_in_use) and any move during an export (export_running). If a move fails midway, the reply has completed false with moved, failed and remaining.',
+		'Move or rename 1 to 200 files inside the connected local folder; a target ending in / keeps the file name. Validates all moves first and never overwrites or deletes; project clips keep working, but editor undo does not move files back. Returns moved, failed and remaining.',
+	keywords: ['organise', 'rename', 'sort', 'files', 'disk', 'local'],
 	exclusive: true,
 	args: organizeFolderArgs,
 	run: async (_ctx, args) => {

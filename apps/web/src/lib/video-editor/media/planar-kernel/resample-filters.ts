@@ -34,7 +34,8 @@ const PLAIN_STEP = 1.25;
 /** How much wider than an interpolating filter. Continuous, so nothing jumps while zooming. */
 function filterWidth(step: number): number {
 	if (step <= PLAIN_STEP) return 1;
-	return 1 + (step - PLAIN_STEP) / (2 - PLAIN_STEP);
+	if (step <= 2) return 1 + (step - PLAIN_STEP) / (2 - PLAIN_STEP);
+	return step;
 }
 
 const tent = (distance: number): number => Math.max(0, 1 - Math.abs(distance));
@@ -64,12 +65,14 @@ export function blurFilter(
 	cell: number
 ): AxisFilter {
 	const parts = Math.ceil(cell * 2);
+	const invParts = 1 / parts;
+	const invTwoSigmaSq = -1 / (2 * deviation * deviation);
 	/** The blur over all that a sample covers. */
 	const shape = (distance: number): number => {
 		let sum = 0;
 		for (let part = 0; part < parts; part++) {
-			const away = (distance + (part + 0.5) / parts - 0.5) * cell;
-			if (Math.abs(away) <= reach) sum += Math.exp(-(away * away) / (2 * deviation * deviation));
+			const away = (distance + (part + 0.5) * invParts - 0.5) * cell;
+			if (Math.abs(away) <= reach) sum += Math.exp(away * away * invTwoSigmaSq);
 		}
 		return sum;
 	};
@@ -78,14 +81,30 @@ export function blurFilter(
 
 /**
  * Filters for one axis. Reducing widens the filter, so no source sample is skipped. `soft` keeps
- * to four samples for that, which is enough for colour.
+ * narrower tent filters for colour, expanding to eight taps for anisotropic shrinks above 2x.
  */
 export function axisFilter(mapping: AxisMapping, unit: number, soft: boolean): AxisFilter {
 	const step = Math.abs(mapping.step);
 	const reduces = step > PLAIN_STEP;
-	const shape = reduces && soft ? tent : catmullRom;
-	const width = reduces && soft ? step : filterWidth(step);
-	return sampled(mapping, unit, reduces && !soft ? 8 : 4, (distance) => shape(distance / width));
+	const useTent = reduces && soft;
+	const invWidth = 1 / (useTent ? step : filterWidth(step));
+	const taps: AxisFilter['taps'] = soft
+		? step > 2.05
+			? 8
+			: 4
+		: step > 2.05
+			? 16
+			: reduces
+				? 8
+				: 4;
+	return sampled(
+		mapping,
+		unit,
+		taps,
+		useTent
+			? (distance) => tent(distance * invWidth)
+			: (distance) => catmullRom(distance * invWidth)
+	);
 }
 
 function sampled(
@@ -98,37 +117,48 @@ function sampled(
 	const weights = new Int16Array(count * taps);
 	const values = new Float64Array(taps);
 	const last = Math.max(0, size - taps);
+	const maxSample = size - 1;
+	const halfTapsMinusOne = (taps >> 1) - 1;
 	for (let index = 0; index < count; index++) {
 		const position = origin + (index + 0.5) * step - 0.5;
-		const first = Math.floor(position) - taps / 2 + 1;
-		const start = Math.min(Math.max(first, 0), last);
-		values.fill(0);
+		const first = Math.floor(position) - halfTapsMinusOne;
+		const start = first < 0 ? 0 : first > last ? last : first;
+		for (let tap = 0; tap < taps; tap++) values[tap] = 0;
 		let sum = 0;
 		for (let tap = 0; tap < taps; tap++) {
 			const weight = shape(first + tap - position);
 			sum += weight;
 			// Outside the source its outermost sample goes on.
-			const sample = Math.min(Math.max(first + tap, 0), size - 1);
+			const raw = first + tap;
+			const sample = raw < 0 ? 0 : raw > maxSample ? maxSample : raw;
 			values[sample - start]! += weight;
 		}
 		starts[index] = start;
 		// At an edge the outermost sample also counts for those outside. When that makes it more than
 		// all, it alone is as good, and more does not fit.
-		if (values.some((value) => value > sum)) {
-			const outermost = values.indexOf(Math.max(...values));
-			values.fill(0);
-			values[outermost] = sum;
-		}
-		let rest = unit;
 		let largest = 0;
+		let largestVal = values[0]!;
+		for (let tap = 1; tap < taps; tap++) {
+			const value = values[tap]!;
+			if (value > largestVal) {
+				largestVal = value;
+				largest = tap;
+			}
+		}
+		if (largestVal > sum) {
+			for (let tap = 0; tap < taps; tap++) values[tap] = 0;
+			values[largest] = sum;
+		}
+		const scale = unit / sum;
+		const base = index * taps;
+		let rest = unit;
 		for (let tap = 0; tap < taps; tap++) {
-			const weight = Math.round((values[tap]! / sum) * unit);
-			weights[index * taps + tap] = weight;
+			const weight = Math.round(values[tap]! * scale);
+			weights[base + tap] = weight;
 			rest -= weight;
-			if (values[tap]! > values[largest]!) largest = tap;
 		}
 		// Flat areas must keep their value.
-		weights[index * taps + largest]! += rest;
+		weights[base + largest]! += rest;
 	}
 	return { taps, starts, weights };
 }

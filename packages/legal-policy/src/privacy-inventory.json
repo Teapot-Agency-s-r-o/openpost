@@ -275,14 +275,14 @@
     {
       "id": "outbound-email",
       "category": "Account, security, and opted-in notification email",
-      "owner": "Managed OpenPost service and Purelymail within their stated roles",
+      "owner": "Managed OpenPost service and Resend within their stated roles",
       "purpose": "Deliver verification, recovery, security, invitation, and opted-in activity messages to the intended recipient.",
       "includes": "Recipient and sender addresses, message content, related user or workspace identifiers, queue state, safe delivery errors, and provider delivery metadata.",
-      "duration": "OpenPost has no general age-based purge for completed or failed email-job payloads. Purelymail controls its own message and delivery records under its policy.",
+      "duration": "OpenPost has no general age-based purge for completed or failed email-job payloads. Resend controls its own message and delivery records under its policy.",
       "deletion_trigger": "Related account or workspace deletion removes identifiable queued jobs where supported. The operator can remove delivery history after support, security, and legal needs end.",
       "exceptions": "Email already delivered to the recipient's mailbox is controlled by the recipient and their email provider. Required account and security messages are distinct from optional activity email.",
       "evidence": [
-        "apps/server/internal/services/passwordmail/smtp.go",
+        "apps/server/internal/services/passwordmail/http.go",
         "apps/server/internal/services/notifications/service.go",
         "apps/server/internal/api/handlers/account_lifecycle.go",
         "packages/legal-policy/src/managed-service.json"
@@ -352,11 +352,11 @@
       "id": "website-analytics",
       "category": "Product, marketing, documentation, and service telemetry",
       "owner": "Managed OpenPost service and PostHog",
-      "purpose": "Measure public-site use, understand product workflows, diagnose failures, and improve the managed service without advertising profiles, cross-site tracking, or session replay.",
-      "includes": "For visitors who allow analytics cookies: first-party identifiers and sessions shared across OpenPost sibling subdomains, country derived before raw IP discard, referrer and approved campaign facts, page views, Web Vitals, selected interactions, and sanitized browser failures. For visitors who continue without analytics cookies: limited personless events with daily server-hashed identity and no geography. Managed product and service telemetry can include opaque user, workspace, publication, rendition, and job identifiers plus release, route-template, status, error type, chosen plan and billing period, subscription status changes, and sanitized exception context. OpenPost does not send email addresses, names, usernames, post text, media, request bodies, credentials, query strings, raw URLs, or raw IP addresses as telemetry properties. Native app analytics after separate per-server permission includes opaque signed-in identity, known screen templates, selected actions, device and app versions, and sanitized JavaScript stack locations.",
-      "duration": "Managed PostHog event data is configured for a maximum 12-month retention window. OpenPost does not keep a separate telemetry copy after PostHog deletes or expires the event data.",
+      "purpose": "Measure public-site use, understand product workflows, diagnose failures, and improve the managed service without advertising profiles or cross-site tracking.",
+      "includes": "For visitors who allow analytics cookies: first-party identifiers and sessions shared across OpenPost sibling subdomains, country derived before raw IP discard, referrer and approved campaign facts, page views, Web Vitals, selected interactions, and sanitized browser failures. Visitors who accepted analytics cookies through the notice that mentions recordings also have the sign-up and checkout pages recorded: page content, movement, clicks, and scrolling, with typed text, names, email addresses, pictures, and other personal text hidden before the recording leaves the browser. The Paddle payment form is not recorded. For visitors who continue without analytics cookies: limited personless events with daily server-hashed identity and no geography. Managed product and service telemetry can include opaque user, workspace, publication, rendition, and job identifiers plus release, route-template, status, error type, chosen plan and billing period, subscription status changes, and sanitized exception context. OpenPost does not send email addresses, names, usernames, post text, media, request bodies, credentials, query strings, raw URLs, or raw IP addresses as telemetry properties. Native app analytics after separate per-server permission includes opaque signed-in identity, known screen templates, selected actions, device and app versions, and sanitized JavaScript stack locations.",
+      "duration": "Managed PostHog event data is configured for a maximum 12-month retention window. Page recordings are kept for 30 days. OpenPost does not keep a separate telemetry copy after PostHog deletes or expires the event data.",
       "deletion_trigger": "Expiry under the managed PostHog retention window, operator deletion of an event or person, a supported account-deletion request for linked identified data, or retirement of the analytics project.",
-      "exceptions": "No optional browser telemetry is sent before a choice or after full opt-out. Do Not Track or Global Privacy Control forces full browser opt-out. Persistent analytics is limited to visitors who allow first-party analytics cookies; cookieless mode remains personless and cannot provide reliable multi-day identity, country, or server-side IP bot enrichment. Backend service telemetry is separately disclosed and is not controlled by the browser choice. Autocapture, session replay, heatmaps, surveys, console capture, network timing and bodies, advertising profiles, and cross-site tracking are disabled. Native analytics stays off until allowed on that device and server. It uses a bounded memory queue and clears identity and pending events when consent, server, or actor changes. It excludes location, touch histories, recordings, authored content, and native crash dumps.",
+      "exceptions": "No optional browser telemetry is sent before a choice or after full opt-out. Do Not Track or Global Privacy Control forces full browser opt-out. Persistent analytics is limited to visitors who allow first-party analytics cookies; cookieless mode remains personless and cannot provide reliable multi-day identity, country, or server-side IP bot enrichment. Backend service telemetry is separately disclosed and is not controlled by the browser choice. Pages other than sign-up and checkout are never recorded, and self-hosted servers record nothing. Autocapture, heatmaps, surveys, console capture, network timing and bodies, advertising profiles, and cross-site tracking are disabled. Native analytics stays off until allowed on that device and server. It uses a bounded memory queue and clears identity and pending events when consent, server, or actor changes. It excludes location, touch histories, recordings, authored content, and native crash dumps.",
       "evidence": [
         "packages/telemetry/src/index.ts",
         "apps/server/internal/telemetry/telemetry.go",
@@ -624,7 +624,7 @@
       "owner": "OpenPost telemetry preference control",
       "identifier_kind": "exact",
       "identifier": "openpost_analytics",
-      "purpose": "Keeps the visitor\u2019s persistent, cookieless, or fully off browser-analytics choice and prevents repeated prompts.",
+      "purpose": "Keeps the visitor\u2019s persistent, cookieless, or fully off browser-analytics choice, and whether it was made since page recordings were described, and prevents repeated prompts.",
       "scope": "Hosted OpenPost sibling subdomains through Domain=.openpo.st; host-only on self-hosted domains; Path=/; SameSite=Lax; Secure on HTTPS.",
       "duration": "One year after the latest choice, or until the visitor changes the choice or clears site data.",
       "necessity": "functional",
@@ -966,6 +966,18 @@
       ]
     },
     {
+      "id": "local-image-last-export",
+      "technology": "localStorage",
+      "owner": "OpenPost Image Editor",
+      "identifier_kind": "exact",
+      "identifier": "openpost-image-editor-last-export",
+      "purpose": "Keeps the last Image Editor export destination and scale, so Export opens on them.",
+      "scope": "Application origin and public Image Editor on that origin.",
+      "duration": "Until the choice is replaced or site data is cleared.",
+      "necessity": "functional",
+      "source_refs": ["apps/web/src/lib/image-editor/components/image-editor-export-dialog.svelte"]
+    },
+    {
       "id": "local-image-layout",
       "technology": "localStorage",
       "owner": "OpenPost Image Editor",
@@ -1048,6 +1060,18 @@
       "duration": "Until site data is cleared.",
       "necessity": "functional",
       "source_refs": ["apps/web/src/lib/video-editor/export/export-speed.ts"]
+    },
+    {
+      "id": "local-video-editor-encoder-check",
+      "technology": "localStorage",
+      "owner": "OpenPost Video Editor",
+      "identifier_kind": "prefix",
+      "identifier": "openpost:hw-export-probe:v2:",
+      "purpose": "Remembers whether this device's hardware video encoder works and how fast it is, so exports use it only when it helps.",
+      "scope": "Application origin.",
+      "duration": "Up to 24 hours, or until site data is cleared.",
+      "necessity": "functional",
+      "source_refs": ["apps/web/src/lib/video-editor/media/hardware-export-probe.ts"]
     },
     {
       "id": "cache-video-editor-cloud-posters",
@@ -1459,6 +1483,18 @@
       "duration": "Removed when the export is discarded; files older than 24 hours are removed opportunistically when another streamed output starts; site-data clearing also removes them.",
       "necessity": "strictly_necessary",
       "source_refs": ["apps/web/src/lib/video/stream-target.ts"]
+    },
+    {
+      "id": "opfs-video-render-ahead",
+      "technology": "OPFS",
+      "owner": "OpenPost Video Editor export pipeline",
+      "identifier_kind": "exact",
+      "identifier": "openpost-render-ahead-v1",
+      "purpose": "Holds parts of the next video export, prepared while the editor is idle, so exporting finishes sooner.",
+      "scope": "Application origin and browser profile; parts are grouped by Workspace and project.",
+      "duration": "Parts are replaced as the project changes and the oldest are removed above 4 GB or a tenth of the available storage. Parts of Cloud projects are removed at sign-out; browser eviction or site-data clearing removes them all.",
+      "necessity": "functional",
+      "source_refs": ["apps/web/src/lib/video-editor/export/render-ahead/piece-store.ts"]
     },
     {
       "id": "opfs-video-editor-cache",

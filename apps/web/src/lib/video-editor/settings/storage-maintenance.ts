@@ -1,4 +1,3 @@
-import { renderLottieThumbnail } from '../lottie/frame-provider';
 import { filmstripCache } from '../media/filmstrip-client';
 import { animatedImageCache } from '../media/animated-image-client';
 import { resolveMediaBlob } from '../media/import.svelte';
@@ -11,8 +10,12 @@ import {
 	isAutomaticProxyCandidate
 } from '../media/proxy-client';
 import type { MediaMetadata } from '@openpost/editor-shared/media';
+import { clearAgentAnalysisCache } from '../../editor-agent/analysis-jobs';
+import { clearSoundFeatures } from '../audio/sync/feature-cache';
 import { clearWaveformCache } from '../media/waveform-client';
 import { clearPreviewDecoderPrewarm } from '../preview/decoder-prewarm-client';
+import { clearRenderAheadProject } from '../export/render-ahead/piece-store';
+import { editorSession } from '../editor.svelte';
 import { writeBlob } from '@openpost/editor-shared/workspace';
 import { mediaThumbnailPath } from '@openpost/editor-shared/workspace';
 import { requireWorkspaceRoot } from '@openpost/editor-shared/workspace';
@@ -34,6 +37,8 @@ export interface StorageMaintenanceDependencies {
 	clearWaveform(mediaId: string): Promise<void>;
 	clearFilmstrip(mediaId: string): Promise<void>;
 	clearAnimatedImages(mediaId: string): Promise<void>;
+	clearAgentAnalysis?: (mediaId: string) => Promise<void>;
+	clearRenderAhead?: () => Promise<void>;
 	makeThumbnail(media: MediaMetadata): Promise<Blob>;
 	writeThumbnail(mediaId: string, thumbnail: Blob): Promise<void>;
 	notifyThumbnailsChanged(): void;
@@ -78,6 +83,7 @@ function isVisualMedia(media: MediaMetadata): boolean {
 async function makeThumbnail(media: MediaMetadata): Promise<Blob> {
 	const source = await resolveMediaBlob(media);
 	if (media.tags.includes('lottie')) {
+		const { renderLottieThumbnail } = await import('../lottie/frame-provider');
 		const thumbnail = await renderLottieThumbnail(
 			source,
 			Math.max(1, media.width),
@@ -98,9 +104,16 @@ async function makeThumbnail(media: MediaMetadata): Promise<Blob> {
 
 const browserDependencies: StorageMaintenanceDependencies = {
 	clearPreviewFrames: clearPreviewDecoderPrewarm,
-	clearWaveform: clearWaveformCache,
+	clearWaveform: async (mediaId) => {
+		await Promise.all([clearWaveformCache(mediaId), clearSoundFeatures(mediaId)]);
+	},
 	clearFilmstrip: (mediaId) => filmstripCache.clearMedia(mediaId),
 	clearAnimatedImages: (mediaId) => animatedImageCache.clearMedia(mediaId),
+	clearAgentAnalysis: clearAgentAnalysisCache,
+	clearRenderAhead: async () => {
+		const id = editorSession.project?.id;
+		if (id) await clearRenderAheadProject(editorSession.storageWorkspaceId, id);
+	},
 	makeThumbnail,
 	writeThumbnail: (mediaId, thumbnail) =>
 		writeBlob(requireWorkspaceRoot(), mediaThumbnailPath(mediaId), thumbnail),
@@ -124,13 +137,15 @@ export function createStorageMaintenance(dependencies: StorageMaintenanceDepende
 			onProgress?: (progress: MaintenanceProgress) => void
 		): Promise<MaintenanceBatchResult> {
 			dependencies.clearPreviewFrames();
+			await dependencies.clearRenderAhead?.().catch(() => undefined);
 			return runBatch(
 				media,
 				async (item) => {
 					await Promise.all([
 						dependencies.clearWaveform(item.id),
 						dependencies.clearFilmstrip(item.id),
-						dependencies.clearAnimatedImages(item.id)
+						dependencies.clearAnimatedImages(item.id),
+						dependencies.clearAgentAnalysis?.(item.id)
 					]);
 				},
 				onProgress

@@ -20,6 +20,8 @@ import {
 	WARM_UP_FRAMES_AFTER_COPY,
 	WARM_UP_FRAMES_AFTER_CUT
 } from './segment-plan';
+import { coalesceHardwareSegments } from './hardware-segment-plan';
+import { emptySegmentTimingStats } from './export-timing-report';
 
 class FakeWorker {
 	asked: VideoSegment[] = [];
@@ -262,6 +264,77 @@ describe('video segments', () => {
 		expect(planVideoSegments([{ firstFrame: 0, frameCount: 15 * 30 }], 30, 4)).toHaveLength(4);
 	});
 
+	it('scales encoded and splice segment sizes by frame count at 60 fps and keeps the clips of a short reel whole', () => {
+		const fps = 60;
+		const kfs = Array.from({ length: 40 }, (_, i) => i);
+		const media = [makeMedia('m60', { fps, keyframeTimestamps: kfs })];
+		// Two 7-second encoded clips + two 7-second copied clips at 60 fps (420 frames each).
+		const items = [0, 1, 2, 3].map((i) =>
+			makeVideoItem(`c${i}`, {
+				mediaId: 'm60',
+				from: i * 420,
+				durationInFrames: 420,
+				sourceStart: i * 500,
+				sourceFps: fps
+			})
+		);
+		const project = makeProject({ fps, duration: 28, items });
+		const groups = Array.from({ length: 7 }, (_, g) => ({
+			start: g,
+			advances: Array<boolean>(60).fill(true)
+		}));
+		const pieces: ExportPiece[] = [
+			{
+				firstFrame: 0,
+				frameCount: 420,
+				splice: { itemId: 'c0', mediaId: 'm60', input: 1, groups }
+			},
+			{ firstFrame: 420, frameCount: 420 },
+			{
+				firstFrame: 840,
+				frameCount: 420,
+				splice: { itemId: 'c2', mediaId: 'm60', input: 1, groups }
+			},
+			{ firstFrame: 1260, frameCount: 420 }
+		];
+		const segments = planVideoSegments(pieces, fps, 8, {
+			project,
+			media,
+			startFrame: 0,
+			bitrate: 14_000_000
+		});
+		const spliceSegs = segments.filter((s) => s.splice);
+		const encodeSegs = segments.filter((s) => !s.splice);
+		expect(spliceSegs.length).toBeGreaterThanOrEqual(6);
+		expect(Math.max(...spliceSegs.map((s) => s.frameCount))).toBeLessThanOrEqual(120);
+		expect(encodeSegs.length).toBeGreaterThanOrEqual(6);
+
+		// Three 4 s clips: smaller pieces would decode more of the recording and finish later.
+		const reelKfs = Array.from({ length: 40 }, (_, i) => i);
+		const reelMedia = [
+			makeMedia('p4k', { width: 3840, height: 2160, fps: 30, keyframeTimestamps: reelKfs })
+		];
+		const reelItems = [0, 1, 2].map((i) =>
+			makeVideoItem(`r${i}`, {
+				mediaId: 'p4k',
+				from: i * 120,
+				durationInFrames: 120,
+				sourceStart: i * 300,
+				sourceFps: 30,
+				sourceWidth: 3840,
+				sourceHeight: 2160
+			})
+		);
+		const reelProject = makeProject({ fps: 30, duration: 12, items: reelItems });
+		const reelSegs = planVideoSegments([{ firstFrame: 0, frameCount: 360 }], 30, 6, {
+			project: reelProject,
+			media: reelMedia,
+			startFrame: 0,
+			bitrate: 12_000_000
+		});
+		expect(reelSegs.map((s) => s.frameCount)).toEqual([120, 120, 120]);
+	});
+
 	it('scales worker counts across core counts, encoder type, memory tiers, and 4K', () => {
 		// Software 1080p across 4, 8, 12, 16, 24, 32 threads on 8 GB / unknown memory.
 		expect(segmentWorkerCount(4, 8)).toBe(2);
@@ -288,9 +361,9 @@ describe('video segments', () => {
 		expect(segmentWorkerCount(16, 16, uhd)).toBe(4);
 		expect(segmentWorkerCount(16, 8, { ...uhd, hardware: true })).toBe(2);
 
-		// 4K recordings hold decoded pictures too, whatever size comes out.
+		// 4K recordings hold bounded decoded pictures too, whatever size comes out.
 		const sourcePixels = 3840 * 2160;
-		expect(segmentWorkerCount(16, 8, { sourcePixels })).toBe(3);
+		expect(segmentWorkerCount(16, 8, { sourcePixels })).toBe(4);
 		expect(segmentWorkerCount(16, 32, { sourcePixels })).toBe(8);
 		expect(segmentWorkerCount(16, 8, { ...uhd, sourcePixels })).toBe(1);
 		expect(segmentWorkerCount(16, 32, { ...uhd, sourcePixels })).toBe(4);
@@ -857,5 +930,252 @@ describe('video segments', () => {
 		await expect(done).rejects.toMatchObject({ name: 'AbortError' });
 		expect(workers).toHaveLength(3);
 		expect(workers.every((worker) => worker.terminated)).toBe(true);
+	});
+
+	it('plans static holds in long zero-warmup segments and aligns probe pieces to source keyframes', () => {
+		const staticSegs = planVideoSegments(
+			[{ firstFrame: 0, frameCount: 1800, damage: 'static' }],
+			30,
+			8
+		);
+		expect(staticSegs).toHaveLength(2);
+		expect(staticSegs.every((s) => s.damage === 'static' && s.warmUpFrames === 0)).toBe(true);
+		expect(staticSegs.reduce((sum, s) => sum + s.frameCount, 0)).toBe(1800);
+
+		const keyframes = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36];
+		const media = [
+			makeMedia('screen', { width: 2560, height: 1440, fps: 30, keyframeTimestamps: keyframes })
+		];
+		const item: TimelineItem = {
+			id: 'scr',
+			type: 'video',
+			trackId: 'v0',
+			mediaId: 'screen',
+			label: 'Screen',
+			from: 0,
+			durationInFrames: 1140,
+			sourceStart: 6,
+			sourceEnd: 1146,
+			sourceFps: 30
+		};
+		const project: Project = {
+			id: 'probe-plan',
+			name: 'probe-plan',
+			description: '',
+			createdAt: 0,
+			updatedAt: 0,
+			duration: 38,
+			metadata: { width: 1920, height: 1080, fps: 30 },
+			timeline: { tracks: [makeTrack('v0', 0)], items: [item], transitions: [] }
+		};
+		const probeSegs = planVideoSegments(
+			[{ firstFrame: 0, frameCount: 1140, damage: 'probe' }],
+			30,
+			6,
+			{ project, media, startFrame: 0, width: 1920, height: 1080, bitrate: 10_000_000 }
+		);
+		expect(probeSegs.length).toBeGreaterThan(1);
+		expect(probeSegs.every((s) => s.damage === 'probe')).toBe(true);
+		// Every interior cut starts decoding on a 4-second source keyframe (accounting for warm-up).
+		for (const seg of probeSegs.slice(1)) {
+			const srcTime = frameToSourceSeconds(item, seg.firstFrame - (seg.warmUpFrames ?? 0), 30);
+			const nearest = keyframes.reduce((best, k) =>
+				Math.abs(k - srcTime) < Math.abs(best - srcTime) ? k : best
+			);
+			expect(Math.abs(srcTime - nearest)).toBeLessThan(0.05);
+		}
+		const partialSegs = planVideoSegments(
+			[{ firstFrame: 0, frameCount: 1140, damage: 'partial' }],
+			30,
+			6,
+			{ project, media, startFrame: 0, width: 1920, height: 1080, bitrate: 10_000_000 }
+		);
+		expect(partialSegs.every((s) => s.damage === 'partial' && s.warmUpFrames === 0)).toBe(true);
+	});
+
+	it('caps worker count for lightweight static-hold exports', async () => {
+		const { workers, done } = start(1800, 8, {
+			pieces: [{ firstFrame: 0, frameCount: 1800, damage: 'static' }]
+		});
+		// 1800 static frames have low work cost (90), so only 1 worker is opened instead of 8.
+		expect(workers).toHaveLength(1);
+		const worker = workers[0]!;
+		worker.emit({ type: 'segment-ready' });
+		for (let i = 0; i < 2; i++) {
+			const seg = worker.asked.at(-1)!;
+			worker.emit({
+				type: 'segment-encoded',
+				segment: {
+					index: seg.index,
+					encodedFrames: 1,
+					decoderConfig: { codec: 'avc1.640028' },
+					packets: []
+				}
+			});
+		}
+		await done;
+		expect(worker.terminated).toBe(true);
+	});
+
+	it('coalesces adjacent encoded segments for few hardware encoders while preserving splices', () => {
+		const raw: VideoSegment[] = [
+			{ index: 0, firstFrame: 0, frameCount: 150, warmUpFrames: 0 },
+			{ index: 1, firstFrame: 150, frameCount: 150, warmUpFrames: 3 },
+			{ index: 2, firstFrame: 300, frameCount: 150, warmUpFrames: 3 },
+			{ index: 3, firstFrame: 450, frameCount: 150, warmUpFrames: 3 },
+			{
+				index: 4,
+				firstFrame: 600,
+				frameCount: 150,
+				splice: { itemId: 's', mediaId: 'm', input: 1, groups: [] }
+			},
+			{ index: 5, firstFrame: 750, frameCount: 150, warmUpFrames: 4 },
+			{ index: 6, firstFrame: 900, frameCount: 150, warmUpFrames: 3 }
+		];
+		const costs = raw.map((s) => s.frameCount + (s.warmUpFrames ?? 0));
+		const { segments } = coalesceHardwareSegments(raw, costs, {
+			fps: 30,
+			bitrate: 10_000_000,
+			hwWorkers: 2,
+			flushCostFrames: 24
+		});
+		expect(segments.length).toBeLessThan(raw.length);
+		expect(segments.filter((s) => s.splice)).toHaveLength(1);
+		let cursor = 0;
+		for (const segment of segments) {
+			expect(segment.firstFrame).toBe(cursor);
+			cursor += segment.frameCount;
+		}
+		expect(cursor).toBe(1050);
+	});
+
+	it('isolates copy-only workers from hardware encoded segments and aggregates timing', async () => {
+		const workerAssignments: Array<{ index: number; segments: VideoSegment[] }> = [];
+		const open: OpenSegmentWorker = (_job, onEvent, workerIndex = 0) => {
+			const segments: VideoSegment[] = [];
+			const record = { index: workerIndex, segments };
+			workerAssignments.push(record);
+			queueMicrotask(() => onEvent({ type: 'segment-ready' }));
+			return {
+				encode: (segment) => {
+					record.segments.push(segment);
+					const timing = emptySegmentTimingStats();
+					if (segment.splice) timing.copiedFrames = segment.frameCount;
+					else timing.hwEncodedFrames = segment.frameCount;
+					queueMicrotask(() =>
+						onEvent({
+							type: 'segment-encoded',
+							segment: {
+								index: segment.index,
+								encodedFrames: segment.splice ? 0 : segment.frameCount,
+								decoderConfig: { codec: 'avc1.640028' },
+								packets: [],
+								timing
+							}
+						})
+					);
+				},
+				terminate: () => {}
+			};
+		};
+
+		let totalHwFrames = 0;
+		let totalCopiedFrames = 0;
+		const pieces = [
+			{ firstFrame: 0, frameCount: 180 },
+			{
+				firstFrame: 180,
+				frameCount: 120,
+				splice: {
+					itemId: 'copy-1',
+					mediaId: 'm1',
+					input: 1,
+					groups: [{ start: 0, advances: Array(120).fill(true) }]
+				}
+			},
+			{ firstFrame: 300, frameCount: 180 },
+			{
+				firstFrame: 480,
+				frameCount: 120,
+				splice: {
+					itemId: 'copy-2',
+					mediaId: 'm1',
+					input: 1,
+					groups: [{ start: 4, advances: Array(120).fill(true) }]
+				}
+			}
+		];
+		const job: VideoSegmentJob = {
+			project: makeProject({ fps: 30, duration: 20, items: [] }),
+			settings: {
+				format: 'mp4',
+				codec: 'avc',
+				bitrate: 10_000_000,
+				width: 1920,
+				height: 1080,
+				startFrame: 0,
+				burnSubtitles: true
+			},
+			totalFrames: 600,
+			pieces,
+			hardwareFlushCostFrames: 20,
+			workerSettings: (index) => ({
+				format: 'mp4',
+				codec: 'avc',
+				bitrate: 10_000_000,
+				width: 1920,
+				height: 1080,
+				startFrame: 0,
+				burnSubtitles: true,
+				acceleration: index < 2 ? 'prefer-hardware' : 'prefer-software'
+			}),
+			onTiming: (stats) => {
+				totalHwFrames += stats.hwEncodedFrames;
+				totalCopiedFrames += stats.copiedFrames;
+			},
+			onProgress: () => {}
+		};
+
+		const output: number[] = [];
+		for await (const seg of encodeSegmentsInWorkers(
+			job,
+			{ total: 4, encoding: 2, hwEncoding: 2 },
+			open
+		)) {
+			output.push(seg.index);
+		}
+		expect(output.length).toBeGreaterThanOrEqual(4);
+		expect(totalHwFrames).toBe(360);
+		expect(totalCopiedFrames).toBe(240);
+		for (const worker of workerAssignments.filter((w) => w.index >= 2)) {
+			expect(worker.segments.every((s) => s.splice !== undefined)).toBe(true);
+		}
+	});
+
+	it('stops hardware segment coalescing at static, partial, probe, and repeat piece borders', () => {
+		const raw: VideoSegment[] = [
+			{ index: 0, firstFrame: 0, frameCount: 120, warmUpFrames: 0 },
+			{ index: 1, firstFrame: 120, frameCount: 120, warmUpFrames: 3 },
+			{ index: 2, firstFrame: 240, frameCount: 300, damage: 'static', warmUpFrames: 0 },
+			{ index: 3, firstFrame: 540, frameCount: 120, warmUpFrames: 3 },
+			{ index: 4, firstFrame: 660, frameCount: 120, warmUpFrames: 3 },
+			{ index: 5, firstFrame: 780, frameCount: 120, damage: 'partial', warmUpFrames: 0 },
+			{ index: 6, firstFrame: 900, frameCount: 120, damage: 'repeat', warmUpFrames: 3 }
+		];
+		const costs = raw.map((s) => s.frameCount + (s.warmUpFrames ?? 0));
+		const { segments } = coalesceHardwareSegments(raw, costs, {
+			fps: 30,
+			bitrate: 10_000_000,
+			hwWorkers: 2,
+			flushCostFrames: 24
+		});
+		expect(segments.map((s) => [s.firstFrame, s.frameCount, s.damage ?? 'plain'])).toEqual([
+			[0, 240, 'plain'],
+			[240, 300, 'static'],
+			[540, 240, 'plain'],
+			[780, 120, 'partial'],
+			[900, 120, 'repeat']
+		]);
+		expect(segments.map((s) => s.index)).toEqual([0, 1, 2, 3, 4]);
 	});
 });

@@ -39,7 +39,7 @@
 	import { client } from '#lib/api/client.ts';
 	import { Toaster } from '@openpost/ui/components/sonner';
 	import { setUnsavedChanges, UnsavedChangesContext } from '#lib/unsaved-changes.svelte.ts';
-	import { initializeAppTelemetry } from '#lib/telemetry.ts';
+	import { analyticsCookiesDescription, initializeAppTelemetry } from '#lib/telemetry.ts';
 	import {
 		confinedApproverRedirect,
 		isConfinedApprover,
@@ -402,6 +402,10 @@
 	}
 
 	function onboardingTarget() {
+		// The email code page already carries the onboarding address someone was heading to.
+		const heading = safeSameOriginRedirect(page.url, '');
+		if (heading === '/onboarding' || heading.startsWith('/onboarding?')) return heading;
+
 		const billingPeriod = page.url.searchParams.get('billing_period');
 		const onboardingPath = onboardingPathForPlan(page.url.searchParams.get('plan'), billingPeriod);
 		const target = new URL(onboardingPath || '/onboarding', page.url.href);
@@ -839,7 +843,7 @@
 		<Toaster position="bottom-center" closeButton={finePointer.current} />
 		<TelemetryConsent
 			title={m.telemetry_consent_title()}
-			description={m.telemetry_consent_description()}
+			description={analyticsCookiesDescription()}
 			allowLabel={m.telemetry_consent_accept()}
 			cookielessLabel={m.telemetry_consent_cookieless()}
 			cookielessDescription={m.telemetry_consent_cookieless_description()}

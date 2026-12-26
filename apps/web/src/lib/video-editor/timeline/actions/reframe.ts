@@ -13,6 +13,10 @@ import { ensureOpenTrackForRange } from './track-placement';
 
 export type ReframeMode = 'fit' | 'fill' | 'fit-blur' | 'follow-focus';
 
+/** Distance of a small picture from the edges, as a share of the short side: seen in every player. */
+export const PICTURE_MARGIN = 0.05;
+/** A picture this close to two edges, as a share of the short side, belongs to that corner. */
+const CORNER_REACH = 0.15;
 const BLUR_BACKDROP_RADIUS = 28;
 const BLUR_BACKDROP_SAMPLES = 16;
 const BLUR_EFFECT_ID = 'gpu-gaussian-blur';
@@ -124,7 +128,54 @@ function addBlurredBackdrop(item: TimelineItem, size: ReframeSize, frame: Refram
 	timelineStore._addItem(backdrop);
 }
 
-/** Centres and fits, fills, or fits-with-blur every target in one undo entry. Returns how many changed. */
+/** The box of a logo or a small camera picture that lies over the video. */
+function overlayBox(item: TimelineItem, frame: ReframeSize) {
+	const { width, height, x = 0, y = 0 } = item.transform ?? {};
+	if (!width || !height || width > frame.width / 2 || height > frame.height / 2) return null;
+	return { width, height, x, y };
+}
+
+/**
+ * A new frame moves every corner, so a picture near one goes with it at the same distance from
+ * both edges. Call inside the edit that changes the open sequence from `before` to `after`.
+ */
+export function keepPicturesInCorners(before: ReframeSize, after: ReframeSize): void {
+	const near = Math.min(before.width, before.height) * CORNER_REACH;
+	const updates = reframeTargets().flatMap((item) => {
+		const box = overlayBox(item, before);
+		const isAnimated = item.keyframes?.x?.frames.length || item.keyframes?.y?.frames.length;
+		if (!box || isAnimated || item.transformParent) return [];
+		const gapX = (before.width - box.width) / 2 - Math.abs(box.x);
+		const gapY = (before.height - box.height) / 2 - Math.abs(box.y);
+		if (Math.abs(gapX) > near || Math.abs(gapY) > near) return [];
+		const x = Math.sign(box.x) * Math.max(0, (after.width - box.width) / 2 - gapX);
+		const y = Math.sign(box.y) * Math.max(0, (after.height - box.height) / 2 - gapY);
+		return [{ id: item.id, patch: { transform: { ...item.transform, x, y } } }];
+	});
+	if (updates.length > 0) timelineStore._updateItems(updates);
+}
+
+/**
+ * An overlay must not fill the frame with the video under it. It keeps its size and its corner,
+ * moved inside a frame that became narrower or lower.
+ */
+function overlayInside(item: TimelineItem, frame: ReframeSize): { x: number; y: number } | null {
+	const box = overlayBox(item, frame);
+	if (!box) return null;
+	const { width, height, x, y } = box;
+	const margin = Math.min(frame.width, frame.height) * PICTURE_MARGIN;
+	const inside = (offset: number, size: number, length: number) =>
+		Math.sign(offset) * Math.min(Math.abs(offset), Math.round((length - size) / 2 - margin));
+	return {
+		x: inside(x, width, frame.width),
+		y: inside(y, height, frame.height)
+	};
+}
+
+/**
+ * Centres and fits, fills, or fits-with-blur every target in one undo entry. Returns how many
+ * changed. Without `itemIds` every photo and video is a target, and small overlays stay small.
+ */
 export function reframeItems(mode: ReframeMode, itemIds?: readonly string[]): number {
 	const frame: ReframeSize = {
 		width: sequenceStore.activeWidth,
@@ -134,6 +185,11 @@ export function reframeItems(mode: ReframeMode, itemIds?: readonly string[]): nu
 	let changed = 0;
 	execute('REFRAME_CLIPS', () => {
 		for (const item of targets) {
+			const overlay = itemIds ? null : overlayInside(item, frame);
+			if (overlay) {
+				if (setAnimatedProperties(item.id, item.from, overlay, () => false)) changed += 1;
+				continue;
+			}
 			const size = reframeSourceSize(item)!;
 			const follow = mode === 'follow-focus';
 			if (follow && !canFollow(item)) continue;

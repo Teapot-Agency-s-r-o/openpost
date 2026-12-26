@@ -2,7 +2,6 @@
 	import { Tip } from '@openpost/ui/components/tooltip';
 	import { formatWallClockTime, formatDateTime } from '#lib/relative-time.ts';
 	import { formatShortcut } from '#lib/shortcuts.ts';
-	import { readLocalStorage, writeLocalStorage } from '#lib/safe-storage.ts';
 	import {
 		accountMentionMinimumQueryLength,
 		joinPostText,
@@ -47,9 +46,10 @@
 	import type {
 		PreviewCard,
 		PreviewMedia,
+		PreviewModel,
 		PreviewPoll,
 		PreviewSegment
-	} from '@openpost/social-preview';
+	} from '@openpost/social-preview/model';
 	import type { Snippet } from 'svelte';
 	import type { PreparedToolDraft } from '#lib/composer/tool-draft-storage.ts';
 	import SharedPollEditor from './compose/shared-poll-editor.svelte';
@@ -112,6 +112,11 @@
 	import { getOptionalUnsavedChanges } from '#lib/unsaved-changes.svelte.ts';
 	import { Button } from '@openpost/ui/components/button';
 	import { Input } from '@openpost/ui/components/input';
+	import {
+		rememberSidePreview,
+		sidePreviewWanted
+	} from '#lib/composer/side-preview.ts';
+	import { Skeleton } from '@openpost/ui/components/skeleton';
 	import SocialSetControl from './social-set-control.svelte';
 	import ComposerRequiredFields from './composer-required-fields.svelte';
 	import { activeRequiredDestinationFields } from './compose/required-destination-fields';
@@ -147,7 +152,7 @@
 	import WorkspaceSetupGuide from './workspace-setup-guide.svelte';
 	import { formatSocialAccountName, getPlatformKey } from '#lib/utils.ts';
 	import { CalendarDate, parseDate } from '@internationalized/date';
-	import { ProtectedIcon, ThemeIcon } from '@openpost/ui/themes/icons/index';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { ui, type PendingPrompt } from '#lib/stores/ui.svelte.ts';
 	import ReorderList from '#lib/components/reorder-list.svelte';
 	import { m } from '#lib/paraglide/messages.js';
@@ -177,7 +182,7 @@
 		type LocalBlocker,
 		composerIssues,
 		isAccountSpecificIssue,
-		issueMatchesProvider,
+		issueConcernsAccount,
 		uniqueIssueMessages,
 		type ComposerIssue,
 		type TargetedComposerIssue
@@ -228,6 +233,7 @@
 	} from '#lib/composer/handoff-payload.ts';
 	import type { DraftConflictProblem } from '#lib/draft-conflict.ts';
 	import {
+		ComposerClientError,
 		ComposerSession,
 		ComposerSessionError,
 		type ComposerWorkspaceSwitchState,
@@ -626,9 +632,8 @@
 		() => (composerSettingsOpen = false)
 	);
 	let pollEditorPostKey = $state<string | null>(null);
-	const sidePreviewStorageKey = 'openpost-composer-side-preview';
-	// The side preview is remembered per device; wide containers show it by default.
-	let sidePreviewVisible = $state(readLocalStorage(sidePreviewStorageKey) !== 'off');
+	// Teapot: the side preview sits beside the post from 1120px (upstream: SIDE_PREVIEW_WIDTH, 1280px).
+	let sidePreviewVisible = $state(sidePreviewWanted());
 	const wideLayout = new MediaQuery('min-width: 1120px');
 
 	// Below the side preview's width the form and the preview share one column and a switch picks which shows.
@@ -661,7 +666,7 @@
 
 	function toggleSidePreview() {
 		sidePreviewVisible = !sidePreviewVisible;
-		writeLocalStorage(sidePreviewStorageKey, sidePreviewVisible ? 'on' : 'off');
+		rememberSidePreview(sidePreviewVisible);
 	}
 
 	let workspaces = $state.raw<Workspace[]>([]);
@@ -804,7 +809,10 @@
 	let previewPollEditingKeys = new SvelteSet<string>();
 	const randomDelayOptions = [0, 5, 10, 15, 30, 45, 60];
 	const phoneLayout = new IsMobile();
-	const accountControlLoading = $derived(loadingWorkspaces || loadingAccounts);
+	const accountControlLoading = $derived(
+		loadingAccounts || (loadingWorkspaces && !accountsWorkspaceId)
+	);
+	const pollsUnknown = $derived(accountControlLoading || capabilities.length === 0);
 	const canConnectAccounts = $derived(
 		workspaceCtx.currentWorkspace?.id === selectedWorkspaceId &&
 			(workspaceCtx.currentWorkspace?.can_connect ?? false)
@@ -852,7 +860,7 @@
 				if (state.publicationId) publicationId = state.publicationId;
 				if (state.revision !== null) revision = state.revision;
 				isSaving = state.phase === 'loading' || state.phase === 'saving';
-				if (state.validationIssues.length > 0 || state.phase === 'validating') {
+				if (state.validationIssues.length > 0) {
 					validationIssues = [...state.validationIssues];
 				}
 				if (state.conflict) {
@@ -1687,6 +1695,17 @@
 			selectedWorkspaceId
 		});
 	}
+	/** Until the account's own answer is here, what its network can do anywhere decides. */
+	function mayHavePoll(account: SocialAccount): boolean {
+		if (capabilityResolver.resolvedCapabilities[account.id])
+			return supportsNativePoll(visibleSettings(account));
+		const provider = getPlatformKey(account.platform);
+		return capabilities.some(
+			(capability) =>
+				capability.provider === provider && supportsNativePoll(capability.settings ?? [])
+		);
+	}
+
 	function settingsForAccount(account: SocialAccount): ComposerSettings {
 		if (account.publishing_backend === 'zernio') {
 			// Keep authored choices through the initial resolve, excluding the legacy
@@ -2006,10 +2025,11 @@
 		});
 	}
 
-	function cardRequestForAccount(account: SocialAccount) {
+	function cardRequestForAccount(account: SocialAccount, model?: PreviewModel) {
 		return textCardRequest(
 			account.id,
-			authoredPreviewForAccount(account),
+			getPlatformKey(account.platform),
+			() => model ?? authoredPreviewForAccount(account),
 			settingsForAccount(account),
 			requestedOutputProfiles[account.id] ||
 				capabilityResolver.resolvedCapabilities[account.id]?.output_profile ||
@@ -2046,8 +2066,10 @@
 
 	function previewForAccount(account: SocialAccount) {
 		const model = authoredPreviewForAccount(account);
+		const cardRequest = cardRequestForAccount(account, model);
+		if (!cardRequest) return model;
 		const requestKey = textCardRequestKey(
-			cardRequestForAccount(account),
+			cardRequest,
 			textCardIdentityForAccount(account),
 			textCardDefaultsForAccount(account)
 		);
@@ -2059,6 +2081,17 @@
 	const textCardAccounts = $derived(
 		selectedAccounts.filter((account) => cardRequestForAccount(account))
 	);
+
+	// Cards are drawn by the server, so ask only for the ones on screen.
+	const visibleTextCardAccounts = $derived.by(() => {
+		const sidePreviewShown = wideLayout.current ? sidePreviewVisible : compactPreviewOpen;
+		return textCardAccounts.filter(
+			({ id }) =>
+				previewSessions.has(id) ||
+				id === activeVariantAccount?.id ||
+				(sidePreviewShown && id === sidePreviewAccount?.id)
+		);
+	});
 
 	function openAccountPreview(account: SocialAccount) {
 		previewSessions.get(account.id)?.close();
@@ -2295,7 +2328,7 @@
 							(issue) =>
 								issue.severity === 'error' &&
 								(includeShared || isAccountSpecificIssue(issue)) &&
-								issueMatchesProvider(issue, provider)
+								issueConcernsAccount(issue, { accountId: account.id, provider })
 						)
 						.map((issue) => issue.message)
 				: []),
@@ -2377,6 +2410,38 @@
 		return '';
 	}
 
+	/** Why a post could not go out: what the server refused on the post, else the account's state. */
+	async function deliveryFailure(
+		cause: unknown,
+		operation: DeliveryOperation
+	): Promise<{ message: string; issue: ComposerIssue | null }> {
+		const publishing = operation === 'publish_immediate';
+		if (cause instanceof ComposerClientError && cause.issues.length > 0) {
+			validationIssues = [...cause.issues];
+			const issue = firstValidationIssue();
+			if (issue) {
+				const summary = { issue: blockingIssueSummary(issue) };
+				return {
+					issue,
+					message: publishing
+						? m.compose_fix_before_publishing(summary)
+						: m.compose_fix_before_scheduling(summary)
+				};
+			}
+		}
+		const readinessFailure = (await capabilityResolver.resolveCapabilitiesCurrent())
+			? operationReadinessBlocker(operation)
+			: capabilityResolver.capabilityResolveError || m.compose_load_readiness_failed();
+		if (readinessFailure) return { issue: firstGlobalError, message: readinessFailure };
+		return {
+			issue: null,
+			message: toUserMessage(
+				cause,
+				publishing ? m.compose_publish_failed() : m.compose_schedule_failed()
+			)
+		};
+	}
+
 	// Settings the composer already asks for under the editor.
 	function requiredFieldsFor(account: SocialAccount) {
 		return activeRequiredDestinationFields(
@@ -2415,7 +2480,9 @@
 			...accountReadinessMessages(account),
 			...[
 				...(resolved?.issues ?? []),
-				...validationIssues.filter((issue) => issueMatchesProvider(issue, provider))
+				...validationIssues.filter((issue) =>
+					issueConcernsAccount(issue, { accountId: account.id, provider })
+				)
 			]
 				.filter(
 					(issue) =>
@@ -2600,17 +2667,6 @@
 				(candidate) => candidate.severity === 'error'
 			) ?? null
 		);
-	}
-
-	async function refreshPublicationValidation(
-		publicationID: string
-	): Promise<ComposerIssue | null> {
-		try {
-			validationIssues = await (await sessionFor(selectedWorkspaceId, publicationID)).validate();
-		} catch {
-			return null;
-		}
-		return firstValidationIssue();
 	}
 
 	function publicationPayload(targetPublicationID: string): ComposerPublicationPayload {
@@ -3072,14 +3128,15 @@
 			}
 			if (requestSequence !== workspaceRequestSequence) return;
 			workspaces = [...workspaceCtx.workspaces];
-			const [capabilityData] = await Promise.all([
-				loadCapabilityCatalog(),
+			await Promise.all([
+				loadCapabilityCatalog().then((catalog) => {
+					capabilities = catalog.capabilities ?? [];
+					pruneMediaOnlyDestinations();
+				}),
 				initialPublication
 					? initializeFromPublication(initialPublication, false)
 					: initializeNewComposer(false)
 			]);
-			capabilities = capabilityData.capabilities ?? [];
-			pruneMediaOnlyDestinations();
 			await capabilityResolver.resolveCapabilities();
 		} catch (e) {
 			if (composerDestroyed || requestSequence !== workspaceRequestSequence) return;
@@ -3155,6 +3212,7 @@
 			}
 		};
 		const handlePageHide = () => {
+			rememberStart();
 			composerDestroyed = true;
 			invalidatePendingComposerRequests();
 		};
@@ -3176,9 +3234,7 @@
 				const pending = ui.takePendingComposerWorkspaceNotice(selectedWorkspaceId);
 				if (pending) workspaceChangeNotice = pending;
 			}
-			const first = document.getElementById('post-textarea-0');
-			if (first && !initialPublication && page.url.pathname === resolve('/'))
-				rememberStartPlace(first, m.compose_ai_idea_placeholder());
+			rememberStart();
 			await editorHandoff.restoreImageEditorReturn();
 			const dropped = initialPublication ? [] : ui.takePendingComposerFiles();
 			if (dropped.length) composerMedia.addFiles(dropped, 0);
@@ -3195,6 +3251,14 @@
 			unregisterWorkspaceSwitchGuard();
 		};
 	});
+
+	// A reload draws its first frame from what an empty new post looked like last.
+	function rememberStart() {
+		if (initialPublication || page.url.pathname !== resolve('/')) return;
+		if (hasContent || activeVariantAccountId || accountControlLoading) return;
+		const first = document.getElementById('post-textarea-0');
+		if (first) rememberStartPlace(first, m.compose_ai_idea_placeholder());
+	}
 
 	function invalidatePendingComposerRequests() {
 		linkTracking.reset();
@@ -3405,7 +3469,13 @@
 		}
 
 		try {
-			const data = await loadWorkspaceAccounts(workspaceId, force);
+			// A new post opens with its default Social Set, never with every account first.
+			const [data, defaultSet] = await Promise.all([
+				loadWorkspaceAccounts(workspaceId, force),
+				selectionToPreserve || initialPublication || publicationId
+					? undefined
+					: loadDefaultSocialSet(workspaceId)
+			]);
 			if (requestSequence !== accountRequestSequence || selectedWorkspaceId !== workspaceId) {
 				return;
 			}
@@ -3425,6 +3495,7 @@
 				selectedAccountIds = accounts.map((account) => account.id);
 			}
 			sanitizeSelectedAccounts(accounts);
+			if (defaultSet) applySocialSet(defaultSet, { automatic: true });
 		} catch (e) {
 			if (
 				composerDestroyed ||
@@ -3594,16 +3665,18 @@
 		if (keep.length > 0 && keep.length < selectedAccountIds.length) selectedAccountIds = keep;
 	}
 
-	// A saved post without destinations starts from the default Social Set, as a new post does.
-	async function applyDefaultSocialSet(workspaceId: string) {
-		let sets: SocialSet[];
+	async function loadDefaultSocialSet(workspaceId: string): Promise<SocialSet | undefined> {
 		try {
-			sets = await loadWorkspaceSocialSets(workspaceId);
+			return (await loadWorkspaceSocialSets(workspaceId)).find((set) => set.is_default);
 		} catch {
 			// The destination control reports the failure and keeps the account fallback.
-			return;
+			return undefined;
 		}
-		const defaultSet = sets.find((set) => set.is_default);
+	}
+
+	// A saved post without destinations starts from the default Social Set, as a new post does.
+	async function applyDefaultSocialSet(workspaceId: string) {
+		const defaultSet = await loadDefaultSocialSet(workspaceId);
 		if (defaultSet && selectedWorkspaceId === workspaceId) {
 			applySocialSet(defaultSet, { automatic: true });
 		}
@@ -3716,7 +3789,7 @@
 		if (!autoSavesDraft || unsavedChanges?.request || draftConflict) return;
 		clearAutoSaveTimer();
 		autoSaveTimer = setTimeout(() => {
-			if ((!hasContent && !publicationId) || unsavedChanges?.request) return;
+			if ((!hasContent && !publicationId) || unsavedChanges?.request || isSubmitting) return;
 			const snapshot = getSaveSnapshot();
 			if (snapshot !== lastSavedSnapshot) {
 				void saveDraft({ background: true, allowEmpty: Boolean(publicationId) });
@@ -3825,7 +3898,8 @@
 				{
 					workspaceId,
 					scopes: scheduleChanged ? ['activity', 'calendar', 'drafts'] : ['drafts'],
-					dateKeys: affectedDateKeys
+					dateKeys: affectedDateKeys,
+					draftsReconciled: saved.status === 'draft'
 				},
 				{ immediate: createdPublication }
 			);
@@ -3959,7 +4033,8 @@
 	}
 
 	function resumePendingSave() {
-		if (composerDestroyed || !autoSavesDraft || !hasContent || draftConflict) return;
+		if (composerDestroyed || isSubmitting || !autoSavesDraft || !hasContent || draftConflict)
+			return;
 		if (getSaveSnapshot() === lastSavedSnapshot) {
 			if (error === saveError && !isSaving) error = '';
 			return;
@@ -4064,6 +4139,7 @@
 	}
 
 	async function flushPendingTextDraft(): Promise<boolean> {
+		if (isSubmitting) return false;
 		clearAutoSaveTimer();
 		let flushed = true;
 		if (composerSession) {
@@ -4074,12 +4150,14 @@
 				error = toUserMessage(cause, m.compose_save_draft_failed());
 			}
 		}
+		if (isSubmitting || !flushed) return false;
 		const running = pendingDraftSave;
 		if (running && !(await running)) return false;
 		// Something can change while a save is in flight (for example a generated
 		// photo description). Save again until the saved copy matches what is on screen.
 		for (let attempt = 0; attempt < 3; attempt++) {
 			if (
+				isSubmitting ||
 				!autoSavesDraft ||
 				!(hasContent || publicationId) ||
 				getSaveSnapshot() === lastSavedSnapshot ||
@@ -4266,6 +4344,26 @@
 		return selectedAccountIds.length === 0 ? m.compose_select_account() : '';
 	}
 
+	function sameScheduleInstant(left: string, right: string): boolean {
+		if (left === right) return true;
+		if (!left || !right) return false;
+		const leftMs = Date.parse(left);
+		const rightMs = Date.parse(right);
+		return !Number.isNaN(leftMs) && leftMs === rightMs;
+	}
+
+	function canSkipSaveForDelivery(desiredScheduleAt: string): boolean {
+		return (
+			Boolean(publicationId) &&
+			!draftConflict &&
+			sameScheduleInstant(lastSavedScheduleAt, desiredScheduleAt) &&
+			getSaveSnapshot() === lastSavedSnapshot &&
+			(!composerSession ||
+				(composerSession.snapshot.publicationId === publicationId &&
+					!composerSession.snapshot.dirty))
+		);
+	}
+
 	async function saveEditedPost(navigateOnSuccess = true): Promise<boolean> {
 		if (!publicationId || !initialPublication) return false;
 		error = submissionError();
@@ -4293,7 +4391,10 @@
 		}
 		isSaving = true;
 		try {
-			const targetPublicationID = await saveDraft({ scheduledAt: scheduledAt ?? null });
+			if (composerSession) await composerSession.flush();
+			const targetPublicationID = canSkipSaveForDelivery(scheduledAt ?? '')
+				? publicationId
+				: await saveDraft({ scheduledAt: scheduledAt ?? null });
 			if (!targetPublicationID) {
 				throw new UserFacingError(error || m.compose_save_publication_failed());
 			}
@@ -4301,22 +4402,11 @@
 				try {
 					await (await sessionFor(selectedWorkspaceId, targetPublicationID)).schedule();
 				} catch (scheduleError) {
-					const resolvedCurrent = await capabilityResolver.resolveCapabilitiesCurrent();
-					const readinessFailure = resolvedCurrent
-						? operationReadinessBlocker('publish_scheduled')
-						: capabilityResolver.capabilityResolveError || m.compose_load_readiness_failed();
-					if (readinessFailure) {
-						if (firstGlobalError) await focusComposerIssue(firstGlobalError);
-						throw new UserFacingError(readinessFailure);
-					}
-					const blockingIssue = await refreshPublicationValidation(targetPublicationID);
-					if (blockingIssue) await focusComposerIssue(blockingIssue);
-					throw new UserFacingError(
-						blockingIssue
-							? m.compose_fix_before_scheduling({ issue: blockingIssueSummary(blockingIssue) })
-							: toUserMessage(scheduleError, m.compose_schedule_failed())
-					);
+					const failure = await deliveryFailure(scheduleError, 'publish_scheduled');
+					if (failure.issue) await focusComposerIssue(failure.issue);
+					throw new UserFacingError(failure.message);
 				}
+				validationIssues = [];
 			}
 
 			lastSavedSnapshot = getSaveSnapshot();
@@ -4401,21 +4491,30 @@
 				}
 			}
 
-			if (!(await capabilityResolver.resolveCapabilitiesCurrent())) {
+			const operation = publishNow ? 'publish_immediate' : 'publish_scheduled';
+			// A current answer that lets this go out is enough, because the server checks again
+			// before sending. One that blocks is asked again: it may have been fixed elsewhere.
+			if (
+				(!capabilityResolver.capabilityReadinessCurrent || operationReadinessBlocker(operation)) &&
+				!(await capabilityResolver.resolveCapabilitiesCurrent())
+			) {
 				throw new UserFacingError(
 					capabilityResolver.capabilityResolveError || m.compose_load_readiness_failed()
 				);
 			}
-			const operation = publishNow ? 'publish_immediate' : 'publish_scheduled';
 			const readinessBlocker = operationReadinessBlocker(operation);
 			if (readinessBlocker) {
 				issueToFocusAfterSubmit = firstGlobalError;
 				throw new UserFacingError(readinessBlocker);
 			}
 
-			const targetPublicationID = await saveDraft({
-				scheduledAt: publishNow ? null : (scheduledAt ?? null)
-			});
+			if (composerSession) await composerSession.flush();
+			const desiredScheduleAt = publishNow ? '' : (scheduledAt ?? '');
+			const targetPublicationID = canSkipSaveForDelivery(desiredScheduleAt)
+				? publicationId
+				: await saveDraft({
+						scheduledAt: publishNow ? null : (scheduledAt ?? null)
+					});
 
 			if (!targetPublicationID) {
 				throw new UserFacingError(error || m.compose_save_publication_failed());
@@ -4424,31 +4523,12 @@
 			try {
 				const session = await sessionFor(selectedWorkspaceId, targetPublicationID);
 				action = publishNow ? await session.publishNow() : await session.schedule();
-				validationIssues = [...session.snapshot.validationIssues];
 			} catch (actionError) {
-				const blocker = validationIssues.find((issue) => issue.severity === 'error');
-				if (blocker) issueToFocusAfterSubmit = firstValidationIssue();
-				const resolvedCurrent = await capabilityResolver.resolveCapabilitiesCurrent();
-				const readinessFailure = resolvedCurrent
-					? operationReadinessBlocker(operation)
-					: capabilityResolver.capabilityResolveError || m.compose_load_readiness_failed();
-				if (readinessFailure) {
-					issueToFocusAfterSubmit = firstGlobalError;
-					throw new UserFacingError(readinessFailure);
-				}
-				const blockingIssue = await refreshPublicationValidation(targetPublicationID);
-				issueToFocusAfterSubmit = blockingIssue;
-				throw new UserFacingError(
-					blockingIssue
-						? publishNow
-							? m.compose_fix_before_publishing({ issue: blockingIssueSummary(blockingIssue) })
-							: m.compose_fix_before_scheduling({ issue: blockingIssueSummary(blockingIssue) })
-						: toUserMessage(
-								actionError,
-								publishNow ? m.compose_publish_failed() : m.compose_schedule_failed()
-							)
-				);
+				const failure = await deliveryFailure(actionError, operation);
+				issueToFocusAfterSubmit = failure.issue;
+				throw new UserFacingError(failure.message);
 			}
+			validationIssues = [];
 			if (action?.workspace_activated && action.activation_publication_id) {
 				activationPublicationID = action.activation_publication_id;
 			}
@@ -6058,6 +6138,11 @@
 			onSelectAll={selectAllAccounts}
 			onClearAll={clearAllAccounts}
 		/>
+	{:else if accountControlLoading}
+		<div role="status" data-testid="composer-account-loading">
+			<span class="sr-only">{m.compose_accounts_loading()}</span>
+			<Skeleton class="h-11 w-44 max-w-full md:h-9" />
+		</div>
 	{/if}
 {/snippet}
 
@@ -6211,6 +6296,8 @@
 			deliveryPublicationID && 'hidden'
 		]}
 		data-testid={!phoneLayout.current ? 'desktop-composer-controls' : 'mobile-composer-controls'}
+		data-start-frame="line"
+		data-keyboard-collapse={!phoneLayout.current ? undefined : ''}
 	>
 		<div class="flex min-w-0 flex-wrap items-center gap-2">
 			{@render saveIndicator()}
@@ -6432,6 +6519,7 @@
 							{accounts}
 							timeZone={scheduleTimezoneLabel}
 							canEdit
+							first={Boolean(activationPublicationID)}
 							next={afterDelivery}
 						/>
 					{/if}
@@ -6448,11 +6536,6 @@
 							notices={publishedNotices}
 							accountLabels={deliveryAccountLabels}
 						/>
-						{#if activationPublicationID}
-							<InlineNotice tone="success" message={m.workspace_activation_heading()}>
-								<p class="mt-0.5">{m.workspace_activation_description()}</p>
-							</InlineNotice>
-						{/if}
 					</div>
 				</div>
 			{/if}
@@ -6496,22 +6579,6 @@
 						<div class="min-w-0 flex-1">
 							{@render socialSetControl()}
 						</div>
-						{#if accountControlLoading}
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								class="gap-1.5 text-xs"
-								disabled
-								data-testid="composer-account-loading"
-							>
-								<ProtectedIcon
-									icon="loading"
-									class="size-3.5 animate-spin motion-reduce:animate-none"
-								/>
-								{m.compose_accounts_loading()}
-							</Button>
-						{/if}
 					</div>
 				</ComposerStep>
 				{#each Object.entries(ai.aiAttachmentRequirements).filter(([accountID]) => selectedAccountIds.includes(accountID) && (!activeVariantAccountId || activeVariantAccountId === accountID)) as [accountID, requirement] (accountID)}
@@ -6597,9 +6664,10 @@
 					data-step="3"
 				>
 					{@render stepHeading(3, m.common_post_text(), 'composer-step-text-heading')}
-					{#if selectedAccounts.length > 0}
+					<!-- The row is there while accounts load, so the words below it never move. -->
+					{#if selectedAccounts.length > 0 || accountControlLoading}
 						<section class="mb-3" aria-label={m.common_destinations()}>
-							<div class="flex items-center border-b">
+							<div class="flex items-center border-b" data-start-frame="line">
 								<ComposerDestinationTabs
 									accounts={selectedAccounts}
 									activeAccountId={activeVariantAccountId}
@@ -6668,7 +6736,7 @@
 						<AIStrategySummary strategies={ai.visibleAIStrategies} />
 					{/if}
 
-					{#each selectedAccounts as account (account.id)}
+					{#each visibleTextCardAccounts as account (account.id)}
 						<TextCardPreview
 							request={cardRequestForAccount(account)}
 							savedPreview={savedCardPreviews[account.id]}
@@ -6705,7 +6773,7 @@
 									/>
 								{/if}
 								<ComposerPreview
-									model={previewForAccount(activeVariantAccount)}
+									model={accountPreview}
 									editor={{
 										text: nativePostText,
 										media: composerMedia.previewMediaOpen ? undefined : nativePostMedia,
@@ -6768,8 +6836,8 @@
 												variant="ghost"
 												size="icon"
 												aria-label={m.compose_add_poll()}
-												disabled={accountControlLoading}
-												aria-busy={accountControlLoading}
+												disabled={pollsUnknown}
+												aria-busy={pollsUnknown}
 												onclick={() => {
 													pollCreationAccountID = activeVariantAccount!.id;
 													pollEditorPostKey = post.key;
@@ -7288,9 +7356,11 @@
 				class="flex w-[24rem] shrink-0 flex-col border-s bg-muted/20"
 				aria-label={m.compose_preview()}
 				data-testid="composer-side-preview"
+				data-start-frame="preview"
 			>
 				<div
 					class="flex shrink-0 items-center justify-between gap-2 border-b bg-background/60 px-4 py-3"
+					data-start-frame="line"
 				>
 					<Tabs
 						value={sidePane}
@@ -7339,7 +7409,10 @@
 		{:else if wideLayout.current && sidePreviewVisible && (sidePreviewAccount || accountControlLoading)}
 			<!-- An account tab is its own preview, and accounts can still be loading. Holding the
 			     column keeps the editor in place. -->
-			<div class="w-[24rem] shrink-0" aria-hidden="true"></div>
+			<div
+				class={['w-[24rem] shrink-0', accountControlLoading && 'border-s bg-muted/20']}
+				aria-hidden="true"
+			></div>
 		{/if}
 	</div>
 
@@ -7467,12 +7540,11 @@
 		</Tip>
 		{#if !post.poll}
 			{@const anyDestinationSupportsPolls =
-				selectedAccounts.length === 0 ||
-				selectedAccounts.some((account) => supportsNativePoll(visibleSettings(account)))}
-			{@const pollDisabled = accountControlLoading || !anyDestinationSupportsPolls}
+				selectedAccounts.length === 0 || selectedAccounts.some(mayHavePoll)}
+			{@const pollDisabled = pollsUnknown || !anyDestinationSupportsPolls}
 			<Tip
 				label={m.compose_add_poll()}
-				hint={!accountControlLoading && !anyDestinationSupportsPolls
+				hint={!pollsUnknown && !anyDestinationSupportsPolls
 					? m.compose_poll_unavailable()
 					: ''}
 			>
@@ -7483,7 +7555,7 @@
 							type="button"
 							class="flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50 md:size-7"
 							disabled={pollDisabled}
-							aria-busy={accountControlLoading}
+							aria-busy={pollsUnknown}
 							onclick={() => {
 								pollCreationAccountID = undefined;
 								pollEditorPostKey = post.key;

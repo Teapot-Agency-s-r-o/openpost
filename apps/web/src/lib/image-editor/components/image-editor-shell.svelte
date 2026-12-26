@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { downloadBlob } from '@openpost/editor-shared/download-blob';
 	import { imageEditorErrorMessage } from '#lib/image-editor/animation-error-message.ts';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { replaceEqualDeep } from '@tanstack/svelte-query';
 	import { afterNavigate, goto } from '$app/navigation';
@@ -18,11 +18,8 @@
 	import {
 		prepareRasterOperation,
 		rasterPlanIsCurrent,
-		rasterRenderDocument,
 		type ImageEditorRasterOperation
 	} from '../raster-operations';
-	import { renderImageEditorPage } from '../static-renderer';
-	import { cropRasterResult } from '../raster-result';
 	import EditorMenubar from '#lib/components/editor-menubar.svelte';
 	import EditorTitleMenu from '#lib/components/editor-title-menu.svelte';
 	import EditorHeader from '#lib/components/editor-header.svelte';
@@ -30,10 +27,16 @@
 	import EditorWorkspaceTabs from '#lib/components/editor-workspace-tabs.svelte';
 	import FeedbackDialog from '#lib/components/feedback-dialog.svelte';
 	import ImageEditorGuideDialog from './image-editor-guide-dialog.svelte';
-	import ImageEditorAssistant from './image-editor-assistant.svelte';
+	import EditorChat from '#lib/editor-agent/chat/editor-chat.svelte';
 	import ImageAIStudio from './image-ai-studio.svelte';
 	let imageAIStudioOpen = $state(false);
-	let imageAIStudio = $state<{ openFor: (operation: 'generate' | 'edit' | 'fill') => void }>();
+	let assistantOpen = $state(false);
+	/** Either one covers the lower half on phones, so the design moves up. */
+	const sideSheetOpen = $derived(imageAIStudioOpen || assistantOpen);
+	let imageAIStudio = $state<{
+		openFor: (operation: 'generate' | 'edit' | 'fill') => void;
+		openStudio: () => void;
+	}>();
 	import ImageEditorVersionsDialogs from './image-editor-versions-dialogs.svelte';
 	import ImageEditorExportDialog from './image-editor-export-dialog.svelte';
 	import { apiErrorStatus, imageEditorImportErrorMessage } from './image-editor-errors';
@@ -50,8 +53,13 @@
 	import PageStrip from './page-strip.svelte';
 	import ToolFamilyButton from './tool-family-button.svelte';
 	import { provideImageEditor, ImageEditorController } from '../editor.svelte';
-	import { connectEditorAgent } from '#lib/editor-agent/browser-relay.ts';
-	import { handleImageAgentRequest } from '#lib/editor-agent/image-executor.ts';
+	import {
+		connectEditorAgent,
+		type EditorAgentConnection
+	} from '#lib/editor-agent/browser-relay.ts';
+	import type { ImageActionServices } from '../actions/types';
+	import { cutOutImageSubject, ImageEditorCutoutTooLargeError } from '../cutout';
+	import { bakeImageEditorLayers } from '../raster-bake';
 	import { createImageEditorDesign, saveImageEditorDesign } from '../api';
 	import { queryImageEditorDesign, refreshImageEditorDesign } from '#lib/query/image-editor.ts';
 	import {
@@ -187,25 +195,66 @@
 		})
 	);
 
+	const backgroundRemoval = new ImageEditorBackgroundRemoval();
+	const actionServices: ImageActionServices = {
+		saveNow: async () => editor.saveState === 'saved' || (await saveNow(undefined, 'close')),
+		openDesign: (id) => void goto(resolveAppPath(`/image-editor/${id}`)),
+		backgroundRemoval,
+		get backgroundModelBaseURL() {
+			return backgroundModelBaseURL;
+		},
+		actorID: () => $auth.user?.id ?? '',
+		get guestMode() {
+			return guestMode;
+		}
+	};
 	let agentConnectionStatus = $state<'connected' | 'disconnected' | 'working'>('disconnected');
 	let agentSessionID = $state<string | null>(null);
+
+	/** Runs an agent's request in this tab, whether it came through the relay or the Assistant. */
+	const handleAgentRequest: EditorAgentConnection['handle'] = async (request) => {
+		// The commands and their schemas load with the first request; most people never send one.
+		const { handleImageAgentRequest } = await import('#lib/editor-agent/image-executor.ts');
+		return handleImageAgentRequest(editor, request, actionServices);
+	};
+
+	async function loadChatEditor() {
+		const { createImageChatEditor } =
+			await import('#lib/editor-agent/chat/image-chat-editor.svelte.ts');
+		return createImageChatEditor({
+			editor,
+			handle: handleAgentRequest,
+			upload: async (file) => {
+				const media = await uploadMediaFile({
+					workspaceId: editor.workspaceID,
+					file,
+					source: 'upload',
+					retentionClass: 'library'
+				});
+				return { id: media.id, name: media.original_filename };
+			}
+		});
+	}
 	$effect(() => {
 		const workspaceID = editor.workspaceID;
 		const projectID = editor.id;
 		if (guestMode || !editor.canEdit || !workspaceID || !projectID) return;
-		return connectEditorAgent({
-			workspaceID,
-			projectID,
-			kind: 'image',
-			handle: (request) => handleImageAgentRequest(editor, request),
-			onStatus: (status) => (agentConnectionStatus = status),
-			onSession: (session) => (agentSessionID = session)
-		});
+		// Registering reads the title; tracking it would reconnect on every edit and drop the request that made it.
+		return untrack(() =>
+			connectEditorAgent({
+				workspaceID,
+				projectID,
+				kind: 'image',
+				handle: handleAgentRequest,
+				state: async () => ({ projectName: editor.document?.title ?? '' }),
+				onStatus: (status) => (agentConnectionStatus = status),
+				onSession: (session) => (agentSessionID = session)
+			})
+		);
 	});
 	$effect(() => {
 		editor.setBrandKit(initialBrandKit);
 	});
-	const backgroundRemoval = new ImageEditorBackgroundRemoval();
 	const editorTabID = crypto.randomUUID();
 	const DESKTOP_TOOL_RAIL_WIDTH = 56;
 	const MINIMUM_CANVAS_WIDTH = 320;
@@ -232,7 +281,10 @@
 		id: string;
 		file: File;
 		offset: number;
+		target?: ImportTarget;
 	};
+	/** Where a picture goes when it is not a new layer at a point. */
+	type ImportTarget = { replace?: string; background?: boolean; tagID?: string };
 	type ExternalImportItem = ExternalImportRequest & {
 		status: 'waiting' | 'preparing' | 'uploading' | 'complete' | 'failed' | 'cancelled';
 		error?: string;
@@ -252,7 +304,7 @@
 	let lastPreviewAt = 0;
 	let coverPreviewMediaID = '';
 	let exportDialogOpen = $state(false);
-	let exportDialog = $state<{ openExport: (mode: 'download' | 'media' | 'attach') => void }>();
+	let exportDialog = $state<{ openExport: (mode?: 'attach') => void }>();
 	let helpDialogOpen = $state(false);
 	type CompactMenuSection = ImageEditorCompactMenuCategory | 'file' | 'view' | 'help';
 	const compactMenuSections: readonly CompactMenuSection[] = [
@@ -314,7 +366,7 @@
 	let externalImportItems = $state.raw<ExternalImportItem[]>([]);
 	let externalDropRetry = $state.raw<{
 		requests: ExternalImportRequest[];
-		point: SelectionPoint;
+		point: SelectionPoint | undefined;
 		pageID: string;
 	} | null>(null);
 	let projectBusy = $state(false);
@@ -392,10 +444,39 @@
 	let assetOverlayOpen = $state(false);
 	let assetOverlayTrigger = $state<HTMLButtonElement | null>(null);
 
-	function closeAssetOverlay(): void {
+	function openAddPanel(): void {
+		if (desktopViewport.current) assetOverlayOpen = true;
+		else mobileSheet = 'assets';
+	}
+
+	function closeAddPanel(): void {
 		assetOverlayOpen = false;
+		if (mobileSheet === 'assets') mobileSheet = null;
 		editor.backgroundImagePickerActive = false;
+		editor.stopReplacing();
+	}
+
+	function closeAssetOverlay(): void {
+		closeAddPanel();
 		assetOverlayTrigger?.focus();
+	}
+
+	/** Double-clicking a picture, its toolbar and the menus all choose a new picture here. */
+	function chooseReplacement(): void {
+		if (!selectedImage) return;
+		editor.startReplacing(selectedImage.id);
+		openAddPanel();
+	}
+
+	function addChosenFiles(files: File[], tagID?: string): void {
+		const target: ImportTarget = {
+			tagID,
+			replace: editor.replacing?.id,
+			background: editor.backgroundImagePickerActive
+		};
+		closeAddPanel();
+		const chosen = target.replace || target.background ? files.slice(0, 1) : files;
+		void placeExternalFiles(chosen, undefined, editor.activePageID, target);
 	}
 	let activeEditorWorkspace = $state<'edit' | 'color'>('edit');
 	const desktopViewport = new MediaQuery('(min-width: 1024px)');
@@ -1548,28 +1629,29 @@
 	function openBackgroundMediaPicker(): void {
 		editor.backgroundImagePickerActive = true;
 		editor.leftPanel = 'media';
-		if (window.innerWidth < 1024) mobileSheet = 'assets';
-		else assetOverlayOpen = true;
+		openAddPanel();
 	}
 
 	async function placeExternalFiles(
 		files: File[],
-		point: SelectionPoint,
+		/** Left out, a picture finds its own place, and a photo fills an empty page. */
+		point: SelectionPoint | undefined,
 		pageID = editor.activePageID,
-		offsetBase = 0
+		target?: ImportTarget
 	): Promise<void> {
 		if (!editor.canEdit || files.length === 0 || externalDropBusy) return;
 		const requests = files.map((file, index) => ({
 			id: crypto.randomUUID(),
 			file,
-			offset: offsetBase + index
+			offset: index,
+			target
 		}));
 		await placeExternalFileRequests(requests, point, pageID);
 	}
 
 	async function placeExternalFileRequests(
 		requests: ExternalImportRequest[],
-		point: SelectionPoint,
+		point: SelectionPoint | undefined,
 		pageID: string
 	): Promise<void> {
 		if (!editor.canEdit || requests.length === 0 || externalDropBusy) return;
@@ -1581,6 +1663,8 @@
 		externalImportItems = requests.map((request) => ({ ...request, status: 'waiting' }));
 		const signal = externalDropAbort.signal;
 		const targetPage = editor.document?.pages.find((page) => page.id === pageID);
+		const addsLayer = ({ target }: ExternalImportRequest) =>
+			!target?.replace && !target?.background;
 		const availableSlots = availableImageEditorImportSlots(targetPage?.layers.length ?? 0);
 		const prepared: Array<
 			ExternalImportRequest & {
@@ -1601,7 +1685,8 @@
 				});
 				updateExternalImportItem(request.id, { status: 'preparing', error: undefined });
 				try {
-					if (prepared.length >= availableSlots) throw new ImageEditorImportError('layer_limit');
+					if (addsLayer(request) && prepared.length >= availableSlots)
+						throw new ImageEditorImportError('layer_limit');
 					const result = await prepareImageEditorImport(request.file, { guestMode, signal });
 					decodedBytes = assertImageEditorBatchMemory(decodedBytes, result.decodedBytes);
 					prepared.push({
@@ -1631,7 +1716,8 @@
 					const currentTarget = editor.document?.pages.find((page) => page.id === pageID);
 					if (
 						!currentTarget ||
-						availableImageEditorImportSlots(currentTarget.layers.length) === 0
+						(addsLayer(request) &&
+							availableImageEditorImportSlots(currentTarget.layers.length) === 0)
 					) {
 						throw new ImageEditorImportError('layer_limit');
 					}
@@ -1642,22 +1728,31 @@
 								file: request.preparedFile,
 								source: 'upload',
 								retentionClass: 'library',
+								tagId: request.target?.tagID,
 								signal
 							});
 					signal.throwIfAborted();
 					if (!editorMutationViewIsCurrent(view)) break;
+					const picture = {
+						id: media.id,
+						name: media.original_filename,
+						width: request.width,
+						height: request.height,
+						animation: request.animation
+					};
 					const offset = request.offset * 24;
-					editor.addImage(
-						{
-							id: media.id,
-							name: media.original_filename,
-							width: request.width,
-							height: request.height,
-							animation: request.animation
-						},
-						{ x: point.x + offset, y: point.y + offset },
-						pageID
-					);
+					const centre = point ?? {
+						x: editor.activePageDimensions.width / 2,
+						y: editor.activePageDimensions.height / 2
+					};
+					if (request.target?.background) editor.setPageBackgroundImage(media.id, pageID);
+					else if (request.target?.replace) editor.replaceImage(request.target.replace, picture);
+					else
+						editor.addImage(
+							picture,
+							point || offset > 0 ? { x: centre.x + offset, y: centre.y + offset } : undefined,
+							pageID
+						);
 					inserted++;
 					updateExternalImportItem(request.id, { status: 'complete', error: undefined });
 				} catch (cause) {
@@ -1687,7 +1782,7 @@
 				// large, so release those references as soon as the batch finishes.
 				externalImportItems = failed;
 				externalDropRetry = {
-					requests: failed.map(({ id, file, offset }) => ({ id, file, offset })),
+					requests: failed.map(({ id, file, offset, target }) => ({ id, file, offset, target })),
 					point,
 					pageID
 				};
@@ -1805,7 +1900,7 @@
 		resize_into_copies: () => (magicResizeDialogOpen = true),
 		export_project: () => void exportProject(),
 		import_project: () => projectFileInput?.click(),
-		export_design: () => exportDialog?.openExport('download'),
+		export_design: () => exportDialog?.openExport(),
 		undo: undoEditor,
 		redo: redoEditor,
 		duplicate: () =>
@@ -1818,8 +1913,10 @@
 		merge_down: () => void bakeLayers('merge_down'),
 		merge_selected: () => void bakeLayers('merge_selected'),
 		flatten_page: () => void bakeLayers('flatten_page'),
+		style_pages: () => editor.stylePagesLike(editor.activePageID),
 		remove_background: () => void removeBackground(),
 		cut_out_subject: () => void removeBackground(false, true),
+		replace_image: chooseReplacement,
 		fill_page: () => editor.fillPageWithSelectedImages(),
 		bring_to_front: () => editor.reorderSelected('front'),
 		bring_forward: () => editor.reorderSelected('forward'),
@@ -1897,6 +1994,7 @@
 				!rasterBusy &&
 				!editor.floatingPixelSelection &&
 				!editor.colorPreviewActive &&
+				!editor.effectPreviewActive &&
 				editor.document &&
 				prepareRasterOperation(
 					editor.document,
@@ -1962,6 +2060,8 @@
 				editor.canEdit &&
 				editor.selectedLayers.some((layer) => layer.text && !editor.isLayerLocked(layer.id))
 			);
+		if (availability === 'several_pages')
+			return editor.canEdit && (editor.document?.pages.length ?? 0) > 1;
 		if (availability === 'project_idle') return !projectBusy;
 		if (availability === 'guides') {
 			return Boolean(
@@ -1996,6 +2096,8 @@
 		if (availability === 'crop_target') return m.image_editor_crop_requires_image();
 		if (availability === 'image_selection') return m.image_editor_command_requires_image_layer();
 		if (availability === 'text_selection') return m.image_editor_command_requires_text_layer();
+		if (availability === 'several_pages' && editor.canEdit)
+			return m.image_editor_command_requires_pages();
 		if (availability === 'project_idle') return m.image_editor_project_busy_explanation();
 		if (availability === 'guides') return m.image_editor_no_guides_to_clear();
 		if (!editor.canEdit) return readOnlyReason || m.image_editor_read_only();
@@ -2052,8 +2154,10 @@
 		merge_down: m.image_editor_merge_down,
 		merge_selected: m.image_editor_merge_selected,
 		flatten_page: m.image_editor_flatten_page,
+		style_pages: m.image_editor_style_pages,
 		remove_background: m.common_remove_background,
 		cut_out_subject: m.image_editor_cut_out_subject,
+		replace_image: m.compose_image_replace,
 		fill_page: m.image_editor_fill_page,
 		bring_to_front: m.image_editor_bring_front,
 		bring_forward: m.image_editor_bring_forward,
@@ -2279,38 +2383,26 @@
 		);
 		if (!plan) return;
 		const designID = editor.id;
-		const workspaceID = editor.workspaceID;
 		const abort = new AbortController();
 		rasterAbort = abort;
 		rasterBusy = true;
 		rasterError = '';
 		try {
-			const snapshot = rasterRenderDocument(plan);
-			const rendered = await renderImageEditorPage(snapshot, snapshot.pages[0], 0, abort.signal);
-			const raster = await cropRasterResult(plan, rendered.blob, abort.signal);
+			const { mediaID, bounds } = await bakeImageEditorLayers(
+				plan,
+				{
+					workspaceID: editor.workspaceID,
+					designID,
+					guestMode,
+					isCurrent: () =>
+						editorViewActive && editor.id === designID && rasterPlanIsCurrent(plan, editor.document)
+				},
+				abort.signal
+			);
 			if (
 				!editorViewActive ||
 				editor.id !== designID ||
-				!rasterPlanIsCurrent(plan, editor.document)
-			)
-				throw new Error(m.image_editor_raster_stale());
-			const file = new File([raster.blob], rendered.filename, { type: 'image/png' });
-			const media = guestMode
-				? await storeGuestImageEditorMedia(designID, file)
-				: await uploadMediaFile({
-						workspaceId: workspaceID,
-						file,
-						source: 'image_editor_edit',
-						designDocumentId: designID,
-						designPageId: plan.pageID,
-						retentionClass: 'library',
-						signal: abort.signal
-					});
-			abort.signal.throwIfAborted();
-			if (
-				!editorViewActive ||
-				editor.id !== designID ||
-				!editor.commitRasterOperation(plan, media.id, commandLabel(kind), raster.bounds)
+				!editor.commitRasterOperation(plan, mediaID, commandLabel(kind), bounds)
 			)
 				throw new Error(m.image_editor_raster_stale());
 			editor.refreshMediaLibrary();
@@ -2342,53 +2434,34 @@
 		backgroundError = '';
 		backgroundProgress = m.image_editor_background_loading();
 		try {
-			const response = await fetch(getAuthenticatedMediaURL(`/media/${layer.image.media_id}`), {
-				credentials: 'include'
+			const mediaID = await cutOutImageSubject({
+				mediaID: layer.image.media_id,
+				name: layer.name,
+				workspaceID: editor.workspaceID,
+				designID: editor.id,
+				designPageID: editor.activePageID,
+				sourceWidth: layer.image.intrinsic_pending ? 0 : layer.image.source_width,
+				sourceHeight: layer.image.intrinsic_pending ? 0 : layer.image.source_height,
+				guestMode,
+				removal: backgroundRemoval,
+				modelBaseURL: backgroundModelBaseURL,
+				shrinkLarge: optimizeLarge,
+				onStage: (stage) =>
+					(backgroundProgress =
+						stage === 'optimizing'
+							? m.image_editor_background_optimizing()
+							: m.image_editor_background_saving()),
+				onProgress: (progress) =>
+					// Only the model download reports real progress; the inference itself does not.
+					(backgroundProgress = progress.stage.startsWith('fetch:')
+						? `${m.image_editor_background_preparing()} ${Math.round(progress.progress * 100)}%`
+						: m.image_editor_background_removing())
 			});
-			if (!response.ok) throw new Error(m.image_editor_background_source_failed());
-			let source = await response.blob();
-			const sourceBitmap = await createImageBitmap(source);
-			const sourcePixels = sourceBitmap.width * sourceBitmap.height;
-			const sourceMaxDimension = Math.max(sourceBitmap.width, sourceBitmap.height);
-			sourceBitmap.close();
-			if (
-				!optimizeLarge &&
-				(source.size > 15 * 1024 * 1024 || sourcePixels > 16_000_000 || sourceMaxDimension > 4096)
-			) {
-				backgroundKeepOriginal = keepOriginal;
-				backgroundOptimizeDialogOpen = true;
-				return;
-			}
-			if (optimizeLarge) {
-				backgroundProgress = m.image_editor_background_optimizing();
-				source = await optimizeBackgroundSource(source);
-			}
-			const result = await backgroundRemoval.remove(source, backgroundModelBaseURL, (progress) => {
-				// Only the model download reports real progress; the inference itself does not.
-				backgroundProgress = progress.stage.startsWith('fetch:')
-					? `${m.video_editor_transcribe_downloading()} ${Math.round(progress.progress * 100)}%`
-					: m.image_editor_background_removing();
-			});
-			backgroundProgress = m.image_editor_background_saving();
-			const file = new File([result], `${layer.name || 'image'}-no-background.png`, {
-				type: 'image/png'
-			});
-			const uploaded = guestMode
-				? await storeGuestImageEditorMedia(editor.id, file)
-				: await uploadMediaFile({
-						workspaceId: editor.workspaceID,
-						file,
-						source: 'background_removal',
-						parentMediaId: layer.image.media_id,
-						designDocumentId: editor.id,
-						designPageId: editor.activePageID,
-						retentionClass: 'library'
-					});
 			editor.refreshMediaLibrary();
-			if (keepOriginal) editor.addCutoutAbove(layer.id, uploaded.id);
+			if (keepOriginal) editor.addCutoutAbove(layer.id, mediaID);
 			else
 				editor.updateLayer(layer.id, {
-					image: { ...layer.image, media_id: uploaded.id }
+					image: { ...layer.image, media_id: mediaID }
 				});
 			statusAnnouncement = m.image_editor_background_done();
 			showToast(m.image_editor_background_done(), 'success', {
@@ -2397,6 +2470,11 @@
 			});
 			finishMetric();
 		} catch (cause) {
+			if (cause instanceof ImageEditorCutoutTooLargeError) {
+				backgroundKeepOriginal = keepOriginal;
+				backgroundOptimizeDialogOpen = true;
+				return;
+			}
 			finishMetric('error');
 			backgroundError = imageEditorErrorMessage(cause) ?? m.image_editor_background_failed();
 			statusAnnouncement = backgroundError;
@@ -2404,32 +2482,6 @@
 			backgroundBusy = false;
 			backgroundProgress = '';
 		}
-	}
-
-	async function optimizeBackgroundSource(source: Blob): Promise<Blob> {
-		const bitmap = await createImageBitmap(source);
-		const scale = Math.min(
-			1,
-			3072 / Math.max(bitmap.width, bitmap.height),
-			Math.sqrt(12_000_000 / (bitmap.width * bitmap.height))
-		);
-		const canvas = document.createElement('canvas');
-		canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-		canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-		const context = canvas.getContext('2d');
-		if (!context) {
-			bitmap.close();
-			throw new Error(m.image_editor_background_preparation_failed());
-		}
-		context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-		bitmap.close();
-		return await new Promise<Blob>((resolve, reject) => {
-			canvas.toBlob(
-				(blob) =>
-					blob ? resolve(blob) : reject(new Error(m.image_editor_background_prepare_failed())),
-				'image/png'
-			);
-		});
 	}
 
 	type ToolGlyph =
@@ -2589,7 +2641,7 @@
 />
 
 <div
-	class="image-editor-theme fixed inset-0 flex min-h-0 flex-col overflow-hidden bg-background text-foreground {imageAIStudioOpen
+	class="image-editor-theme fixed inset-0 flex min-h-0 flex-col overflow-hidden bg-background text-foreground {sideSheetOpen
 		? 'pb-[50dvh] lg:pb-0'
 		: ''}"
 	data-density="editor"
@@ -2815,11 +2867,14 @@
 				/>
 			{/if}
 			{#if !guestMode && editor.canEdit}
-				<ImageEditorAssistant
-					workspaceId={editor.workspaceID}
-					projectId={editor.id}
-					sessionId={agentSessionID}
-					status={agentConnectionStatus}
+				<EditorChat
+					workspaceID={editor.workspaceID}
+					projectID={editor.id}
+					kind="image"
+					sessionID={agentSessionID}
+					agentWorking={agentConnectionStatus === 'working'}
+					bind:open={assistantOpen}
+					loadEditor={loadChatEditor}
 				/>
 			{/if}
 			<IconTooltip label={editor.saveMessage || saveStateIconLabel()}>
@@ -2851,10 +2906,10 @@
 				{/snippet}
 			</IconTooltip>
 
-			<div class="flex items-center gap-2">
+			<div class="flex items-center gap-1 sm:gap-2">
 				{#if !editor.canUndo}
 					<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-					<span class="hidden xl:inline-flex" tabindex="0">
+					<span class="inline-flex" tabindex="0">
 						<Button
 							variant="ghost"
 							size="icon-sm"
@@ -2867,7 +2922,7 @@
 					<Button
 						variant="ghost"
 						size="icon-sm"
-						class="hidden size-8 xl:inline-flex [@media(pointer:coarse)]:size-11"
+						class="size-8 [@media(pointer:coarse)]:size-11"
 						onclick={undoEditor}
 						aria-label={editor.undoLabel
 							? m.image_editor_undo_named({ name: editor.undoLabel })
@@ -2876,7 +2931,7 @@
 				{/if}
 				{#if !editor.canRedo}
 					<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-					<span class="hidden xl:inline-flex" tabindex="0">
+					<span class="hidden sm:inline-flex" tabindex="0">
 						<Button
 							variant="ghost"
 							size="icon-sm"
@@ -2889,7 +2944,7 @@
 					<Button
 						variant="ghost"
 						size="icon-sm"
-						class="hidden size-8 xl:inline-flex [@media(pointer:coarse)]:size-11"
+						class="hidden size-8 sm:inline-flex [@media(pointer:coarse)]:size-11"
 						onclick={redoEditor}
 						aria-label={editor.redoLabel
 							? m.image_editor_redo_named({ name: editor.redoLabel })
@@ -2977,6 +3032,14 @@
 									>{commandLabel('version_history')}</DropdownMenu.Item
 								>
 							{/if}
+							{#if $auth.user && editor.canEdit}
+								<DropdownMenu.Item
+									class="sm:hidden [@media(pointer:coarse)]:min-h-11"
+									onSelect={() => imageAIStudio?.openStudio()}
+								>
+									{m.image_ai_title()}
+								</DropdownMenu.Item>
+							{/if}
 							{#each compactMenuSections as category (category)}
 								<DropdownMenu.Item
 									class="[@media(pointer:coarse)]:min-h-11"
@@ -3025,8 +3088,7 @@
 					size="sm"
 					class="size-11 px-0 sm:h-8 sm:w-auto sm:px-2.5 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11"
 					aria-label={returnToken ? attachLabel : m.common_export()}
-					onclick={() =>
-						exportDialog?.openExport(returnToken && editor.canEdit ? 'attach' : 'download')}
+					onclick={() => exportDialog?.openExport(returnToken ? 'attach' : undefined)}
 				>
 					<ThemeIcon role="download" class="size-3.5" />
 					<span class="hidden sm:inline"
@@ -3217,7 +3279,7 @@
 				size="icon-sm"
 				onclick={() => {
 					if (assetOverlayOpen) closeAssetOverlay();
-					else assetOverlayOpen = true;
+					else openAddPanel();
 				}}
 				aria-label={m.common_add()}
 				aria-pressed={assetOverlayOpen}
@@ -3278,7 +3340,13 @@
 			{/if}
 			{#if assetOverlayOpen && !focusedCanvas && activeEditorWorkspace === 'edit'}
 				<div class="absolute start-2 top-2 z-40 hidden lg:block">
-					<AssetPanel {guestMode} mode="overlay" onclose={closeAssetOverlay} />
+					<AssetPanel
+						{guestMode}
+						mode="overlay"
+						onclose={closeAssetOverlay}
+						onfiles={addChosenFiles}
+						ondone={closeAddPanel}
+					/>
 				</div>
 			{/if}
 			<div
@@ -3289,7 +3357,9 @@
 						: 'bottom-11 lg:bottom-9'}"
 			>
 				<ImageEditorCanvas
-					onExternalFiles={placeExternalFiles}
+					onExternalFiles={(files, point, pageID, replace) =>
+						placeExternalFiles(files, point, pageID, { replace })}
+					selectionTools={activeEditorWorkspace === 'edit'}
 					onMissingMedia={reportMissingMedia}
 					registerPixelSelectionActions={(actions) => (pixelSelectionActions = actions)}
 				/>
@@ -3414,7 +3484,7 @@
 				</div>
 			</aside>
 		{/if}
-		{#if !desktopViewport.current && activeEditorWorkspace === 'color' && !focusedCanvas && !imageAIStudioOpen}
+		{#if !desktopViewport.current && activeEditorWorkspace === 'color' && !focusedCanvas && !sideSheetOpen}
 			<aside
 				class="image-editor-mobile-color min-h-0 min-w-0 overflow-hidden border-t bg-card lg:hidden"
 			>
@@ -3434,8 +3504,9 @@
 	</div>
 
 	<nav
+		data-slot="editor-bottom-nav"
 		class="flex h-[calc(4rem+env(safe-area-inset-bottom))] shrink-0 items-center gap-0.5 border-t bg-background px-1.5 pt-1 pb-[env(safe-area-inset-bottom)] sm:hidden"
-		hidden={activeEditorWorkspace !== 'edit' || imageAIStudioOpen}
+		hidden={activeEditorWorkspace !== 'edit' || sideSheetOpen}
 		aria-label={m.image_editor_tools()}
 	>
 		<Button
@@ -3474,6 +3545,7 @@
 	</nav>
 
 	<nav
+		data-slot="editor-bottom-nav"
 		class="hidden h-[calc(4rem+env(safe-area-inset-bottom))] shrink-0 snap-x snap-mandatory overflow-x-auto overscroll-x-contain border-t bg-background px-1 pt-1 pb-[env(safe-area-inset-bottom)] sm:flex lg:hidden"
 		hidden={activeEditorWorkspace !== 'edit'}
 		aria-label={m.image_editor_tools()}
@@ -3580,12 +3652,16 @@
 	open={mobileSheet === 'assets' || mobileSheet === 'layers'}
 	onOpenChange={(open) => {
 		if (open) return;
+		closeAddPanel();
 		mobileSheet = null;
-		editor.backgroundImagePickerActive = false;
 	}}
 >
 	<Sheet.Content
 		side={mobileSheet === 'layers' ? 'right' : 'bottom'}
+		onCloseAutoFocus={(event) => {
+			// Text added from the sheet is being typed; focus stays with it.
+			if (editor.textEditing) event.preventDefault();
+		}}
 		showCloseButton={false}
 		data-density="editor"
 		class={mobileSheet === 'layers'
@@ -3620,10 +3696,9 @@
 				<div class="h-[70dvh]">
 					<AssetPanel
 						{guestMode}
-						onclose={() => {
-							mobileSheet = null;
-							editor.backgroundImagePickerActive = false;
-						}}
+						onclose={closeAddPanel}
+						onfiles={addChosenFiles}
+						ondone={closeAddPanel}
 					/>
 				</div>
 			{:else if mobileSheet === 'layers'}

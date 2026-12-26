@@ -58,6 +58,26 @@
 		// Start each chosen tool at its first control in both responsive panels.
 		if (editor.colorWorkspaceTool && toolScroller) toolScroller.scrollTop = 0;
 	});
+	function commitActiveColorGesture(): void {
+		editor.commitImageAdjustmentGesture();
+		editor.commitPageColorGradeGesture();
+	}
+
+	let previousColorTool = editor.colorWorkspaceTool;
+	$effect(() => {
+		const currentTool = editor.colorWorkspaceTool;
+		if (currentTool !== previousColorTool) {
+			previousColorTool = currentTool;
+			if (editor.colorPreviewActive) commitActiveColorGesture();
+		}
+	});
+
+	$effect(() => {
+		editor.colorScopesActive = editor.colorWorkspaceTool === 'scopes';
+		return () => {
+			editor.colorScopesActive = false;
+		};
+	});
 	const tools = $derived([
 		{ id: 'adjustments', label: m.image_editor_color_adjust() },
 		{ id: 'curves', label: m['video_editor_color_tab_curves']() },
@@ -118,6 +138,12 @@
 	const targetLayerIDs = $derived(targetLayers.map((layer) => layer.id));
 	const activePage = $derived(editor.activePage);
 	const targetCount = $derived(scope === 'page' ? (activePage ? 1 : 0) : targetLayers.length);
+	const visibleAdjustmentGroups = $derived(
+		adjustmentGroups.filter((group) => scope === 'layer' || group.pageSupported)
+	);
+	const activePresetID = $derived(
+		EDITOR_COLOR_GRADE_PRESETS.find((preset) => presetIsActive(preset.adjustments))?.id ?? ''
+	);
 	const hasGrade = $derived(
 		scope === 'page'
 			? hasEditorColorGrade(activePage?.color_grade)
@@ -194,8 +220,7 @@
 	});
 
 	onDestroy(() => {
-		editor.cancelImageAdjustmentGesture();
-		editor.cancelPageColorGradeGesture();
+		commitActiveColorGesture();
 	});
 
 	function adjustmentValue(
@@ -298,6 +323,13 @@
 	}
 </script>
 
+<svelte:window onblur={commitActiveColorGesture} />
+<svelte:document
+	onvisibilitychange={() => {
+		if (document.hidden) commitActiveColorGesture();
+	}}
+/>
+
 <EditorTabs
 	bind:value={editor.colorWorkspaceTool}
 	class="flex h-full min-h-0 flex-col"
@@ -305,9 +337,9 @@
 >
 	<Tabs.List class="shrink-0 border-b px-3" aria-label={m.image_editor_color()}>
 		{#each tools as tool (tool.id)}
-			<Tabs.Trigger value={tool.id} class="whitespace-nowrap [@media(pointer:coarse)]:min-h-11"
-				>{tool.label}</Tabs.Trigger
-			>
+			<Tabs.Trigger value={tool.id} class="whitespace-nowrap [@media(pointer:coarse)]:min-h-11">
+				{tool.label}
+			</Tabs.Trigger>
 		{/each}
 	</Tabs.List>
 	<div
@@ -368,10 +400,10 @@
 							{#each EDITOR_COLOR_GRADE_PRESETS as preset (preset.id)}
 								<Button
 									type="button"
-									variant={presetIsActive(preset.adjustments) ? 'secondary' : 'outline'}
+									variant={activePresetID === preset.id ? 'secondary' : 'outline'}
 									size="xs"
 									disabled={!editor.canEdit}
-									aria-pressed={presetIsActive(preset.adjustments)}
+									aria-pressed={activePresetID === preset.id}
 									onclick={() => applyPreset(preset.adjustments)}
 								>
 									{editorColorGradePresetLabel(preset.id)}
@@ -380,7 +412,7 @@
 						</div>
 					</section>
 
-					{#each adjustmentGroups.filter((group) => scope === 'layer' || group.pageSupported) as group (group.label)}
+					{#each visibleAdjustmentGroups as group (group.label)}
 						<section class="space-y-2.5 border-t pt-3.5">
 							<h3 class="text-xs font-semibold text-foreground">{group.label}</h3>
 							{#each group.controls as [label, key, min, max] (key)}
@@ -442,8 +474,9 @@
 							<div class="min-w-0 space-y-2">
 								<div class="flex items-center justify-between text-xs">
 									<Tip label={wheelTechnicalLabels[descriptor.level]}>
-										{#snippet trigger(props)}<span {...props}>{wheelLabels[descriptor.level]}</span
-											>{/snippet}
+										{#snippet trigger(props)}
+											<span {...props}>{wheelLabels[descriptor.level]}</span>
+										{/snippet}
 									</Tip>
 									<Button
 										size="xs"
@@ -458,8 +491,10 @@
 												[descriptor.level]: defaults[descriptor.level]
 											});
 											finishTools();
-										}}>{m.common_reset()}</Button
+										}}
 									>
+										{m.common_reset()}
+									</Button>
 								</div>
 								<div class="relative mx-auto aspect-square w-full max-w-32">
 									<EditorColorWheel

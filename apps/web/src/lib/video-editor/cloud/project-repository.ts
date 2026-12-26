@@ -503,6 +503,8 @@ export class CloudVideoProjectRepository<TDocument extends object> {
 					duration,
 					width: item.width || probe?.width || 0,
 					height: item.height || probe?.height || 0,
+					rotation: probe?.rotation,
+					recordedAt: probe?.recordedAt,
 					fps: item.frame_rate || probe?.fps || 0,
 					codec:
 						mediaKind === 'lottie'
@@ -648,6 +650,9 @@ export class CloudVideoProjectRepository<TDocument extends object> {
 			body: { workspace_id: this.workspaceId }
 		});
 		if (error) throw new Error('Could not move Cloud Video Project to Trash');
+		void import('../export/render-ahead/piece-store')
+			.then(({ clearRenderAheadProject }) => clearRenderAheadProject(this.workspaceId, id))
+			.catch(() => undefined);
 		await this.invalidateProjectState(id);
 	}
 

@@ -15,6 +15,7 @@ interface ActivityPublicationsQuery {
 	platform?: string;
 	social_account_ids?: string;
 	review_state?: string;
+	social_account_id?: string;
 }
 
 interface FailedJobsQuery {
@@ -69,6 +70,7 @@ export function createOpenPostQueryAPI(transport: QueryTransport): OpenPostQuery
 				query.social_account_ids = page.filters.socialAccountIds.join(',');
 			if (page.filters?.reviewStates?.length)
 				query.review_state = page.filters.reviewStates.join(',');
+			if (page.accountId) query.social_account_id = page.accountId;
 			const { data, response } = await queryGET({
 				signal,
 				fallback: m.activity_failed_posts(),
@@ -79,6 +81,18 @@ export function createOpenPostQueryAPI(transport: QueryTransport): OpenPostQuery
 					})
 			});
 			return queryPageResult(data, response);
+		},
+		async findPublicationByVersion(workspaceId, renditionId, signal) {
+			const { data } = await queryGET({
+				signal,
+				fallback: m.load_failed_publication(),
+				request: (requestSignal) =>
+					transport.GET('/publications', {
+						params: { query: { workspace_id: workspaceId, rendition_id: renditionId, limit: 1 } },
+						signal: requestSignal
+					})
+			});
+			return data?.[0] ?? null;
 		},
 		async listCalendarPublications(workspaceId, range, signal) {
 			const query: CalendarPublicationsQuery = {

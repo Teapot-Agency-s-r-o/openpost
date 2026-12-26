@@ -14,6 +14,7 @@
 	import { resolveAppPath } from '#lib/app-path.ts';
 	import { writeClipboardText } from '#lib/clipboard.ts';
 	import MediaPreviewImage from '#lib/components/media-preview-image.svelte';
+	import { mediaThumbSizeForCSS } from '#lib/media-thumbnail.ts';
 	import PublicationReviewPreview from '#lib/components/publication-review-preview.svelte';
 	import PostPicture from '#lib/components/post-picture.svelte';
 	import SocialAccountAvatar from '#lib/components/social-account-avatar.svelte';
@@ -22,7 +23,11 @@
 	import { networkColor } from '#lib/network-colors.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { publicationPreviewText } from '#lib/publication-preview.ts';
-	import { destinationUrl, type Destination } from '#lib/publications/destination-state.ts';
+	import {
+		destinationUrl,
+		firstCommentProblem,
+		type Destination
+	} from '#lib/publications/destination-state.ts';
 	import { failureFix, failureRetryAt } from '#lib/publications/failure-fix.ts';
 	import { duplicatePublicationAsDraft } from '#lib/publications/post-actions.ts';
 	import { retryDestinations } from '#lib/publications/post-retry.ts';
@@ -52,6 +57,8 @@
 		initial?: Publication;
 		/** The page's own title says how it is going. */
 		titled?: boolean;
+		/** The first post this workspace sends. */
+		first?: boolean;
 		/** What else is worth doing once it is out. */
 		next?: Snippet;
 		children?: Snippet;
@@ -65,6 +72,7 @@
 		canEdit,
 		initial,
 		titled = false,
+		first = false,
 		next,
 		children
 	}: Props = $props();
@@ -271,6 +279,9 @@
 		<h2 class="title" tabindex="-1" {@attach focus}>{heading}</h2>
 	{/if}
 	<p class="sr-only" role="status">{heading}</p>
+	{#if first && phase === 'live'}
+		<p class="first text-sm text-muted-foreground" in:fly={arrive()}>{m.departure_first_post()}</p>
+	{/if}
 
 	<div class="stage">
 		<div class="card" bind:this={card}>
@@ -299,6 +310,7 @@
 				{@const url = destinationUrl(destination)}
 				{@const media = laneMedia(destination)[0]}
 				{@const retryAt = failureRetryAt(destination, now)}
+				{@const commentProblem = firstCommentProblem(destination)}
 				<li data-stage={stage} style:--order={index}>
 					<span class="lane" aria-hidden="true">
 						<span class="fill sent" style={texture(destination, 0.3)}></span>
@@ -334,6 +346,11 @@
 							<span class="text-muted-foreground">{getPlatformName(destination.platform)} ·</span>
 							{stageLabel(stage, destination)}
 						</p>
+						{#if commentProblem}
+							<p class="text-sm [overflow-wrap:anywhere]">
+								{m.publishing_setting_first_comment()}: {commentProblem}
+							</p>
+						{/if}
 						{#if stage === 'failed' || stage === 'retrying'}
 							{@const recovery = deliveryRecoveryAction(destination.delivery, destination.status)}
 							<div class="mt-1.5 space-y-2.5" in:fly={arrive()}>
@@ -367,7 +384,12 @@
 									class="picture size-11 overflow-hidden rounded-md bg-muted/60"
 									aria-hidden="true"
 								>
-									<MediaPreviewImage mediaId={media.id} alt="" class="size-full object-cover" />
+									<MediaPreviewImage
+										mediaId={media.id}
+										alt=""
+										thumbnailSize={mediaThumbSizeForCSS(44)}
+										class="size-full object-cover"
+									/>
 								</span>
 							{/if}
 							{#if url}

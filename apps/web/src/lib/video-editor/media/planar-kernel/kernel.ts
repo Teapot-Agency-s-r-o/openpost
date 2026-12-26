@@ -82,6 +82,29 @@ export type PlanarKernel = {
 		width: number,
 		height: number
 	): void;
+	/** `coverPlane` with an explicit source row stride for clipped dirty-region compositing. */
+	coverPlaneStrided(
+		values: number,
+		alphas: number,
+		sourceStride: number,
+		target: number,
+		targetStride: number,
+		width: number,
+		height: number
+	): void;
+	/** Compare `cur` and `ref` 4:2:0 planes in 16x16 tiles, updating `ref` on dirty tiles. */
+	diffPlanes(
+		curY: number,
+		curU: number,
+		curV: number,
+		refY: number,
+		refU: number,
+		refV: number,
+		width: number,
+		height: number,
+		threshold: number,
+		dirty: number
+	): number;
 	/**
 	 * Changes colours in place. `shares` is the address of eight 16-bit values: of luma its own
 	 * share, U's, V's and an offset of 64ths; of U its own share and V's; of V its own and U's.
@@ -131,6 +154,61 @@ export type PlanarKernel = {
 		width: number,
 		height: number
 	): void;
+	/** Half the size each way for 16-bit (10/12-bit) YUV planes. `width` and `height` are the target's. */
+	halvePlane16(
+		source: number,
+		sourceStrideBytes: number,
+		target: number,
+		targetStrideBytes: number,
+		width: number,
+		height: number
+	): void;
+	/** Bake a 65x65x65 HDR 3D YUV->YUV table from precomputed 1D EOTF/OOTF/OETF tables. */
+	bakeHdrLattice(tables: number, scratch: number, lutOut: number): void;
+	/** Apply a baked 65x65x65 HDR 3D table to 10/12-bit 4:2:0 planes, writing BT.709 limited-range I420. */
+	applyHdrLook10(
+		lut: number,
+		srcY: number,
+		srcU: number,
+		srcV: number,
+		srcYStride: number,
+		srcUvStride: number,
+		dstY: number,
+		dstU: number,
+		dstV: number,
+		dstYStride: number,
+		dstUvStride: number,
+		width: number,
+		height: number,
+		shiftDown: number
+	): void;
+	/** Apply a baked 65x65x65 HDR 3D table to 8-bit 4:2:0 planes, writing BT.709 limited-range I420. */
+	applyHdrLook8(
+		lut: number,
+		srcY: number,
+		srcU: number,
+		srcV: number,
+		srcYStride: number,
+		srcUvStride: number,
+		dstY: number,
+		dstU: number,
+		dstV: number,
+		dstYStride: number,
+		dstUvStride: number,
+		width: number,
+		height: number
+	): void;
+	/** Convert limited-range BT.709 I420 planes to opaque sRGB RGBA bytes. */
+	bt709I420ToRgba(
+		srcY: number,
+		srcU: number,
+		srcV: number,
+		srcYStride: number,
+		srcUvStride: number,
+		dstRgba: number,
+		width: number,
+		height: number
+	): void;
 	/** Opaque RGBA of even size into tight planes. */
 	convertPixels(
 		source: number,
@@ -141,6 +219,76 @@ export type PlanarKernel = {
 		width: number,
 		height: number
 	): void;
+	/** Bilinear inverse-affine resample (16.16 fixed-point coordinates) for rotated stabilization. */
+	resampleAffine(
+		source: number,
+		sourceStride: number,
+		sourceWidth: number,
+		sourceHeight: number,
+		target: number,
+		targetStride: number,
+		width: number,
+		height: number,
+		uOrigin: number,
+		vOrigin: number,
+		duDx: number,
+		dvDx: number,
+		duDy: number,
+		dvDy: number
+	): void;
+	/** 3-pass separable box blur over a rectangular or elliptical region of an 8-bit plane. */
+	boxBlurRegion(
+		plane: number,
+		stride: number,
+		x0: number,
+		y0: number,
+		width: number,
+		height: number,
+		radius: number,
+		ellipse: number,
+		scratch: number
+	): void;
+	/** Block-mean mosaic redaction over a rectangular or elliptical region of an 8-bit plane. */
+	pixelateRegion(
+		plane: number,
+		stride: number,
+		x0: number,
+		y0: number,
+		width: number,
+		height: number,
+		block: number,
+		ellipse: number
+	): void;
+	/** Apply 256-entry RGB channel tables packed as RGBA bytes to RGBA8 pixels in place. */
+	applyRgbaLut1d(rgba: number, pixelCount: number, lut: number): void;
+	/** Apply a size^3 RGBA8 3D colour cube to RGBA8 pixels in place with SIMD trilinear lookup. */
+	applyRgbaLut3d(
+		rgba: number,
+		pixelCount: number,
+		cube: number,
+		size: number,
+		coords: number
+	): void;
+	/** Premultiplied-alpha separable tent blur (2 fractional box passes per axis) on RGBA8. */
+	blurRgba(
+		src: number,
+		dst: number,
+		width: number,
+		height: number,
+		radius: number,
+		scratch: number
+	): void;
+	/** 3-pass separable Gaussian-approximation blur of an 8-bit alpha mask tinted to RGBA8. */
+	blurAlphaShadow(
+		srcAlpha: number,
+		dstRgba: number,
+		width: number,
+		height: number,
+		blur: number,
+		rgb: number,
+		shadowAlpha: number,
+		scratch: number
+	): void;
 };
 
 let compiled: WebAssembly.Module | undefined;
@@ -150,6 +298,11 @@ function binary(): Uint8Array<ArrayBuffer> {
 	const bytes = new Uint8Array(text.length);
 	for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
 	return bytes;
+}
+
+/** Pre-compiles the WebAssembly module once per thread without allocating plane memory. */
+export function warmPlanarKernel(): void {
+	compiled ??= new WebAssembly.Module(binary());
 }
 
 /** Small enough to compile at once, also on a page. Throws where SIMD is missing. */

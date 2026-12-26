@@ -33,6 +33,7 @@ import {
 import { resolveTransformHierarchy, type ResolvedTransform } from './transform-parenting';
 import {
 	cropSourceDimensions,
+	cropWithPropertiesPixels,
 	cropWithPropertyPixels,
 	type CropKeyframeProperty
 } from '#lib/video-editor/media/crop-properties.ts';
@@ -249,6 +250,7 @@ export function resolvedTransformForItem(
 
 /** The item with its keyframes and keyframed effects applied at a timeline frame. */
 export function resolveKeyframedItemAt(item: TimelineItem, absoluteFrame: number): TimelineItem {
+	if (!item.keyframes && !item.vectorKeyframes) return item;
 	let resolved: TimelineItem = {
 		...item,
 		transform: item.transform ? { ...item.transform } : undefined,
@@ -275,13 +277,26 @@ export function resolveKeyframedItemAt(item: TimelineItem, absoluteFrame: number
 		};
 	}
 
+	const animatedCrop: Partial<Record<CropKeyframeProperty, number>> = {};
+	let hasAnimatedCrop = false;
 	for (const property of getAnimatablePropertiesForItem(item)) {
 		if (isEffectKeyframeProperty(property)) continue;
 		const vector = vectorPropertyForComponent(property);
 		if (vector && activeVectors.has(vector.property)) continue;
 		const value = activeValueAt(item, property, absoluteFrame);
 		if (value === null) continue;
+		if (isCropKeyframeProperty(property)) {
+			animatedCrop[property] = value;
+			hasAnimatedCrop = true;
+			continue;
+		}
 		resolved = applyResolvedValue(resolved, property, value);
+	}
+	if (hasAnimatedCrop) {
+		resolved = {
+			...resolved,
+			crop: cropWithPropertiesPixels(resolved.crop, animatedCrop, cropSourceDimensions(resolved))
+		};
 	}
 	return resolved;
 }

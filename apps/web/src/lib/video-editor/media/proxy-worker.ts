@@ -15,6 +15,7 @@ import {
 	Mp4OutputFormat,
 	Output,
 	VideoSample,
+	VideoSampleSink,
 	VideoSampleSource,
 	WebMOutputFormat
 } from 'mediabunny';
@@ -23,34 +24,50 @@ import {
 	PROXY_MAX_HEIGHT,
 	proxyDimensions,
 	type ProxyRequest,
+	type ProxyWorkerMessage,
 	type ProxyWorkerResponse
 } from './proxy-protocol';
 import { ensureProResDecoderForCodec } from './prores-decoder';
+import { isHdrColorSpace } from './hdr-color-info';
+import { toneMapHdrVideoFrameToSdr } from './hdr-tone-map';
 
 export type { ProxyRequest, ProxyWorkerResponse };
 
 const AVC_PROXY_BITRATE = 4_000_000;
 const PROXY_KEYFRAME_SECONDS = 0.25;
 
-self.onmessage = async (event: MessageEvent<ProxyRequest>): Promise<void> => {
-	const maxHeight = event.data.maxHeight ?? PROXY_MAX_HEIGHT;
+/** Settled while the worker may go on. */
+let mayContinue: Promise<void> = Promise.resolve();
+let resume: (() => void) | null = null;
+
+function setPaused(paused: boolean): void {
+	if (paused && !resume) {
+		mayContinue = new Promise((resolve) => (resume = resolve));
+	} else if (!paused) {
+		resume?.();
+		resume = null;
+	}
+}
+
+self.onmessage = (event: MessageEvent<ProxyWorkerMessage>): void => {
+	if ('paused' in event.data) setPaused(event.data.paused);
+	else void generate(event.data);
+};
+
+async function generate(request: ProxyRequest): Promise<void> {
+	const maxHeight = request.maxHeight ?? PROXY_MAX_HEIGHT;
 	let input: Input | undefined;
 	let output: Output | undefined;
 	try {
-		input = new Input({ source: new BlobSource(event.data.file), formats: ALL_FORMATS });
+		input = new Input({ source: new BlobSource(request.file), formats: ALL_FORMATS });
 		const track = await input.getPrimaryVideoTrack();
 		if (!track) throw new Error('No video track found');
 		await ensureProResDecoderForCodec(track.codec);
 		const duration = await track.computeDuration();
 		const size = proxyDimensions(track.displayWidth, track.displayHeight, maxHeight);
 		const preserveAlpha = await track.canBeTransparent();
-		const sink = new CanvasSink(track, {
-			width: size.width,
-			height: size.height,
-			fit: 'fill',
-			alpha: preserveAlpha,
-			poolSize: 1
-		});
+		const colorSpace = await track.getColorSpace().catch(() => null);
+		const hdr = isHdrColorSpace(colorSpace, track.codec);
 		const webmEncodingOptions = {
 			...size,
 			bitrate: PROXY_BITRATE,
@@ -77,21 +94,61 @@ self.onmessage = async (event: MessageEvent<ProxyRequest>): Promise<void> => {
 		await output.start();
 
 		let lastReported = 0;
-		for await (const wrapped of sink.canvases()) {
-			const sample = new VideoSample(wrapped.canvas, {
-				timestamp: wrapped.timestamp,
-				duration: wrapped.duration
-			});
-			try {
-				await source.add(sample);
-			} finally {
-				sample.close();
-			}
-
-			const progress = duration > 0 ? Math.min(wrapped.timestamp / duration, 1) : 0;
+		const reportProxyProgress = (timestamp: number) => {
+			const progress = duration > 0 ? Math.min(timestamp / duration, 1) : 0;
 			if (progress - lastReported >= 0.01 || progress === 1) {
 				lastReported = progress;
 				self.postMessage({ type: 'progress', progress } satisfies ProxyWorkerResponse);
+			}
+		};
+
+		if (hdr) {
+			const sampleSink = new VideoSampleSink(track);
+			for await (const decoded of sampleSink.samples()) {
+				const rawFrame = decoded.toVideoFrame();
+				let sdrFrame: VideoFrame | null = null;
+				let sample: VideoSample | null = null;
+				try {
+					sdrFrame = await toneMapHdrVideoFrameToSdr(rawFrame, {
+						colorSpace,
+						targetWidth: size.width,
+						targetHeight: size.height,
+						rotation: track.rotation
+					});
+					sample = new VideoSample(sdrFrame, {
+						timestamp: decoded.timestamp,
+						duration: decoded.duration
+					});
+					await source.add(sample);
+				} finally {
+					sample?.close();
+					sdrFrame?.close();
+					rawFrame.close();
+					decoded.close();
+				}
+				reportProxyProgress(decoded.timestamp);
+				await mayContinue;
+			}
+		} else {
+			const sink = new CanvasSink(track, {
+				width: size.width,
+				height: size.height,
+				fit: 'fill',
+				alpha: preserveAlpha,
+				poolSize: 1
+			});
+			for await (const wrapped of sink.canvases()) {
+				const sample = new VideoSample(wrapped.canvas, {
+					timestamp: wrapped.timestamp,
+					duration: wrapped.duration
+				});
+				try {
+					await source.add(sample);
+				} finally {
+					sample.close();
+				}
+				reportProxyProgress(wrapped.timestamp);
+				await mayContinue;
 			}
 		}
 
@@ -111,4 +168,4 @@ self.onmessage = async (event: MessageEvent<ProxyRequest>): Promise<void> => {
 	} finally {
 		input?.dispose();
 	}
-};
+}

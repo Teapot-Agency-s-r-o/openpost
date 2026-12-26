@@ -10,6 +10,7 @@
 	import type { Snippet } from 'svelte';
 	import { innerWidth } from 'svelte/reactivity/window';
 	import * as ContextMenu from '@openpost/ui/components/context-menu';
+	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { m } from '#lib/paraglide/messages.js';
 	import { formatShortcutBinding, type EditorShortcutId } from '@openpost/editor-shared/settings';
 	import { keyboardShortcuts } from '#lib/video-editor/settings/keyboard-shortcuts.svelte.ts';
@@ -26,10 +27,17 @@
 	import { canDetachAudio } from '../timeline/actions/detach-audio';
 	import { findAudioTail } from '../timeline/audio-tail';
 	import { reframeTargets } from '../timeline/actions/reframe';
+	import { syncableClipCount } from '../timeline/actions/sync-clips';
 	import type { CaptionConsolidationOptions } from '#lib/video-editor/timeline/actions/captions.ts';
+	import { groupOf } from '#lib/video-editor/multicam/multicam-actions.ts';
 	import type { TimelineItem } from '#lib/video-editor/project/types.ts';
 	import { editorCommands } from '#lib/video-editor/commands/registry.ts';
 	import type { EditorCommandArguments } from '#lib/video-editor/commands/types.ts';
+	import { cornerLabel } from '#lib/video-editor/commands/pin-picture-commands.ts';
+	import {
+		canPinPicture,
+		PICTURE_CORNERS
+	} from '#lib/video-editor/timeline/actions/pin-picture.ts';
 	import { clipEnhanceAvailability } from '#lib/video-editor/media/processing/clip-enhance.ts';
 
 	let {
@@ -117,6 +125,7 @@
 			.map((id) => timelineStore.itemById.get(id))
 			.filter((item): item is TimelineItem => item !== undefined)
 	);
+	const soundItemCount = $derived(syncableClipCount(itemIds));
 	const mediaItemIds = $derived(
 		items.filter((item) => item.type === 'video' || item.type === 'audio').map((item) => item.id)
 	);
@@ -212,7 +221,32 @@
 	const hasCaptionsMenu = $derived(
 		primaryItem !== undefined && (canManageCaptions || captionConsolidationTarget !== null)
 	);
-	const hasColorMenu = $derived(Boolean(gradeSourceItem) || canPasteGrade);
+	const cameraAngles = $derived(
+		multiple ? [] : (groupOf(primaryItem)?.angles.filter((angle) => angle.picture) ?? [])
+	);
+	const canMakeMulticam = $derived(
+		multiple &&
+			new Set(
+				items
+					.filter((item) => item.type === 'video' || item.type === 'audio')
+					.map((item) => item.mediaId)
+			).size > 1 &&
+			items.some((item) => item.type === 'video')
+	);
+	const editableVisualTargetIds = $derived(
+		items
+			.filter(
+				(item) =>
+					item.type !== 'audio' && !isTrackEffectivelyLocked(item.trackId, timelineStore.tracks)
+			)
+			.map((item) => item.id)
+	);
+	const canMatchSelectedClips = $derived(editableVisualTargetIds.length >= 2);
+	/** Logos: small, in a corner, for the whole video. */
+	const pinnableIds = $derived(items.filter((item) => canPinPicture(item)).map((item) => item.id));
+	const hasColorMenu = $derived(
+		Boolean(gradeSourceItem) || canPasteGrade || editableVisualTargetIds.length > 0
+	);
 	const hasEnhanceMenu = $derived(primaryItem !== undefined && enhance !== null && canEnhance);
 	const hasSubmenus = $derived(
 		hasAudioMenu || hasCaptionsMenu || hasColorMenu || hasEnhanceMenu || !multiple
@@ -310,6 +344,19 @@
 		<ContextMenu.GroupHeading>
 			{m.video_editor_items_selected({ count: items.length })}
 		</ContextMenu.GroupHeading>
+		{#if soundItemCount > 1}
+			<ContextMenu.Item onclick={() => run('clips.syncBySound', { itemIds })}>
+				{m.video_editor_sync_by_sound()}
+			</ContextMenu.Item>
+		{/if}
+		{#if canMakeMulticam}
+			<ContextMenu.Item
+				disabled={!itemsAllEditable}
+				onclick={() => run('multicam.create', { itemIds: items.map((item) => item.id) })}
+			>
+				{m.video_editor_multicam_make()}
+			</ContextMenu.Item>
+		{/if}
 		{@render compoundItems()}
 		{#if canReframe}
 			{@render reframeItems()}
@@ -378,6 +425,14 @@
 			<ContextMenu.Shortcut>{key('TOGGLE_CLIP_ENABLED')}</ContextMenu.Shortcut>
 		</ContextMenu.Item>
 	{/if}
+	{#if (isMediaClip || primaryItem?.type === 'image') && !multiple}
+		<ContextMenu.Item
+			disabled={!itemsAllEditable}
+			onclick={() => run('clip.replaceMedia', { itemId: primaryId })}
+		>
+			{m.video_editor_clip_replace_media()}
+		</ContextMenu.Item>
+	{/if}
 	{#if isMediaClip}
 		<ContextMenu.Item
 			disabled={!mediaItemsEditable}
@@ -418,6 +473,41 @@
 
 {#if hasSubmenus && !inlineSubmenus}
 	<ContextMenu.Separator />
+{/if}
+{#if cameraAngles.length > 0 && primaryItem}
+	{#snippet cameraItems()}
+		{#if primaryItem.type === 'video'}
+			{#each cameraAngles as angle (angle.id)}
+				{@const shown = primaryItem.multicam?.angleId === angle.id}
+				<ContextMenu.Item
+					disabled={!itemsAllEditable}
+					aria-current={shown || undefined}
+					onclick={() => run('multicam.switch', { itemId: primaryId, angle: angle.number })}
+				>
+					<span dir="auto">{angle.name}</span>
+					{#if shown}<ThemeIcon role="check" class="ms-auto" />{/if}
+				</ContextMenu.Item>
+			{/each}
+			<ContextMenu.Separator />
+		{/if}
+		<ContextMenu.Item
+			disabled={!itemsAllEditable}
+			onclick={() => run('multicam.flatten', { itemId: primaryId })}
+		>
+			{m.video_editor_multicam_flatten()}
+		</ContextMenu.Item>
+	{/snippet}
+	{@render submenu(m.video_editor_multicam_cameras(), cameraItems)}
+{/if}
+{#if pinnableIds.length > 0}
+	{#snippet cornerItems()}
+		{#each PICTURE_CORNERS as corner (corner)}
+			<ContextMenu.Item onclick={() => run('item.pinToCorner', { itemIds: pinnableIds, corner })}>
+				{cornerLabel(corner)}
+			</ContextMenu.Item>
+		{/each}
+	{/snippet}
+	{@render submenu(m.video_editor_pin_picture(), cornerItems)}
 {/if}
 {#if hasAudioMenu}
 	{#snippet audioItems()}
@@ -494,6 +584,22 @@
 		{#if canPasteGrade}
 			<ContextMenu.Item onclick={() => run('grade.paste', { itemIds: gradeTargetItemIds })}>
 				{m.video_editor_color_paste_grade()}
+			</ContextMenu.Item>
+		{/if}
+		{#if editableVisualTargetIds.length > 0}
+			<ContextMenu.Item onclick={() => run('color.auto', { itemIds: editableVisualTargetIds })}>
+				{m.video_editor_color_tool_auto_balance()}
+			</ContextMenu.Item>
+		{/if}
+		{#if canMatchSelectedClips}
+			<ContextMenu.Item
+				onclick={() =>
+					run('color.match', {
+						reference: editableVisualTargetIds[0]!,
+						itemIds: editableVisualTargetIds.slice(1)
+					})}
+			>
+				{m.video_editor_color_match_to_first()}
 			</ContextMenu.Item>
 		{/if}
 	{/snippet}

@@ -6,8 +6,10 @@
 import { BeatAnalyzer } from '../beat-detection/analyzer';
 import { mixChannelsSync } from '../channel-mix';
 import { LoudnessMeter } from '../loudness';
+import { AudioEventDetector, type DetectedAudioEvents } from './audio-events';
 import { BeepDetector, type Beep } from './beeps';
 import { beepIntervals, type IntervalRun } from './intervals';
+import { VoiceActivityDetector } from './voice-activity';
 
 export interface TimeRange {
 	start: number;
@@ -39,6 +41,8 @@ export interface SourceAudioAnalysis {
 	sounds: TimeRange[];
 	beeps: Beep[];
 	intervals: IntervalRun[];
+	events?: DetectedAudioEvents;
+	speechLikely?: boolean | null;
 }
 
 const TEMPO_SECONDS = 90;
@@ -101,6 +105,8 @@ export function quietRanges(
 export class SourceAudioAnalyzer {
 	private readonly meter: LoudnessMeter;
 	private readonly beeps: BeepDetector;
+	private readonly events: AudioEventDetector;
+	private readonly voice: VoiceActivityDetector;
 	private readonly factor: number;
 	private readonly tempoWindow: TimeRange;
 	private readonly tempoSamples: Float32Array;
@@ -112,8 +118,10 @@ export class SourceAudioAnalyzer {
 		private readonly range: TimeRange
 	) {
 		this.meter = new LoudnessMeter(sampleRate, channelCount, { truePeak: false });
-		this.factor = Math.max(1, Math.round(sampleRate / DETECTION_RATE));
+		this.factor = SourceAudioAnalyzer.blockMultiple(sampleRate);
 		this.beeps = new BeepDetector(sampleRate / this.factor);
+		this.events = new AudioEventDetector(sampleRate / this.factor);
+		this.voice = new VoiceActivityDetector(sampleRate / this.factor);
 		const middle = (range.start + range.end) / 2;
 		this.tempoWindow = {
 			start: Math.max(range.start, middle - TEMPO_SECONDS / 2),
@@ -125,14 +133,17 @@ export class SourceAudioAnalyzer {
 	}
 
 	/** Blocks passed to `push` have a length divisible by this, except the last. */
-	get blockMultiple(): number {
-		return this.factor;
+	static blockMultiple(sampleRate: number): number {
+		return Math.max(1, Math.round(sampleRate / DETECTION_RATE));
 	}
 
 	push(channels: Float32Array[]): void {
 		this.meter.push(channels);
 		const mono = mixChannelsSync(channels);
-		this.beeps.push(decimate(mono, this.factor));
+		const decimated = decimate(mono, this.factor);
+		this.beeps.push(decimated);
+		this.events.push(decimated);
+		this.voice.push(decimated);
 		const offset =
 			this.position - Math.round((this.tempoWindow.start - this.range.start) * this.sampleRate);
 		const from = Math.max(0, -offset);
@@ -179,7 +190,9 @@ export class SourceAudioAnalyzer {
 			quietBelowLufs,
 			...quietRanges(steps, quietBelowLufs, range),
 			beeps,
-			intervals: beepIntervals(beeps.map((beep) => beep.timeSeconds))
+			intervals: beepIntervals(beeps.map((beep) => beep.timeSeconds)),
+			events: this.events.finish(range.start, range.end, rhythm.confidence),
+			speechLikely: this.voice.finish().speechLikely
 		};
 	}
 }

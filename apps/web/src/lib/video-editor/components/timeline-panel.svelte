@@ -42,7 +42,6 @@
 		canCloseAllGapsOnTrack,
 		canCloseGapAtPosition,
 		closeAllGapsOnTrack,
-		closeGapAtPosition,
 		setCurrentFrame,
 		splitItemsAtFrame
 	} from '#lib/video-editor/timeline/actions/items.ts';
@@ -119,6 +118,7 @@
 		planSlideGesture,
 		planTrimGesture
 	} from '#lib/video-editor/timeline/edit-gesture.ts';
+	import { applyRateStretchFromBaseline } from '#lib/video-editor/timeline/actions/speed-change.ts';
 	import {
 		buildBaselineMap,
 		editPreviewStore
@@ -1046,12 +1046,7 @@
 		event.preventDefault();
 		event.stopPropagation();
 		selectTransition(transition.id);
-		const maxDuration = getMaxTransitionDuration(
-			outgoing,
-			incoming,
-			transition.alignment ?? 0.5,
-			timelineStore.fps
-		);
+		const maxDuration = getMaxTransitionDuration(outgoing, incoming);
 		transitionResize = {
 			id: transition.id,
 			handle,
@@ -1084,12 +1079,7 @@
 		const direction = event.key === 'ArrowRight' ? 1 : -1;
 		const handleDirection = handle === 'right' ? direction : -direction;
 		const step = event.shiftKey ? 10 : 1;
-		const maxDuration = getMaxTransitionDuration(
-			outgoing,
-			incoming,
-			current.alignment ?? 0.5,
-			timelineStore.fps
-		);
+		const maxDuration = getMaxTransitionDuration(outgoing, incoming);
 		const durationInFrames = Math.min(
 			maxDuration,
 			Math.max(2, current.durationInFrames + handleDirection * step)
@@ -2198,14 +2188,15 @@
 			);
 			if (!plan) return;
 			activeSnapTarget = plan.snapTarget;
-			previewUpdateItems([
-				{ id: drag.id, patch: plan.patch },
-				...(plan.linkedPatches ?? []),
-				...plan.moves.map((move) => ({
-					id: move.id,
-					patch: { from: move.from }
-				}))
-			]);
+			applyRateStretchFromBaseline({
+				baseline: drag.beforeSnapshot,
+				anchorId: drag.id,
+				handle: drag.stretchHandle,
+				anchorPatch: plan.patch,
+				linkedPatches: plan.linkedPatches,
+				moves: plan.moves,
+				ripple: !editorSettings.speedKeepOtherClipsInPlace
+			});
 			return;
 		}
 		if (drag.ripple) {
@@ -2391,6 +2382,7 @@
 		if (cancelled) {
 			if (
 				timelineStore.items !== completed.beforeSnapshot.items ||
+				timelineStore.markers !== completed.beforeSnapshot.markers ||
 				transitionsStore.list !== completed.beforeSnapshot.transitions
 			) {
 				restoreSnapshot(completed.beforeSnapshot);
@@ -2682,9 +2674,10 @@
 				...(plan.linkedPatches ?? [])
 			]);
 		} else if (isRateStretchKind(kind)) {
+			const handle = rateStretchHandle(kind);
 			const plan = planRateStretchGesture(
 				item,
-				rateStretchHandle(kind),
+				handle,
 				delta,
 				editItems,
 				fps,
@@ -2693,14 +2686,15 @@
 				before.transitions
 			);
 			if (plan) {
-				timelineStore._updateItems([
-					{ id: item.id, patch: plan.patch },
-					...(plan.linkedPatches ?? []),
-					...plan.moves.map((move) => ({
-						id: move.id,
-						patch: { from: move.from }
-					}))
-				]);
+				applyRateStretchFromBaseline({
+					baseline: before,
+					anchorId: item.id,
+					handle,
+					anchorPatch: plan.patch,
+					linkedPatches: plan.linkedPatches,
+					moves: plan.moves,
+					ripple: !editorSettings.speedKeepOtherClipsInPlace
+				});
 			}
 		} else if (event.altKey) {
 			const neighbor = findRollingNeighbor(item, kind);
@@ -2843,7 +2837,8 @@
 
 	function closeContextGap(): void {
 		if (timelineContextTarget?.kind !== 'space' || !timelineContextTarget.trackId) return;
-		if (closeGapAtPosition(timelineContextTarget.trackId, timelineContextTarget.frame)) onedit();
+		const { trackId, frame } = timelineContextTarget;
+		void editorCommands.invoke('gap.close', { trackId, frame });
 	}
 
 	function closeTrackGaps(trackId: string): void {
@@ -3428,9 +3423,9 @@
 						<span style={`color:${selectedMarker.color}`} class="inline-flex shrink-0">
 							<ProtectedIcon icon="editor-marker" class="size-3.5" />
 						</span>
-						<span class="shrink-0 font-medium text-[var(--video-editor-text)]"
-							>{markers.markerName(selectedMarker)}</span
-						>
+						<span class="shrink-0 font-medium text-[var(--video-editor-text)]">
+							{markers.markerName(selectedMarker)}
+						</span>
 						<label class="flex items-center gap-1 text-[var(--video-editor-muted)]">
 							{m.video_editor_marker_label()}
 							<Input
@@ -3613,14 +3608,12 @@
 								aria-live="polite"
 								data-media-placement-status
 							>
-								<span class="font-medium"
-									>{drops.mediaDropPreview?.label ??
-										mediaPlacement.request?.payload.label ??
-										''}</span
-								>
+								<span class="font-medium">
+									{drops.mediaDropPreview?.label ?? mediaPlacement.request?.payload.label ?? ''}
+								</span>
 								{#if mediaPlacement.request && drops.mediaDropPreview && !rejectedMove}
-									<span class="ms-1 tabular-nums"
-										>{m.video_editor_media_placement_position({
+									<span class="ms-1 tabular-nums">
+										{m.video_editor_media_placement_position({
 											track: drops.mediaDropPreview.newTrack
 												? m.video_editor_source_target_create()
 												: (trackBadgeById.get(drops.mediaDropPreview.trackId) ??
@@ -3629,8 +3622,8 @@
 												drops.mediaDropPreview.from,
 												timelineStore.fps
 											)
-										})}</span
-									>
+										})}
+									</span>
 								{/if}
 								<span class="ms-1 text-[var(--video-editor-overlay-muted)]">
 									{rejectedMove
@@ -3950,7 +3943,8 @@
 											</div>
 										{/if}
 									{/each}
-									{#if !track.isGroup}<div
+									{#if !track.isGroup}
+										<div
 											class="absolute inset-x-0 bottom-0 z-50 h-2 cursor-row-resize touch-none bg-transparent focus-visible:bg-[color-mix(in_oklch,var(--video-editor-accent)_25%,transparent)] focus-visible:outline-none [@media(pointer:coarse)]:hidden"
 											role="slider"
 											tabindex="-1"
@@ -3965,7 +3959,8 @@
 											onpointerdown={(event) => startTrackHeightResize(event, track.id)}
 											ondblclick={(event) => resetTrackHeight(event, track.id)}
 											onkeydown={(event) => resizeTrackHeightFromKeyboard(event, track.id)}
-										></div>{/if}
+										></div>
+									{/if}
 								</div>
 							{/each}
 
@@ -4042,7 +4037,9 @@
 						canLinkSelection={canLinkSelectedItems}
 						canUnlinkSelection={canUnlinkSelectedItems}
 						bentoAvailable={bentoEligibleIds.length >= 2 ||
-							timelineStore.itemById.get(bentoEligibleIds[0] ?? '')?.type === 'video'}
+							['video', 'image'].includes(
+								timelineStore.itemById.get(bentoEligibleIds[0] ?? '')?.type ?? ''
+							)}
 						{captionConsolidationTarget}
 						{clearableKeyframeCount}
 						{lockedAnimatedSelectionCount}
@@ -4056,7 +4053,8 @@
 					/>
 				{:else if contextMarker}
 					<ContextMenu.Item onclick={() => markers.selectMarker(contextMarker)}>
-						{markers.markerName(contextMarker)} · {m.video_editor_marker_frame_value({
+						{markers.markerName(contextMarker)} ·
+						{m.video_editor_marker_frame_value({
 							frame: contextMarker.frame
 						})}
 					</ContextMenu.Item>
@@ -4100,15 +4098,15 @@
 					{/if}
 					<ContextMenu.Item onclick={addContextMarkerFromMenu}>
 						{m.video_editor_add_marker()}
-						<ContextMenu.Shortcut
-							>{formatShortcutBinding(keyboardShortcuts.bindings.ADD_MARKER)}</ContextMenu.Shortcut
-						>
+						<ContextMenu.Shortcut>
+							{formatShortcutBinding(keyboardShortcuts.bindings.ADD_MARKER)}
+						</ContextMenu.Shortcut>
 					</ContextMenu.Item>
 					<ContextMenu.Item disabled={!itemClipboardStore.hasItems} onclick={pasteAtContextSpace}>
 						{m.common_paste()}
-						<ContextMenu.Shortcut
-							>{formatShortcutBinding(keyboardShortcuts.bindings.PASTE)}</ContextMenu.Shortcut
-						>
+						<ContextMenu.Shortcut>
+							{formatShortcutBinding(keyboardShortcuts.bindings.PASTE)}
+						</ContextMenu.Shortcut>
 					</ContextMenu.Item>
 					<ContextMenu.Item onclick={() => void editorCommands.invoke('clip.addController')}>
 						{m.video_editor_motion_add_controller()}

@@ -30,7 +30,9 @@
 	import InlineNotice from '#lib/components/inline-notice.svelte';
 	import PageLoading from '#lib/components/page-loading.svelte';
 	import EditorStart from '#lib/components/editor-start.svelte';
-	import EmptyState from '#lib/components/empty-state.svelte';
+	import EditorChatStart from '#lib/editor-agent/chat/editor-chat-start.svelte';
+	import { KeptChats } from '#lib/editor-agent/chat/kept.ts';
+	import type { StartSize } from '#lib/editor-agent/chat/start-size.ts';
 	import ImageEditorStartSections from '#lib/image-editor/components/image-editor-start-sections.svelte';
 	import ImageEditorDesignCard from '#lib/image-editor/components/image-editor-design-card.svelte';
 	import { imageEditorQueryAPI, type WebImageEditorQueryData } from '#lib/query/image-editor.ts';
@@ -120,7 +122,6 @@
 	let pageHeading = $state<HTMLHeadingElement | null>(null);
 	let recentHeading = $state<HTMLHeadingElement | null>(null);
 	let deleteReturnFocus = $state<HTMLElement | null>(null);
-	let formatsSection = $state<HTMLElement | null>(null);
 	const noDesigns = $derived(
 		Boolean(workspaceID) &&
 			!localLoading &&
@@ -222,13 +223,14 @@
 		await Promise.all([configQuery.refetch(), templatesQuery.refetch(), loadLocalDesigns()]);
 	}
 
-	async function startPreset(preset: ImageEditorPreset): Promise<void> {
+	async function startPreset(preset: ImageEditorPreset, request = ''): Promise<void> {
 		if (creating) return;
 		creating = preset.key;
 		error = '';
 		try {
 			void requestGuestImageEditorPersistence();
-			const targetWorkspace = storageMode === 'cloud' ? workspaceID : '';
+			// The Assistant works on designs in the Workspace.
+			const targetWorkspace = storageMode === 'cloud' || request ? workspaceID : '';
 			const defaultTitle = imageEditorPresetName(preset).trim() || m.image_editor_untitled_design();
 			const design = targetWorkspace
 				? await createImageEditorDesign(targetWorkspace, {
@@ -243,12 +245,31 @@
 				entry: 'preset',
 				preset: preset.key
 			});
+			if (request) new KeptChats(targetWorkspace).start('image', design.id, request);
 			await goto(resolveAppPath(`/image-editor/${design.id}`));
 		} catch (cause) {
 			error = imageEditorErrorMessage(cause) ?? m.image_editor_create_failed();
 		} finally {
 			creating = '';
 		}
+	}
+
+	function startDescribed(request: string, size: StartSize): void {
+		const preset = presets.find(
+			(entry) => entry.width_px === size.width && entry.height_px === size.height
+		);
+		void startPreset(preset ?? customPreset(size.width, size.height), request);
+	}
+
+	function customPreset(width: number, height: number): ImageEditorPreset {
+		return {
+			key: 'custom',
+			name: m.common_custom_size(),
+			width_px: width,
+			height_px: height,
+			default_format: 'png',
+			profiles: []
+		};
 	}
 
 	async function startCustom(customWidth: number, customHeight: number): Promise<void> {
@@ -262,14 +283,7 @@
 			error = m.image_editor_resize_limits();
 			return;
 		}
-		await startPreset({
-			key: 'custom',
-			name: m.common_custom_size(),
-			width_px: customWidth,
-			height_px: customHeight,
-			default_format: 'png',
-			profiles: []
-		});
+		await startPreset(customPreset(customWidth, customHeight));
 	}
 
 	async function startTemplate(template: ImageEditorTemplate): Promise<void> {
@@ -321,13 +335,6 @@
 		} finally {
 			creating = '';
 		}
-	}
-
-	function focusFormats(): void {
-		formatsSection?.scrollIntoView({ block: 'start' });
-		formatsSection?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({
-			preventScroll: true
-		});
 	}
 
 	function requestDelete(design: { id: string }, designWorkspaceID = ''): void {
@@ -385,7 +392,7 @@
 
 <div class="image-editor-theme min-h-dvh bg-background text-foreground">
 	{#snippet savedDesigns()}
-		{#if recentDesigns.length > 0 || workspaceID || localLoading || localLoadError}
+		{#if !noDesigns && (recentDesigns.length > 0 || workspaceID || localLoading || localLoadError)}
 			<section class="mt-10" aria-labelledby="recent-designs-heading">
 				<div class="mb-3 flex items-end justify-between gap-4">
 					<div>
@@ -421,6 +428,7 @@
 							height={design.height_px}
 							updatedAt={design.updated_at}
 							previewMediaID={design.cover_preview_media_id}
+							cloudDesign={{ workspaceID, id: design.id }}
 							deleteLabel={m.image_editor_public_delete_design({ title: design.title })}
 							ondelete={workspaceCtx.currentWorkspace?.can_edit
 								? () => requestDelete(design, workspaceID)
@@ -450,17 +458,6 @@
 							>{m.common_retry()}</Button
 						>
 					</div>{/if}
-				{#if noDesigns}
-					<div class="@container">
-						<EmptyState
-							themeIconRole="image"
-							headingLevel={3}
-							title={m.media_no_designs()}
-							actionLabel={enabled && presets.length > 0 ? m.common_choose_a_format() : undefined}
-							onAction={focusFormats}
-						/>
-					</div>
-				{/if}
 				{#if cloudDesignsQuery.hasNextPage || recentDesigns.length === localLimit}<Button
 						class="mt-4"
 						variant="outline"
@@ -528,6 +525,12 @@
 				onchange={() => void openImage()}
 			/>
 		{/snippet}
+		<EditorChatStart
+			{workspaceID}
+			kind="image"
+			busy={Boolean(creating) || !enabled}
+			onstart={startDescribed}
+		/>
 
 		{#if error}
 			<InlineNotice tone="error" message={error} class="mt-6 max-w-3xl" />
@@ -562,7 +565,6 @@
 				</InlineNotice>
 			{/if}
 			<ImageEditorStartSections
-				bind:formatsSection
 				recent={savedDesigns}
 				{presets}
 				{templates}

@@ -31,6 +31,15 @@ interface Raster {
 	frame: number;
 	revision: number;
 	change?: ItemRaster['change'];
+	contentBounds?: PixelRect;
+	/** Fast-path identity inputs to skip JSON.stringify when the same item renders unchanged. */
+	lastItem?: TimelineItem;
+	lastWidth?: number;
+	lastHeight?: number;
+	lastCue?: NonNullable<TimelineItem['cues']>[number];
+	lastWordIndex?: number;
+	lastFontKey?: string;
+	lastMoving?: boolean;
 }
 
 export interface ItemRaster extends StackLayerSource {
@@ -38,6 +47,8 @@ export interface ItemRaster extends StackLayerSource {
 	revision: number;
 	/** Set when only this part differs from an earlier revision. */
 	change?: { since: number; area: PixelRect };
+	/** Conservative painted bounds inside the raster when only a small part is non-empty. */
+	contentBounds?: PixelRect;
 }
 
 /** Owns borrowed sources until compositing finishes, including both transition branches. */
@@ -77,24 +88,39 @@ export class ItemRasterizer {
 				item.timer.style === 'numbers'
 					? timerValue(item.timer, frame - item.from, item.durationInFrames, this.fps).text
 					: frame;
+		const wordIndex = karaoke ? activeWordIndexAtFrame(cue?.words, cueFrame) : undefined;
+		const fontKey = item.type === 'shape' ? undefined : textRasterFontKey();
+		let raster = this.rasters.get(item.id);
+		const sameIdentity =
+			raster !== undefined &&
+			raster.revision > 0 &&
+			raster.lastItem === item &&
+			raster.lastWidth === width &&
+			raster.lastHeight === height &&
+			raster.lastCue === cue &&
+			raster.lastWordIndex === wordIndex &&
+			raster.lastFontKey === fontKey &&
+			raster.lastMoving === moving &&
+			raster.shown === shown;
 		// Animation has already resolved these properties. Effects and placement run
 		// after rasterization; exclude large LUTs and the inactive subtitle cue list.
-		const look = JSON.stringify([
-			{
-				...item,
-				effects: undefined,
-				keyframes: undefined,
-				cues: undefined,
-				transform: { aspectRatioLocked: item.transform?.aspectRatioLocked }
-			},
-			width,
-			height,
-			cue,
-			moving,
-			karaoke ? activeWordIndexAtFrame(cue?.words, cueFrame) : undefined,
-			item.type === 'shape' ? undefined : textRasterFontKey()
-		]);
-		let raster = this.rasters.get(item.id);
+		const look = sameIdentity
+			? raster!.look
+			: JSON.stringify([
+					{
+						...item,
+						effects: undefined,
+						keyframes: undefined,
+						cues: undefined,
+						transform: { aspectRatioLocked: item.transform?.aspectRatioLocked }
+					},
+					width,
+					height,
+					cue,
+					moving,
+					wordIndex,
+					fontKey
+				]);
 		if (!raster) {
 			raster = {
 				canvas: new OffscreenCanvas(width, height),
@@ -105,7 +131,8 @@ export class ItemRasterizer {
 			};
 			// The first request for a context settles where the canvas lives.
 			raster.canvas.getContext('2d', {
-				willReadFrequently: width * height <= this.width * this.height * MAX_MEMORY_SHARE
+				willReadFrequently:
+					item.type === 'subtitle' || width * height <= this.width * this.height * MAX_MEMORY_SHARE
 			});
 		}
 		if (this.rasters.has(item.id))
@@ -114,7 +141,7 @@ export class ItemRasterizer {
 		this.rasters.delete(item.id);
 		this.rasters.set(item.id, raster);
 		this.bytes += width * height * BYTES_PER_PIXEL;
-		if (raster.look !== look || raster.shown !== shown) {
+		if (!sameIdentity && (raster.look !== look || raster.shown !== shown)) {
 			const known = raster.look === look && raster.revision > 0;
 			if (raster.canvas.width !== width) raster.canvas.width = width;
 			if (raster.canvas.height !== height) raster.canvas.height = height;
@@ -132,19 +159,29 @@ export class ItemRasterizer {
 				context.rect(area.x, area.y, area.width, area.height);
 				context.clip();
 			} else context.reset();
+			let contentBounds: PixelRect | undefined;
 			if (item.type === 'shape') renderShapeItemRaster(context, item, width, height);
-			else if (cue && karaoke) renderSubtitleCueRaster(context, cue, item, width, height, cueFrame);
-			else if (cue) renderSubtitleRaster(context, cue.text, item, width, height);
+			else if (cue && karaoke)
+				contentBounds = renderSubtitleCueRaster(context, cue, item, width, height, cueFrame);
+			else if (cue) contentBounds = renderSubtitleRaster(context, cue.text, item, width, height);
 			else
 				renderTextItemRaster(context, item, width, height, { absoluteFrame: frame, fps: this.fps });
 			if (area) context.restore();
 			raster.look = look;
 			raster.shown = shown;
 			raster.frame = frame;
+			raster.contentBounds = contentBounds;
 			raster.revision = ++this.revisions;
 		}
-		const { canvas: source, revision, change } = raster;
-		return { source, width, height, revision, change };
+		raster.lastItem = item;
+		raster.lastWidth = width;
+		raster.lastHeight = height;
+		raster.lastCue = cue;
+		raster.lastWordIndex = wordIndex;
+		raster.lastFontKey = fontKey;
+		raster.lastMoving = moving;
+		const { canvas: source, revision, change, contentBounds } = raster;
+		return { source, width, height, revision, change, contentBounds };
 	}
 
 	/** Call after consuming the borrowed sources, never between transition participants. */

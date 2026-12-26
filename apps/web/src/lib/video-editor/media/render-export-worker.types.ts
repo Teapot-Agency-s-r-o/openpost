@@ -5,6 +5,7 @@ import type { AudioEncodeJob, EncodedAudioPart } from './export-audio';
 import type { RenderExportProgress } from './render-export';
 import type { ImageSequenceExportOptions } from './image-sequence-export';
 import type { SegmentWorkerEvent, VideoSegment, VideoSegmentSettings } from './render-segments';
+import type { HardwareCapabilities, HardwareProbeInput } from './hardware-export-probe';
 
 export type WorkerImageSequenceExportOptions = Omit<
 	ImageSequenceExportOptions,
@@ -56,13 +57,28 @@ export interface WorkerBatchAck {
 	batchId: number;
 }
 
+/** Pre-loads export modules, compiles the planar WASM kernel, and registers page fonts. */
+export interface WorkerWarmupRequest {
+	type: 'warmup';
+	fonts: TextFontFace[];
+}
+
+/** Runs the empirical hardware-encoder probe off the page's thread. */
+export interface WorkerProbeHardwareRequest {
+	type: 'probe-hardware';
+	requestId: string;
+	input: HardwareProbeInput;
+}
+
 export type RenderExportWorkerRequest =
 	| WorkerVideoSegmentsStart
 	| WorkerImageSequenceRenderStart
 	| WorkerAudioStart
 	| WorkerEncodeSegment
 	| WorkerRenderCancel
-	| WorkerBatchAck;
+	| WorkerBatchAck
+	| WorkerWarmupRequest
+	| WorkerProbeHardwareRequest;
 
 export interface WorkerSequenceBatchFrame {
 	index: number;
@@ -78,5 +94,6 @@ export type RenderExportWorkerResponse = { requestId: string } & (
 	| { type: 'audio-part'; batchId: number; part: EncodedAudioPart }
 	| { type: 'audio-complete' }
 	| { type: 'sequence-complete'; frameCount: number; totalBytes: number }
+	| { type: 'hardware-probe-result'; capabilities: HardwareCapabilities }
 	| { type: 'cancelled' }
 );

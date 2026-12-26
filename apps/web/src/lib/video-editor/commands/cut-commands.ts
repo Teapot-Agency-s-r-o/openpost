@@ -13,7 +13,11 @@ import { mediaPool } from '../media/pool.svelte';
 import { sequenceStore } from '../sequences/sequence-store.svelte';
 import { timelineStore } from '../timeline/stores/timeline-store.svelte';
 import { captureSnapshot } from '../timeline/commands/snapshot.svelte';
-import { canCloseGapAtPosition, closeGapAtPosition } from '../timeline/actions/items';
+import {
+	canCloseGapAtPosition,
+	closeGapAtPosition,
+	cutsForClosingGap
+} from '../timeline/actions/items';
 import { extractRange, setAudioStream, setClipsDisabled } from '../timeline/actions/cut-edits';
 import { applyKeyframeCuts, snapFrameToKeyframe } from '../timeline/actions/keyframe-cuts';
 import { insertSourceRanges } from '../timeline/actions/source-ranges';
@@ -33,6 +37,7 @@ import { resolvePreviewCaptureFrame } from '../preview/capture-frame';
 import { timelinePreviewScrub } from '../preview/timeline-preview-scrub';
 import type { Project, TimelineItem } from '../project/types';
 import { shortcutCommandLabels as labels } from './shortcut-labels';
+import { syncLockCutNotice } from './sync-lock-notice';
 import { commandFailure, defineEditorCommand } from './types';
 import { get } from 'svelte/store';
 
@@ -59,10 +64,23 @@ const extractInOutCommand = defineEditorCommand({
 	id: 'range.extract',
 	label: labels.EXTRACT_IN_OUT,
 	scope: 'timeline',
+	description:
+		'Cut and remove all unlocked clips between startFrame and endFrame (sequence frames; endFrame exclusive; default In/Out points) and ripple later clips left to close the gap. Clears In/Out and returns removed ids and frame.',
+	keywords: ['cut', 'ripple', 'remove range', 'in out', 'lift', 'delete section'],
 	shortcuts: ['EXTRACT_IN_OUT'],
 	args: z.object({
-		startFrame: z.number().int().nonnegative().optional(),
-		endFrame: z.number().int().positive().optional()
+		startFrame: z
+			.number()
+			.int()
+			.nonnegative()
+			.optional()
+			.describe('Inclusive start in sequence frames; defaults to In point'),
+		endFrame: z
+			.number()
+			.int()
+			.positive()
+			.optional()
+			.describe('Exclusive end in sequence frames; defaults to Out point')
 	}),
 	enabled: (_ctx, args) =>
 		(args.startFrame ?? timelineStore.inPoint) !== null &&
@@ -100,10 +118,18 @@ const extractInOutCommand = defineEditorCommand({
 
 const toggleDisabledCommand = defineEditorCommand({
 	id: 'clip.toggleDisabled',
+	agent: false,
+	agentReplacement: 'clip.setEnabled',
 	label: labels.TOGGLE_CLIP_ENABLED,
 	scope: 'timeline',
+	description:
+		"Enable or disable itemIds and their linked companions (omitting disabled flips the first clip's state). Disabled clips keep their timeline slot without playing or exporting; use clip.setEnabled to skip linked companions.",
+	keywords: ['mute', 'hide', 'disable', 'bypass', 'skip', 'deactivate'],
 	shortcuts: ['TOGGLE_CLIP_ENABLED'],
-	args: z.object({ itemIds: ids.optional(), disabled: z.boolean().optional() }),
+	args: z.object({
+		itemIds: ids.optional().describe('Clip ids to toggle (expands to linked companions)'),
+		disabled: z.boolean().optional().describe('true to disable, false to enable; omit to flip')
+	}),
 	enabled: (_ctx, args) =>
 		(args.itemIds ?? editorSelection.ids).length > 0 || m.video_editor_command_reason_select_clip(),
 	run: (_ctx, args) => {
@@ -149,9 +175,19 @@ async function plannedKeyframeCuts(): Promise<KeyframeCut[]> {
 
 const snapCutsCommand = defineEditorCommand({
 	id: 'cuts.snapToKeyframes',
+	palette: false,
 	label: m.video_editor_snap_cuts_command,
 	scope: 'timeline',
-	args: z.object({ cuts: z.array(keyframeCut).max(500).optional() }),
+	description:
+		'Snap clip cut edges to nearby source keyframes for instant packet-copy export. Omit cuts to auto-plan all needed snaps from the active sequence; later clips do not move.',
+	keywords: ['instant export', 'lossless', 'packet copy', 'align cuts', 'fix export'],
+	args: z.object({
+		cuts: z
+			.array(keyframeCut)
+			.max(500)
+			.optional()
+			.describe('Explicit keyframe cut adjustments from export_preflight; omit to auto-plan')
+	}),
 	run: async (_ctx, args) => {
 		const cuts =
 			args.cuts?.map((cut) => ({
@@ -203,9 +239,16 @@ const closeGapCommand = defineEditorCommand({
 	id: 'gap.close',
 	label: m.video_editor_close_gap,
 	scope: 'timeline',
+	description:
+		'Close an empty gap at sequence frame on trackId (default lowest visible video track with a gap there) by rippling later clips left. Titles and pictures over the gap stay; clips and sounds on sync-locked tracks lose that time. Returns trackId and syncLockCuts.',
+	keywords: ['ripple', 'remove space', 'empty space', 'blank', 'shift left'],
 	args: z.object({
-		frame: z.number().int().nonnegative(),
-		trackId: z.string().min(1).optional()
+		frame: z.number().int().nonnegative().describe('Sequence frame inside the gap'),
+		trackId: z
+			.string()
+			.min(1)
+			.optional()
+			.describe('Track containing the gap; omit for lowest visible video track')
 	}),
 	enabled: (_ctx, args) =>
 		(args.trackId
@@ -213,11 +256,19 @@ const closeGapCommand = defineEditorCommand({
 			: gapTrackAt(args.frame) !== undefined) || m.video_editor_close_gap_unavailable(),
 	run: (_ctx, args) => {
 		const trackId = args.trackId ?? gapTrackAt(args.frame);
+		const syncLockCuts = trackId ? cutsForClosingGap(trackId, args.frame) : [];
 		if (!trackId || !closeGapAtPosition(trackId, args.frame))
 			return commandFailure('no-gap', m.video_editor_close_gap_unavailable(), {
 				tone: 'info'
 			});
-		return { ok: true, changed: true, trackId };
+		const notice = syncLockCutNotice(syncLockCuts);
+		return {
+			ok: true,
+			changed: true,
+			trackId,
+			syncLockCuts,
+			...(notice && { notice, tone: 'info' as const, undoable: true })
+		};
 	}
 });
 
@@ -266,10 +317,21 @@ const importCutListCommand = defineEditorCommand({
 	exclusive: true,
 	label: m.video_editor_cut_list_import,
 	scope: 'timeline',
+	description:
+		'Import source time ranges from cut-list text (csv-timecode, csv-seconds, tsv, edl or srt; default csv-timecode) for mediaId (defaults to first video clip/media) and place them on the timeline. Returns itemIds; text is required for agents.',
+	keywords: ['csv', 'edl', 'markers', 'subclips', 'ranges', 'bulk cut'],
 	args: z.object({
-		text: z.string().max(1_000_000).optional(),
-		format: z.enum(CUT_LIST_FORMATS).optional(),
-		mediaId: z.string().min(1).optional()
+		text: z
+			.string()
+			.max(1_000_000)
+			.optional()
+			.describe('Cut-list text content (required for agents)'),
+		format: z.enum(CUT_LIST_FORMATS).optional().describe('Cut-list format; default csv-timecode'),
+		mediaId: z
+			.string()
+			.min(1)
+			.optional()
+			.describe('Project media id; defaults to first video in use')
 	}),
 	enabled: () => cutListMediaId() !== undefined || m.video_editor_cut_list_no_media(),
 	run: async (ctx, args) => {
@@ -414,10 +476,18 @@ const sourceTrackCommand = defineEditorCommand({
 	id: 'clip.sourceTrack',
 	label: m.video_editor_source_track,
 	scope: 'timeline',
+	description:
+		'Select which embedded audio stream index (0-based, or null for the primary stream) plays for itemIds from multi-track source files. Later clips do not move.',
+	keywords: ['audio track', 'stream', 'channel', 'microphone', 'obs', 'multi track'],
 	args: z.object({
 		itemIds: ids.min(1),
-		/** Index among the file's audio streams; null plays the primary stream. */
-		audioStreamIndex: z.number().int().nonnegative().max(64).nullable()
+		audioStreamIndex: z
+			.number()
+			.int()
+			.nonnegative()
+			.max(64)
+			.nullable()
+			.describe('0-based audio stream index in the source file, or null for primary stream')
 	}),
 	run: (_ctx, args) => {
 		const items = args.itemIds.map((id) => timelineStore.itemById.get(id));

@@ -15,7 +15,7 @@
 	import { writeClipboardText } from '#lib/clipboard.ts';
 	import { ThemeIcon } from '@openpost/ui/themes/icons/index';
 	import { timelineStore } from '../../timeline/stores/timeline-store.svelte';
-	import { addTextItemAtFrame, setCurrentFrame } from '../../timeline/actions/items';
+	import { addTitleAtFrame, setCurrentFrame } from '../../timeline/actions/items';
 	import { editorCommands } from '../../commands/registry';
 	import { defineEditorCommand } from '../../commands/types';
 	import { shortcutCommandLabels } from '../../commands/shortcut-labels';
@@ -42,6 +42,7 @@
 	import {
 		formatSpeechSeconds,
 		formatSpeechTime,
+		startsParagraph,
 		wordsDurationSeconds
 	} from '../../transcript/speech-workflow.svelte';
 
@@ -212,8 +213,7 @@
 			const group = groups.at(-1);
 			if (
 				!previous ||
-				previous.mediaId !== word.mediaId ||
-				word.timelineStartFrame - previous.timelineEndFrame >= fps ||
+				startsParagraph(previous, word, fps) ||
 				(group && group.length >= 40 && /[.!?]$/.test(previous.text)) ||
 				// Unpunctuated speech still breaks into paragraphs so long
 				// transcripts can render only the paragraphs near the view.
@@ -406,6 +406,17 @@
 		const doublePress =
 			lastPress?.index === index && event.timeStamp - lastPress.time < DOUBLE_PRESS_MS;
 		lastPress = { index, time: event.timeStamp };
+		// Dragging a finger over several lines scrolls them. Tapping another word reaches it too.
+		if (event.pointerType === 'touch' && selecting && !doublePress) {
+			gestures?.start({
+				pointerId: event.pointerId,
+				target: panel,
+				onMove: () => {},
+				onCommit: () => selectWord(index, true),
+				onCancel: () => {}
+			});
+			return;
+		}
 		selectWord(index, event.shiftKey);
 		if (doublePress) selecting = true;
 		// Focus the pressed word, the script's one tab stop, so arrows continue from it.
@@ -532,7 +543,7 @@
 		if (!canAddText) return;
 		const text = selected.map((word) => word.text).join(' ');
 		const frame = Math.min(...selected.map((word) => word.timelineStartFrame));
-		const id = addTextItemAtFrame(text, frame);
+		const id = addTitleAtFrame(text, frame);
 		ontextinserted?.(id);
 		setCurrentFrame(frame);
 		onedit();

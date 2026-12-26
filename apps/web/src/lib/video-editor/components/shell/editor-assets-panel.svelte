@@ -33,12 +33,6 @@
 	import EmptyState from '#lib/components/empty-state.svelte';
 	import { stockAvailability } from '#lib/video-editor/media/stock-availability.svelte.ts';
 
-	let {
-		agentSessionId
-	}: {
-		agentSessionId: string | null;
-	} = $props();
-
 	type RailOption<T extends string> = { value: T; label: string } & (
 		| { iconKind: 'protected'; icon: ProtectedIconRole }
 		| { iconKind: 'theme'; icon: ThemeIconRole }
@@ -88,14 +82,9 @@
 			icon: 'editor-shapes'
 		}
 	]);
-	// The Assistant opens from the header, as in the Image Editor.
-	const allOptions = $derived(railOptions);
 	const activeGroup = $derived(leftGroupForPanel(layout.leftPanel));
 	const heading = $derived(
-		activeGroup === 'ai'
-			? m.video_editor_agent_assistant()
-			: (railOptions.find((option) => option.value === activeGroup)?.label ??
-					m.video_editor_assets())
+		railOptions.find((option) => option.value === activeGroup)?.label ?? m.video_editor_assets()
 	);
 	const groupTabs = $derived.by((): GroupTab[] => {
 		switch (activeGroup) {
@@ -147,7 +136,7 @@
 		value: LeftRailGroup,
 		orientation: 'horizontal' | 'vertical'
 	): void {
-		const options = allOptions;
+		const options = railOptions;
 		const currentIndex = options.findIndex((option) => option.value === value);
 		const forward = orientation === 'vertical' ? 'ArrowDown' : 'ArrowRight';
 		const backward = orientation === 'vertical' ? 'ArrowUp' : 'ArrowLeft';
@@ -195,7 +184,7 @@
 	class="relative h-auto min-h-0 w-full min-w-0 flex-1 flex-col border-b border-[var(--video-editor-border)] bg-[var(--video-editor-panel)] lg:col-start-1 lg:row-start-1 {layout.leftFullColumn
 		? 'lg:row-span-2'
 		: 'lg:row-span-1'} lg:flex lg:h-auto lg:min-h-0 {layout.leftSidebarRail
-		? 'lg:w-11 lg:overflow-hidden'
+		? `${layout.railLabels ? 'lg:w-14' : 'lg:w-11'} lg:overflow-hidden`
 		: 'lg:w-auto'} lg:border-e lg:border-b-0 {layout.mobileEditPane === 'assets'
 		? 'flex'
 		: 'hidden'}"
@@ -204,7 +193,9 @@
 >
 	<div class="flex min-h-0 flex-1">
 		<nav
-			class="hidden w-11 shrink-0 flex-col border-e border-[var(--video-editor-border)] bg-[var(--video-editor-canvas)] lg:flex"
+			class="hidden {layout.railLabels
+				? 'w-14'
+				: 'w-11'} shrink-0 flex-col border-e border-[var(--video-editor-border)] bg-[var(--video-editor-canvas)] lg:flex"
 			aria-label={m.video_editor_assets()}
 		>
 			<div
@@ -215,14 +206,16 @@
 			>
 				<div class="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-2">
 					{#each railOptions as option (option.value)}
-						<Tooltip.Root>
+						<Tooltip.Root disabled={layout.railLabels}>
 							<Tooltip.Trigger>
 								{#snippet child({ props })}
 									<Button
 										{...props}
 										variant={activeGroup === option.value ? 'secondary' : 'ghost'}
 										size="icon-sm"
-										class="shrink-0 text-[var(--video-editor-muted)] data-[active=true]:text-[var(--video-editor-focus)]"
+										class="shrink-0 text-[var(--video-editor-muted)] data-[active=true]:text-[var(--video-editor-focus)] {layout.railLabels
+											? 'h-11! w-13! flex-col gap-0.5 px-0 text-[10px] leading-3 font-normal'
+											: ''}"
 										data-active={activeGroup === option.value}
 										data-left-panel-tab={option.value}
 										data-tab-orientation="vertical"
@@ -235,6 +228,9 @@
 										onkeydown={(event) => moveFocus(event, option.value, 'vertical')}
 									>
 										{@render railIcon(option)}
+										{#if layout.railLabels}
+											<span class="max-w-full truncate px-0.5">{option.label}</span>
+										{/if}
 									</Button>
 								{/snippet}
 							</Tooltip.Trigger>
@@ -320,7 +316,7 @@
 				aria-orientation="horizontal"
 				role="tablist"
 			>
-				{#each allOptions as option (option.value)}
+				{#each railOptions as option (option.value)}
 					<button
 						type="button"
 						class:active={activeGroup === option.value}
@@ -331,7 +327,7 @@
 						tabindex={activeGroup === option.value ? 0 : -1}
 						aria-controls="video-editor-left-tool-panel"
 						aria-selected={activeGroup === option.value}
-						onclick={() => layout.activateLeftOption(option.value)}
+						onclick={() => layout.toggleLeftGroup(option.value)}
 						onkeydown={(event) => moveFocus(event, option.value, 'horizontal')}
 					>
 						{@render railIcon(option, 'size-3.5')}
@@ -397,19 +393,6 @@
 						</LazyPanel>
 					</div>
 				{/if}
-				{#if layout.assistantPanelMounted}
-					<div
-						class="contents"
-						hidden={layout.leftPanel !== 'ai'}
-						inert={layout.leftPanel !== 'ai'}
-					>
-						<LazyPanel load={() => import('../editor-assistant-panel.svelte')}>
-							{#snippet children({ default: EditorAssistantPanel })}
-								<EditorAssistantPanel {projectId} sessionId={agentSessionId} />
-							{/snippet}
-						</LazyPanel>
-					</div>
-				{/if}
 				{#if layout.leftPanel === 'media' && layout.mediaPanelView === 'project'}
 					{#if shell.imports.sourceImportBusy}
 						<p role="status" class="mx-2 mt-2 shrink-0 text-xs text-[var(--video-editor-muted)]">
@@ -447,6 +430,7 @@
 						onextractsubtitles={(media) => shell.dialogs.openEmbeddedSubtitles(media)}
 						onfindclips={(media) => shell.dialogs.openFindClips(media)}
 						onimport={() => shell.run('media.import')}
+						onimportfolder={() => shell.run('media.importFolderPicker')}
 						onrecord={() => shell.run('media.record')}
 						importProjectAsset={importAsset}
 					/>
@@ -467,7 +451,7 @@
 								{importAsset}
 								selectedTextItemId={selectedTextId}
 								onapplied={scheduleAutosave}
-								oninserted={shell.selectInserted}
+								oninserted={shell.onTextInserted}
 							/>
 						{/snippet}
 					</LazyPanel>

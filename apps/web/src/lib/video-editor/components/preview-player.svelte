@@ -46,6 +46,7 @@
 		TimelineItem,
 		TimelineItemCornerPin
 	} from '#lib/video-editor/project/types.ts';
+	import { definitionStatus } from '#lib/video-editor/definitions/status.svelte.ts';
 	import { editorSession } from '#lib/video-editor/editor.svelte.ts';
 	import { editorSettings } from '#lib/video-editor/settings/editor-settings.svelte.ts';
 	import type { EditorShortcutId } from '@openpost/editor-shared/settings';
@@ -63,11 +64,14 @@
 	import { releasePooledVideosForUrl } from '#lib/video-editor/preview/video-pool.ts';
 	import { isTrackEffectivelyLocked } from '#lib/video-editor/timeline/utils/track-groups.ts';
 	import TargetOverlay from './demo/target-overlay.svelte';
-	import ActivityReviewSheet from './demo/activity-review-sheet.svelte';
 	import { demoSession } from '../demo/session.svelte.ts';
 	import { demoFrame } from '../demo/demo-frame.ts';
+	import MotionBoxOverlay from './motion/motion-box-overlay.svelte';
+	import { motionSession } from '../motion/motion-session.svelte.ts';
+	import { evaluateMotionFrame, hasMotionProcessing } from '../motion/frame-state.ts';
 	import type { MediaMetadata } from '@openpost/editor-shared/media';
 	import { mediaPool } from '#lib/video-editor/media/pool.svelte.ts';
+	import { camerasView } from '#lib/video-editor/multicam/cameras-view.svelte.ts';
 	import {
 		getMediaObjectUrl,
 		releaseStaleMediaObjectUrl,
@@ -237,6 +241,8 @@
 		ReturnType<typeof transitionBlendsAtFrame> extends Map<string, infer V> ? V : never
 	> = new Map();
 	const EMPTY_EFFECTS: import('#lib/video-editor/effects/types.ts').ItemEffect[] = [];
+	const EMPTY_MIX_PLAN: ReturnType<typeof planNestedMixdown> = [];
+	const EMPTY_DUCK_WINDOWS: ReturnType<typeof collectMixEntryDuckWindows> = [];
 	const previewRenderScale = $derived(
 		previewPlaybackSettings.previewQuality === 'auto' ? adaptivePreviewQuality.scale : 1
 	);
@@ -390,26 +396,63 @@
 		scheduleCheck(PAUSED_LOOKAHEAD_SETTLE_MS);
 	});
 	// Keep the nearest upcoming cuts decoded before they become visible.
+	// Cache the lookahead boundary span so consecutive playback frames stay O(1).
 	let previousMountedItems: TimelineItem[] = [];
+	let mountedCacheKey: {
+		windows: typeof orderedVideoWindows;
+		active: typeof activeItems;
+		forward: boolean;
+		lookahead: number;
+		validFrom: number;
+		validUntil: number;
+	} | null = null;
 	const mountedItems = $derived.by(() => {
 		if (!isPlaying && !pausedLookaheadReady) {
+			mountedCacheKey = null;
 			previousMountedItems = sameItems(previousMountedItems, activeItems);
 			return previousMountedItems;
 		}
 		const frame = displayFrame;
 		const lookahead = Math.round(editorSession.fps * PREPARED_VIDEO_LOOKAHEAD_SECONDS);
 		const forward = shuttleRate >= 0;
+		const windows = orderedVideoWindows;
+		if (
+			mountedCacheKey &&
+			mountedCacheKey.windows === windows &&
+			mountedCacheKey.active === activeItems &&
+			mountedCacheKey.forward === forward &&
+			mountedCacheKey.lookahead === lookahead &&
+			frame >= mountedCacheKey.validFrom &&
+			frame < mountedCacheKey.validUntil
+		) {
+			return previousMountedItems;
+		}
 		const mountedIds = new Set(activeItemIds);
 		const upcoming: Array<{ item: TimelineItem; distance: number }> = [];
-		for (const candidate of orderedVideoWindows) {
+		let validFrom = Number.NEGATIVE_INFINITY;
+		let validUntil = Number.POSITIVE_INFINITY;
+		for (const candidate of windows) {
 			if (activeItemIds.has(candidate.item.id)) continue;
-			const distance = forward ? candidate.entryFrame - frame : frame - (candidate.exitFrame - 1);
-			if (distance >= 0 && distance <= lookahead) {
-				upcoming.push({ item: candidate.item, distance });
+			// A candidate enters/leaves the lookahead window when `distance` crosses 0 or `lookahead`.
+			const edge = forward ? candidate.entryFrame : candidate.exitFrame - 1;
+			const winStart = forward ? edge - lookahead : edge;
+			const winEnd = forward ? edge + 1 : edge + lookahead + 1;
+			if (frame < winStart) {
+				if (winStart < validUntil) validUntil = winStart;
+				continue;
 			}
+			if (frame >= winEnd) {
+				if (winEnd > validFrom) validFrom = winEnd;
+				continue;
+			}
+			if (winStart > validFrom) validFrom = winStart;
+			if (winEnd < validUntil) validUntil = winEnd;
+			const distance = forward ? edge - frame : frame - edge;
+			upcoming.push({ item: candidate.item, distance });
 		}
 		if (upcoming.length === 0) {
 			previousMountedItems = sameItems(previousMountedItems, activeItems);
+			mountedCacheKey = { windows, active: activeItems, forward, lookahead, validFrom, validUntil };
 			return previousMountedItems;
 		}
 		upcoming.sort((left, right) => left.distance - right.distance);
@@ -419,6 +462,7 @@
 			if (mountedIds.has(item.id)) next.push(item);
 		}
 		previousMountedItems = sameItems(previousMountedItems, next);
+		mountedCacheKey = { windows, active: activeItems, forward, lookahead, validFrom, validUntil };
 		return previousMountedItems;
 	});
 	const preparedAudioIntervals = $derived<FrameIntervalEntry<TimelineItem>[]>(
@@ -434,16 +478,33 @@
 	);
 	const activeAudioCache = new FrameWindowCache<TimelineItem>();
 	const activeAudioItems = $derived(activeAudioCache.query(preparedAudioIntervals, playhead.frame));
+	// Only plan the full nested audio mixdown when the timeline actually uses
+	// ducking or nested compositions; otherwise every edit skips O(N) audio planning.
+	const needsPreviewMixPlan = $derived.by(() => {
+		const items = timelineStore.items;
+		const hasCompositions = sequenceStore.compositions.length > 0;
+		for (let i = 0; i < items.length; i += 1) {
+			const item = items[i]!;
+			if (item.disabled) continue;
+			if (item.audioDucking && item.audioDucking.duckOthersDb < 0) return true;
+			if (hasCompositions && item.compositionId !== undefined) return true;
+		}
+		return false;
+	});
 	const previewMixPlan = $derived(
-		planNestedMixdown(
-			timelineStore.items,
-			timelineStore.tracks,
-			editorSession.fps,
-			transitionsStore.list,
-			sequenceStore.compositions
-		)
+		needsPreviewMixPlan
+			? planNestedMixdown(
+					timelineStore.items,
+					timelineStore.tracks,
+					editorSession.fps,
+					transitionsStore.list,
+					sequenceStore.compositions
+				)
+			: EMPTY_MIX_PLAN
 	);
-	const previewDuckWindows = $derived(collectMixEntryDuckWindows(previewMixPlan));
+	const previewDuckWindows = $derived(
+		previewMixPlan.length === 0 ? EMPTY_DUCK_WINDOWS : collectMixEntryDuckWindows(previewMixPlan)
+	);
 	const nestedMixIntervals = $derived<FrameIntervalEntry<(typeof previewMixPlan)[number]>[]>(
 		previewMixPlan
 			.filter(
@@ -482,7 +543,7 @@
 		adjustmentLayers.some(({ layer }) => layer.sequenceColorGrade === true)
 	);
 	const needsStackedComposition = $derived(
-		!!demoSession.preview ||
+		motionSession.stabilizePreview !== null ||
 			activeTransitions.size > 0 ||
 			hasSequenceColorGrade ||
 			colorPreviewStore.comparisonMode !== 'after' ||
@@ -492,6 +553,7 @@
 			activeItems.some((item) => {
 				if (
 					item.demo ||
+					hasMotionProcessing(item) ||
 					item.clipShadow ||
 					item.callout ||
 					item.type === 'background' ||
@@ -530,6 +592,15 @@
 		const item = timelineStore.itemById.get(id);
 		return item && resolvePreviewItemAt(item, displayFrame, motionContext);
 	});
+	const motionOverlayItem = $derived.by(() => {
+		const id =
+			motionSession.boxMode?.itemId ??
+			motionSession.stabilizePreview?.itemId ??
+			(motionSession.showCropGuide ? selectedItemId : null);
+		if (!id) return undefined;
+		const item = timelineStore.itemById.get(id);
+		return item && resolvePreviewItemAt(item, displayFrame, motionContext);
+	});
 	const selectedResolvedItems = $derived(
 		selectedItems.map((item) => resolvePreviewItemAt(item, displayFrame, motionContext))
 	);
@@ -559,8 +630,12 @@
 			spatialEffectEditorStore.editingItemId === selectedItem?.id
 	);
 	const timelineMediaIds = $derived(
-		new Set(timelineStore.items.flatMap((item) => (item.mediaId ? [item.mediaId] : [])))
+		new Set([
+			...timelineStore.items.flatMap((item) => (item.mediaId ? [item.mediaId] : [])),
+			...camerasView.mediaIds
+		])
 	);
+	$effect(() => camerasView.publishUrls(urls, proxyUrls));
 	const diagnosticSnapshot = $derived(previewDiagnostics.snapshot);
 	const diagnosticClip = $derived(selectedItem?.type === 'video' ? selectedItem : undefined);
 
@@ -932,14 +1007,7 @@
 				inputs.width / canvasWidth,
 				inputs.height / canvasHeight
 			);
-			const preview = demoSession.preview;
-			if (preview?.itemId === item.id)
-				resolved.demo = {
-					...(resolved.demo?.role === 'screen' ? resolved.demo : undefined),
-					role: 'screen',
-					focus: [preview.focus]
-				};
-			return demoFrame(resolved, {
+			const withDemo = demoFrame(resolved, {
 				width: inputs.width,
 				height: inputs.height,
 				frame,
@@ -953,6 +1021,11 @@
 						inputs.height / canvasHeight
 					)
 			});
+			const stabPreview =
+				motionSession.stabilizePreview?.itemId === item.id
+					? motionSession.stabilizePreview
+					: undefined;
+			return evaluateMotionFrame(withDemo, frame, timelineStore.fps, stabPreview);
 		};
 		const activeMasks = inputs.items
 			.filter((item) => item.type === 'shape' && item.isMask === true)
@@ -1115,7 +1188,8 @@
 		const canvas = compareCanvas;
 		if (!canvas || colorPreviewStore.comparisonMode !== 'split') return;
 		const stack = new CanvasStackCompositor(canvas, true, {
-			referenceSize: { width: canvasWidth, height: canvasHeight }
+			referenceSize: { width: canvasWidth, height: canvasHeight },
+			fps: editorSession.fps
 		});
 		compareCompositor = stack;
 		scheduleStackFrame();
@@ -1142,7 +1216,8 @@
 		}
 		stackCompositor?.dispose();
 		const stack = new CanvasStackCompositor(canvas, true, {
-			referenceSize: { width: canvasWidth, height: canvasHeight }
+			referenceSize: { width: canvasWidth, height: canvasHeight },
+			fps: editorSession.fps
 		});
 		stackCompositor = stack;
 		stackCompositorCanvas = canvas;
@@ -1688,15 +1763,14 @@
 		void draftTransform;
 		void groupDraftTransforms;
 		void draftCrop;
-		void demoSession.preview;
+		void motionSession.stabilizePreview;
 		void timelineStore.pointerTracks;
 		void draftCornerPin;
 		void colorPreviewStore.effectDraft;
+		void definitionStatus.revision;
 		if (needsStackedComposition) scheduleStackFrame();
 	});
 </script>
-
-{#if demoSession.review}<ActivityReviewSheet />{/if}
 
 <div
 	class="editor-protected-surface fullscreen:p-6 [container-type:size] flex min-h-0 flex-1 overflow-auto bg-[var(--canvas-pasteboard)] p-2 sm:p-2 xl:p-3"
@@ -1728,6 +1802,14 @@
 					{#if demoTarget}
 						<TargetOverlay
 							item={demoTarget}
+							width={canvasWidth}
+							height={canvasHeight}
+							frame={displayFrame}
+						/>
+					{/if}
+					{#if motionOverlayItem}
+						<MotionBoxOverlay
+							item={motionOverlayItem}
 							width={canvasWidth}
 							height={canvasHeight}
 							frame={displayFrame}

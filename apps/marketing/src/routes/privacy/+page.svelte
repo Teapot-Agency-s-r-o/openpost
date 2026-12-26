@@ -98,7 +98,7 @@
 		<p>
 			The hosted OpenPost service at <a href="https://app.openpo.st">app.openpo.st</a>
 			is operated by Rodrigo Dias in Porto, Portugal. For privacy requests, email
-			<a href="mailto:openpost@rgo.pt">openpost@rgo.pt</a>. OpenPost is the data controller for
+			<a href="mailto:rodrigo@openpo.st">rodrigo@openpo.st</a>. OpenPost is the data controller for
 			account and service data described in this policy.
 		</p>
 		<p>
@@ -363,7 +363,7 @@
 			<a href="https://security.google.com/settings/security/permissions"
 				>Google security settings page</a
 			>. To request deletion of stored YouTube data without deleting your OpenPost account, or to
-			ask a privacy question, contact <a href="mailto:openpost@rgo.pt">openpost@rgo.pt</a> and identify
+			ask a privacy question, contact <a href="mailto:rodrigo@openpo.st">rodrigo@openpo.st</a> and identify
 			the connected channel and workspace. You can also request account deletion from account settings.
 		</p>
 		<p>
@@ -467,10 +467,20 @@
 			optional browser analytics fully off. Do Not Track and Global Privacy Control force that full
 			browser opt-out. The signed-in app and backend use opaque OpenPost identifiers for separately
 			disclosed service telemetry; the browser choice does not disable authoritative backend
-			outcomes. Autocapture, session replay, heatmaps, surveys, console capture, network timing and
-			bodies, advertising profiles, and cross-site tracking are disabled. The privacy-enhanced
-			YouTube player is loaded only when you open the product demo; YouTube may then process device
-			and playback data.
+			outcomes. Autocapture, heatmaps, surveys, console capture, network timing and bodies,
+			advertising profiles, and cross-site tracking are disabled. The privacy-enhanced YouTube
+			player is loaded only when you open the product demo; YouTube may then process device and
+			playback data.
+		</p>
+		<p>
+			If you accept analytics cookies, OpenPost also records how you use the Hosted service's
+			sign-up and checkout pages: what the page shows, where you move, click, and scroll. This helps
+			us find out why people get stuck or leave. Before a recording leaves your browser, everything
+			you type, email addresses, names, pictures, and any text that is not OpenPost's own are
+			hidden. Paddle's payment form is never recorded. No other page is recorded. PostHog keeps
+			recordings for 30 days. If you accepted before the cookie notice mentioned recordings, nothing
+			is recorded unless you accept again. You can decline at any time under Cookie preferences on
+			this site or Usage data sharing in the app's settings.
 		</p>
 		<p>
 			The native app sends screen visits, selected actions, device and app version facts, and
@@ -556,7 +566,7 @@
 		<p>
 			Depending on where you live, you may have rights to access, correct, export, delete, restrict,
 			or object to processing, and to withdraw consent. Use account settings for export and deletion
-			or email <a href="mailto:openpost@rgo.pt">openpost@rgo.pt</a>. We may need to verify your
+			or email <a href="mailto:rodrigo@openpo.st">rodrigo@openpo.st</a>. We may need to verify your
 			identity before completing a request.
 		</p>
 		<p>
@@ -585,7 +595,7 @@
 			be announced in the service or by email when appropriate, and the policy version and effective
 			date will change. Corrections to spelling, formatting, or links that do not change meaning
 			keep the same version. Questions and requests can be sent to
-			<a href="mailto:openpost@rgo.pt">openpost@rgo.pt</a>.
+			<a href="mailto:rodrigo@openpo.st">rodrigo@openpo.st</a>.
 		</p>
 		<p>
 			{legalChangeHistory.scope} This history was reviewed on {formatLegalDate(

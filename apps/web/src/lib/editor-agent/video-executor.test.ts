@@ -16,6 +16,7 @@ import { editorCommands } from '#lib/video-editor/commands/registry.ts';
 import { defineEditorCommand } from '#lib/video-editor/commands/types.ts';
 import { addMarker } from '#lib/video-editor/timeline/actions/items.ts';
 import { keyframeCommands } from '#lib/video-editor/commands/keyframe-commands.ts';
+import { colorMatchCommands } from '#lib/video-editor/commands/color-match-commands.ts';
 import { lookCommands } from '#lib/video-editor/commands/look-commands.ts';
 import { projectCommands } from '#lib/video-editor/commands/project-commands.ts';
 import { timelineCommands } from '#lib/video-editor/commands/timeline-commands.ts';
@@ -95,7 +96,8 @@ beforeEach(() => {
 		...timelineCommands,
 		...keyframeCommands,
 		...projectCommands,
-		...lookCommands
+		...lookCommands,
+		...colorMatchCommands
 	]);
 	commandHistory.clearHistory();
 	transitionsStore.setAll([]);
@@ -264,6 +266,18 @@ async function request(
 	});
 }
 
+it('writes prices and stock names as the words they are', async () => {
+	load([]);
+	await edit([
+		{ kind: 'text.add', value: { text: '$1', frame: 0, track_id: 'text' } },
+		{ kind: 'text.add', ref: 'stock', value: { text: '$TSLA', frame: 90, track_id: 'text' } },
+		{ kind: 'keyframes.add', args: { itemId: '$stock', property: 'opacity', frame: 6, value: 0.5 } }
+	]);
+	const texts = timelineStore.items.flatMap((item) => (item.type === 'text' ? [item] : []));
+	expect(texts.map((item) => item.text)).toEqual(['$1', '$TSLA']);
+	expect(texts[1]!.keyframes?.opacity).toBeDefined();
+});
+
 it('runs registry commands by id in one atomic history entry, with references to earlier results', async () => {
 	load([]);
 
@@ -421,6 +435,19 @@ it('export_start names the blocker instead of starting an export that cannot fin
 			{ storage: 'local' }
 		)
 	).rejects.toThrow(/no-renderable-content/);
+});
+
+it('export_preflight reports how much of the sequence is already prepared', async () => {
+	load([textItem({ durationInFrames: 90 })]);
+	const preflight = await request('export_preflight', { format: 'mp4', end_frame: 90 });
+	expect(preflight.prepared).toMatchObject({
+		ready_pieces: 0,
+		total_pieces: expect.any(Number),
+		ready_frames: 0,
+		total_frames: 90,
+		ready_fraction: 0
+	});
+	expect(preflight.estimated_seconds).toEqual(expect.any(Number));
 });
 
 it('timeline_inspect lists tracks top to bottom with V1 at the bottom and the default targets', async () => {

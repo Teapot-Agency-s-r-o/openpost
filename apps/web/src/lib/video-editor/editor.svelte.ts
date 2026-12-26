@@ -12,6 +12,7 @@ import { createLogger } from '@openpost/editor-shared/workspace';
 import { getMediaForProject } from './workspace-fs/project-media';
 import { getProject, ProjectNotFoundError, updateProject } from './workspace-fs/projects';
 import type { AnimationPreset, Project, ProjectFontAsset } from './project/types';
+import type { CustomDefinition } from './definitions/types';
 import { cloneAnimationPreset, normalizeAnimationPresets } from './project/animation-presets';
 import { timelineStore } from './timeline/stores/timeline-store.svelte';
 import { commandHistory } from './timeline/commands/command-store.svelte';
@@ -20,9 +21,15 @@ import { playhead } from './preview/playhead.svelte';
 import { resumeAudioMixer } from './audio/audio-mixer';
 import { mediaPool } from './media/pool.svelte';
 import { sceneBrowser } from './media/scene-search/scene-browser.svelte';
+import { clearLoadedTimelineCheckMeasurements } from './timeline/check-measurements-state';
 import { sequenceStore } from './sequences/sequence-store.svelte';
-import { readSequenceView, writeSequenceView } from './sequences/sequence-view-storage';
+import {
+	readSequenceView,
+	writeSequenceView,
+	type SequenceView
+} from './sequences/sequence-view-storage';
 import { editorSettings } from './settings/editor-settings.svelte';
+import { renderAheadController } from './export/render-ahead/controller.svelte';
 import {
 	DEFAULT_MOTION_GENERATOR_SETTINGS,
 	type MotionGeneratorSettings
@@ -57,6 +64,7 @@ class EditorSession {
 	loadError = $state('');
 	saving = $state(false);
 	saveError = $state('');
+	private saveErrorCause = '';
 	saveConflict = $state(false);
 	projectDirty = $state(false);
 	/** When the project was last stored in this session, for the status chip. */
@@ -89,13 +97,12 @@ class EditorSession {
 	/** Mark recent pointer/wheel/scroll/input activity so idle background jobs wait. */
 	markUserActivity(): void {
 		this.lastInteractionAt = Date.now();
+		renderAheadController.noteActivity();
 	}
 	private readonly periodicAutosave = new PeriodicAutosaveController(
 		() => timelineStore.isDirty || this.projectDirty,
 		() => this.saveNow(),
 		(error) => {
-			this.saveError = toUserMessage(error, m.video_editor_save_failed_detail());
-			logger.error('periodic save failed', error);
 			if (error instanceof ProjectNotFoundError) return 'stop';
 		}
 	);
@@ -123,16 +130,24 @@ class EditorSession {
 	}
 
 	constructor() {
-		this.clock.on('framechange', (frame) => playhead.set(frame, this.clock.isPlaying));
-		this.clock.on('play', () => (this.transport.playing = true));
+		this.clock.on('framechange', (frame) => {
+			playhead.set(frame, this.clock.isPlaying);
+			if (!this.clock.isPlaying) renderAheadController.noteActivity();
+		});
+		this.clock.on('play', () => {
+			this.transport.playing = true;
+			renderAheadController.preemptIdle();
+		});
 		this.clock.on('pause', () => {
 			playhead.park();
 			this.transport.playing = false;
+			renderAheadController.noteActivity();
 		});
 		this.clock.on('ratechange', () => (this.transport.rate = this.clock.playbackRate));
 		this.clock.on('ended', () => {
 			this.clock.setRate(1);
 			this.transport.mode = 'normal';
+			renderAheadController.noteActivity();
 		});
 	}
 
@@ -191,6 +206,7 @@ class EditorSession {
 		this.missingFontAssetIds = [];
 		try {
 			sceneBrowser.reset();
+			clearLoadedTimelineCheckMeasurements();
 			mediaPool.clear();
 			mediaRecovery.reset();
 			const cloudProject = this.cloudRepository ? await this.cloudRepository.get(projectId) : null;
@@ -209,6 +225,10 @@ class EditorSession {
 			}
 			const migration = cloudProject ? migrateProjectDocument(project) : null;
 			if (migration) project = migration.project;
+			if (project.definitions?.length) {
+				const { openDefinitions } = await import('./definitions/open');
+				project = { ...project, definitions: openDefinitions(project) };
+			}
 			this.project = {
 				...project,
 				animationPresets: normalizeAnimationPresets(project.animationPresets)
@@ -238,13 +258,14 @@ class EditorSession {
 			const media =
 				this.cloudProject && this.cloudRepository
 					? await this.cloudRepository.listMedia(projectId)
-					: await getMediaForProject(projectId);
+					: await getMediaForProject(projectId, project);
 			mediaPool.loadAll(media);
 			this.missingFontAssetIds = await loadProjectFontAssets(project, media);
 			if (this.missingFontAssetIds.length > 0) {
 				logger.warn(`Could not restore ${this.missingFontAssetIds.length} project font asset(s)`);
 			}
-			await mediaRecovery.scan(media, timelineStore.items);
+			// Run source recovery in the background so project open is not blocked on per-file checks.
+			void mediaRecovery.scan(media, timelineStore.items);
 			this.requestPoster(project);
 			this.configurePeriodicAutosave();
 			if (migration?.migrated) {
@@ -259,16 +280,44 @@ class EditorSession {
 	}
 
 	restoredLeftPanel: string | undefined;
+	private sequenceViewTimer: ReturnType<typeof setTimeout> | null = null;
+	private pendingSequenceView: {
+		projectId: string;
+		cloudWorkspaceId: string;
+		view: SequenceView;
+	} | null = null;
 
 	rememberActiveSequence(sequenceId: string | null, leftPanel?: string): void {
 		if (!this.projectId || this.loading || this.loadError || this.isPlaying) return;
-		writeSequenceView(this.projectId, this.cloudWorkspaceId, {
+		// Read reactive timeline fields synchronously so callers inside $effect track them,
+		// then debounce the synchronous localStorage write across rapid scroll/zoom/scrub frames.
+		const view: SequenceView = {
 			activeSequenceId: sequenceId,
 			currentFrame: timelineStore.currentFrame,
 			zoomLevel: timelineStore.zoomLevel,
 			scrollPosition: timelineStore.scrollPosition,
 			leftPanel
-		});
+		};
+		this.pendingSequenceView = {
+			projectId: this.projectId,
+			cloudWorkspaceId: this.cloudWorkspaceId,
+			view
+		};
+		if (this.sequenceViewTimer !== null) clearTimeout(this.sequenceViewTimer);
+		this.sequenceViewTimer = setTimeout(() => {
+			this.flushSequenceView();
+		}, 250);
+	}
+
+	flushSequenceView(): void {
+		if (this.sequenceViewTimer !== null) {
+			clearTimeout(this.sequenceViewTimer);
+			this.sequenceViewTimer = null;
+		}
+		const pending = this.pendingSequenceView;
+		if (!pending) return;
+		this.pendingSequenceView = null;
+		writeSequenceView(pending.projectId, pending.cloudWorkspaceId, pending.view);
 	}
 
 	syncTimelineClock(): void {
@@ -283,6 +332,14 @@ class EditorSession {
 		this.clock.play(
 			range ? { range: { start: range.start, end: range.end }, loop: range.loop } : undefined
 		);
+	}
+
+	/** Plays a chosen animation once. Leaves a video that is already playing, and reduced motion, alone. */
+	previewRange(range: { start: number; end: number }): void {
+		if (this.clock.isPlaying) return;
+		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+		this.clock.seek(range.start);
+		this.startPlayback(range);
 	}
 
 	shuttlePlayback(
@@ -317,6 +374,7 @@ class EditorSession {
 	scheduleAutosave(): void {
 		if (!this.projectId) return;
 		this.lastInteractionAt = Date.now();
+		renderAheadController.noteActivity();
 		this.saveRequested = true;
 		if (this.saveTimer) clearTimeout(this.saveTimer);
 		this.saveTimer = setTimeout(() => {
@@ -336,11 +394,13 @@ class EditorSession {
 	}
 
 	async flushAutosave(): Promise<void> {
+		this.flushSequenceView();
 		if (!this.saveRequested && !timelineStore.isDirty && !this.projectDirty) return;
 		await this.saveNow();
 	}
 
 	stopAutosaveTimers(): void {
+		this.flushSequenceView();
 		if (this.saveTimer) clearTimeout(this.saveTimer);
 		this.saveTimer = null;
 		this.periodicAutosave.stop();
@@ -362,6 +422,13 @@ class EditorSession {
 		const next = (this.project.animationPresets ?? []).filter((preset) => preset.id !== presetId);
 		if (next.length === (this.project.animationPresets ?? []).length) return;
 		this.project = { ...this.project, animationPresets: next };
+		this.projectDirty = true;
+		this.scheduleAutosave();
+	}
+
+	setDefinitions(definitions: CustomDefinition[]): void {
+		if (!this.projectState) return;
+		this.projectState = { ...this.projectState, definitions };
 		this.projectDirty = true;
 		this.scheduleAutosave();
 	}
@@ -470,6 +537,7 @@ class EditorSession {
 					timeline,
 					metadata: project.metadata,
 					animationPresets: project.animationPresets,
+					definitions: project.definitions,
 					fontAssets: project.fontAssets,
 					snapCutsToKeyframes: project.snapCutsToKeyframes,
 					quickTrim: project.quickTrim
@@ -496,9 +564,13 @@ class EditorSession {
 					this.projectDirty = false;
 				}
 			} catch (error) {
-				this.saveError = toUserMessage(error, m.video_editor_save_failed_detail());
+				// Every edit tries again. Writing the message reports the error, so do it once per cause.
+				const cause = String(error);
+				if (!this.saveError || cause !== this.saveErrorCause) {
+					this.saveErrorCause = cause;
+					this.saveError = toUserMessage(error, m.video_editor_save_failed_detail());
+				}
 				this.saveConflict = error instanceof CloudVideoProjectConflictError;
-				logger.error('save failed', error);
 				throw error;
 			} finally {
 				this.saving = false;

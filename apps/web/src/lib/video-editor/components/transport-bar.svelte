@@ -22,7 +22,6 @@
 	import { editorSession } from '#lib/video-editor/editor.svelte.ts';
 	import { timelineStore } from '#lib/video-editor/timeline/stores/timeline-store.svelte.ts';
 	import { playhead } from '#lib/video-editor/preview/playhead.svelte.ts';
-	import { renderTimelineFrame } from '#lib/video-editor/media/render-export.ts';
 	import { importGeneratedImage } from '#lib/video-editor/media/import.svelte.ts';
 	import {
 		buildFrameFileName,
@@ -36,10 +35,17 @@
 		timelinePreviewScrub
 	} from '#lib/video-editor/preview/timeline-preview-scrub.ts';
 	import { adaptivePreviewQuality } from '#lib/video-editor/preview/adaptive-preview-quality.svelte.ts';
+	import { camerasView } from '#lib/video-editor/multicam/cameras-view.svelte.ts';
 	import { showToast } from '#lib/toast.ts';
 	import { keyboardShortcuts } from '#lib/video-editor/settings/keyboard-shortcuts.svelte.ts';
 	import { formatShortcutBinding, type EditorShortcutId } from '@openpost/editor-shared/settings';
 	import TimelineVoiceoverControl from './timeline-voiceover-control.svelte';
+	import OlderExportTimePopover from './older-export-time-popover.svelte';
+	import {
+		getCachedExportReceipts,
+		listExportReceipts,
+		type ExportReceiptMap
+	} from '../export/export-time-map';
 	import { voiceoverRecorder } from '#lib/video-editor/recorder/voiceover-recorder.svelte.ts';
 	import {
 		setCurrentFrame,
@@ -81,11 +87,11 @@
 			: m.video_editor_quality_full()
 	);
 	let fullscreen = $state(false);
-	// Below 520px (900px with touch-sized buttons) the bar hides its step, stop
+	// Below 680px (900px with touch-sized buttons) the bar hides its step, stop
 	// and preview zoom buttons; the options menu then lists the transport ones.
 	const touch = new MediaQuery('pointer: coarse');
 	let barWidth = $state(0);
-	const compact = $derived(barWidth > 0 && barWidth < (touch.current ? 900 : 520));
+	const compact = $derived(barWidth > 0 && barWidth < (touch.current ? 900 : 680));
 
 	function shortcut(id: EditorShortcutId): string {
 		const binding = keyboardShortcuts.bindings[id];
@@ -104,15 +110,35 @@
 	let timeDraft = $state<string | null>(null);
 	let timeInvalid = $state(false);
 	let timeInput = $state<HTMLInputElement | null>(null);
+	let olderExports = $state.raw<readonly ExportReceiptMap[]>([]);
+	let olderExportMode = $state(false);
+	let receiptsLoadSeq = 0;
 
 	function startTimeEdit(): void {
 		editorSession.pausePlayback();
 		timeInvalid = false;
+		olderExportMode = false;
 		timeDraft = timecode;
+		const id = projectId;
+		olderExports = id ? getCachedExportReceipts(id) : [];
+		if (id) {
+			const seq = ++receiptsLoadSeq;
+			void listExportReceipts(id).then((list) => {
+				if (seq === receiptsLoadSeq && timeDraft !== null && projectId === id) {
+					olderExports = list;
+				}
+			});
+		}
 		requestAnimationFrame(() => {
 			timeInput?.focus();
 			timeInput?.select();
 		});
+	}
+
+	function closeTimeEdit(): void {
+		receiptsLoadSeq += 1;
+		timeDraft = null;
+		olderExportMode = false;
 	}
 
 	function timeKeydown(event: KeyboardEvent): void {
@@ -168,6 +194,7 @@
 			});
 			const fileName = buildFrameFileName(frame, fps, totalFrames);
 			if (destination === 'image-editor') editorSession.pausePlayback();
+			const { renderTimelineFrame } = await import('#lib/video-editor/media/render-export.ts');
 			const blob = await renderTimelineFrame(project, frame);
 			if (destination === 'image-editor') {
 				await editorSession.saveNow();
@@ -220,7 +247,7 @@
 >
 	<div class="flex shrink-0 items-center gap-0.5">
 		<Button
-			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
+			class="hidden @min-[680px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			disabled={timelineStore.seekLocked}
@@ -230,7 +257,7 @@
 			<ProtectedIcon icon="editor-skip-back" />
 		</Button>
 		<Button
-			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
+			class="hidden @min-[680px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			disabled={timelineStore.seekLocked}
@@ -256,7 +283,7 @@
 			{#if playing}<ProtectedIcon icon="pause" />{:else}<ProtectedIcon icon="play" />{/if}
 		</Button>
 		<Button
-			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
+			class="hidden @min-[680px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			disabled={timelineStore.seekLocked}
@@ -266,7 +293,7 @@
 			<ProtectedIcon icon="editor-stop" />
 		</Button>
 		<Button
-			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
+			class="hidden @min-[680px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			disabled={timelineStore.seekLocked}
@@ -334,35 +361,75 @@
 		{#if $timelinePreviewScrub.frame !== null}<span class="me-1 text-muted-foreground"
 				>{m.video_editor_skim_time()}</span
 			>{/if}
-		{#if timeDraft !== null}
-			<Input
-				bind:ref={timeInput}
-				class="h-6 w-[13ch] rounded px-1 font-mono text-xs tabular-nums"
-				aria-label={m.video_editor_go_to_time()}
-				aria-invalid={timeInvalid}
-				spellcheck="false"
-				autocomplete="off"
-				bind:value={timeDraft}
-				oninput={() => (timeInvalid = false)}
-				onkeydown={timeKeydown}
-				onblur={() => (timeDraft = null)}
-			/>
-		{:else}
-			<Tip label={goToTimeLabel}>
-				{#snippet trigger(props)}
+		<Popover.Root
+			open={timeDraft !== null}
+			onOpenChange={(open) => {
+				if (open) startTimeEdit();
+				else closeTimeEdit();
+			}}
+		>
+			<Popover.Trigger>
+				{#snippet child({ props })}
 					<button
 						{...props}
 						type="button"
 						class="rounded px-1 font-medium text-[var(--video-editor-text)] hover:bg-[var(--video-editor-control)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)]"
+						title={goToTimeLabel}
 						aria-label={`${goToTimeLabel}, ${timecode} / ${durationTimecode}`}
 						data-transport-timecode
-						onclick={startTimeEdit}>{timecode}</button
 					>
+						{timecode}
+					</button>
 				{/snippet}
-			</Tip>
-		{/if}
+			</Popover.Trigger>
+			<Popover.Content
+				side="top"
+				align="start"
+				class="video-editor-theme w-[min(17rem,calc(100vw-1.5rem))] space-y-2 border-[var(--video-editor-border)] bg-[var(--video-editor-panel)] p-2.5 text-[var(--video-editor-text)]"
+				data-density="editor"
+			>
+				{#if olderExportMode && olderExports.length > 0}
+					<div class="flex items-center justify-between gap-2">
+						<span class="text-xs font-medium">{m.video_editor_go_to_older_export_time()}</span>
+						<button
+							type="button"
+							class="text-xs text-[var(--video-editor-muted)] hover:text-[var(--video-editor-text)]"
+							onclick={() => {
+								olderExportMode = false;
+								requestAnimationFrame(() => timeInput?.focus());
+							}}
+						>
+							{m.common_back()}
+						</button>
+					</div>
+					<OlderExportTimePopover receipts={olderExports} onclose={closeTimeEdit} />
+				{:else}
+					<Input
+						bind:ref={timeInput}
+						class="h-7 w-full rounded px-2 font-mono text-xs tabular-nums"
+						aria-label={m.video_editor_go_to_time()}
+						aria-invalid={timeInvalid}
+						spellcheck="false"
+						autocomplete="off"
+						bind:value={timeDraft}
+						oninput={() => (timeInvalid = false)}
+						onkeydown={timeKeydown}
+					/>
+					{#if olderExports.length > 0}
+						<button
+							type="button"
+							class="w-full rounded px-1.5 py-1 text-start text-xs text-[var(--video-editor-muted)] hover:bg-[var(--video-editor-control-hover)] hover:text-[var(--video-editor-text)] focus-visible:outline-2 focus-visible:outline-[var(--video-editor-focus)] [@media(pointer:coarse)]:min-h-11"
+							data-go-to-older-export-trigger
+							onclick={() => (olderExportMode = true)}
+						>
+							{m.video_editor_go_to_older_export_time()}
+						</button>
+					{/if}
+				{/if}
+			</Popover.Content>
+		</Popover.Root>
 		<span
-			class="text-[var(--video-editor-muted)] max-[479px]:hidden [@media(pointer:coarse)]:@max-[639px]/program:hidden"
+			class="text-[var(--video-editor-muted)] max-[479px]:hidden @max-[439px]/program:hidden [@media(pointer:coarse)]:@max-[639px]/program:hidden"
 			><span class="mx-0.5 opacity-50" aria-hidden="true">/</span>{durationTimecode}</span
 		>
 	</span>
@@ -517,7 +584,7 @@
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 		<Button
-			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
+			class="hidden @min-[680px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			aria-label={m.video_editor_preview_zoom_out()}
@@ -558,7 +625,7 @@
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 		<Button
-			class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
+			class="hidden @min-[680px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 			size="icon-xs"
 			variant="ghost"
 			aria-label={m.video_editor_preview_zoom_in()}
@@ -567,6 +634,22 @@
 		>
 			<ProtectedIcon icon="editor-zoom-in" />
 		</Button>
+		{#if timelineStore.items.some((item) => item.multicam)}
+			<Tip label={m.video_editor_multicam_cameras()}>
+				{#snippet trigger(props)}
+					<Button
+						{...props}
+						size="icon-xs"
+						variant={camerasView.open ? 'secondary' : 'ghost'}
+						aria-label={m.video_editor_multicam_cameras()}
+						aria-pressed={camerasView.open}
+						onclick={() => (camerasView.open = !camerasView.open)}
+					>
+						<ProtectedIcon icon="media-video" />
+					</Button>
+				{/snippet}
+			</Tip>
+		{/if}
 		<Button
 			size="icon-xs"
 			variant="ghost"
@@ -588,7 +671,7 @@
 					{...props}
 					size="icon-xs"
 					variant={theaterActive ? 'secondary' : 'ghost'}
-					class="hidden @min-[520px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
+					class="hidden @min-[680px]/program:inline-flex [@media(pointer:coarse)]:@max-[899px]/program:hidden"
 					aria-label={theaterActive
 						? m.video_editor_exit_theater_mode()
 						: m.video_editor_enter_theater_mode()}
@@ -604,7 +687,7 @@
 </div>
 
 <style>
-	@container program (max-width: 519px) {
+	@container program (max-width: 679px) {
 		[data-video-transport][data-voiceover-active='true'] .voiceover-secondary {
 			display: none;
 		}
