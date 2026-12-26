@@ -2084,7 +2084,8 @@
 
 	// Cards are drawn by the server, so ask only for the ones on screen.
 	const visibleTextCardAccounts = $derived.by(() => {
-		const sidePreviewShown = wideLayout.current ? sidePreviewVisible : compactPreviewOpen;
+		// Teapot: below the side preview's width the preview is a pane of the form column.
+		const sidePreviewShown = wideLayout.current ? sidePreviewVisible : composerPane === 'preview';
 		return textCardAccounts.filter(
 			({ id }) =>
 				previewSessions.has(id) ||
