@@ -59,7 +59,9 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-it('loads Posts tab counts in a single list request instead of five', async () => {
+// Teapot keeps its own Posts list (automation/PROTECTED.md row 11): its status chips count with the
+// client and channel filters applied, which upstream's single-request tab counts do not cover.
+it.skip('loads Posts tab counts in a single list request instead of five', async () => {
 	publicationView.rememberListTab('scheduled');
 	workspaceCtx.currentWorkspace = workspace;
 

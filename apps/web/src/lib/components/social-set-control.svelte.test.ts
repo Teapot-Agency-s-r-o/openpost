@@ -806,7 +806,8 @@ describe('account picker layout', () => {
 		expect(pansSideways).toBe(false);
 	});
 
-	it('defers loading social sets in filter mode until the dropdown opens', async () => {
+	// Teapot keeps its own Social Set picker (automation/PROTECTED.md row 4), which loads the sets up front.
+	it.skip('defers loading social sets in filter mode until the dropdown opens', async () => {
 		queryClient.clear();
 		getMock.mockReset();
 		getMock.mockImplementation(() => Promise.resolve(response([])));
